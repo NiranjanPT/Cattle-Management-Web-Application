@@ -821,6 +821,40 @@ MR = {
     "Registration no.": "नोंदणी क्र.",
     "Cross % must be a number from 0 to 100.": "संकर % हा 0 ते 100 मधील अंक असावा.",
     "The INAPH / Pashu Aadhaar number must be 12 digits.": "INAPH / पशु आधार क्रमांक 12 अंकी असावा.",
+
+    # ---------------------------------------------------------------- Nakshatra cattle (services/nakshatra.py)
+    # (the 27 names themselves are in services/nakshatra.py, in English and Marathi)
+    "Nakshatra cattle": "नक्षत्र गोवंश",
+    "Our speciality: every cow and bull at VrushaA2 is registered under the nakshatra it was born in, "
+    "following the Hindu calendar.":
+        "आमचे वैशिष्ट्य: वृषाA2 मधील प्रत्येक गाय आणि वळूची नोंद हिंदू पंचांगानुसार त्याच्या जन्मनक्षत्राखाली केली जाते.",
+    "Animals in {n} of 27 nakshatras.": "27 पैकी {n} नक्षत्रांमध्ये आमचा गोवंश.",
+    "See the nakshatra wheel": "नक्षत्र चक्र पाहा",
+    "Nakshatra wheel: our active cattle in each of the 27 nakshatras":
+        "नक्षत्र चक्र: 27 नक्षत्रांपैकी प्रत्येकातील आमचा सक्रिय गोवंश",
+    "Nakshatra wheel: active cattle in each of the 27 nakshatras": "नक्षत्र चक्र: प्रत्येक नक्षत्रातील सक्रिय गोवंश",
+    "No animals in this nakshatra yet.": "या नक्षत्रात अजून गोवंश नाही.",
+    "Show the whole wheel": "संपूर्ण चक्र दाखवा",
+    "Choose a nakshatra": "नक्षत्र निवडा",
+    "Our cattle are in {n} of the 27 nakshatras. Choose a nakshatra on the wheel to meet the cows and bulls born "
+    "under it.": "आमचा गोवंश 27 पैकी {n} नक्षत्रांमध्ये आहे. त्या नक्षत्रावर जन्मलेल्या गाई आणि वळू पाहण्यासाठी "
+                 "चक्रावरील नक्षत्र निवडा.",
+    "Calculated from birth date, change if needed.": "जन्मतारखेवरून काढले आहे, गरज असल्यास बदला.",
+    "Left blank, it is worked out from the date of birth.": "रिकामे ठेवल्यास जन्मतारखेवरून काढले जाते.",
+    "Choose a nakshatra from the list.": "यादीतून नक्षत्र निवडा.",
+    "All active animals of this nakshatra": "या नक्षत्राची सर्व सक्रिय जनावरे",
+    "Choose a nakshatra to open the register filtered to it.": "त्या नक्षत्राची जनावरे नोंदवहीत पाहण्यासाठी नक्षत्र निवडा.",
+    "{n} active animals without a nakshatra": "नक्षत्र नोंदलेले नसलेली {n} सक्रिय जनावरे",
+    "See it on the website": "वेबसाइटवर पाहा",
+    "{n} cow": "{n} गाय",
+    "{n} cows": "{n} गाई",
+    "{n} bull": "{n} वळू",
+    "{n} bulls": "{n} वळू",
+    "No animals": "गोवंश नाही",
+    "{col}: {value} is not one of the 27 nakshatras.": "{col}: {value} हे 27 नक्षत्रांपैकी एक नाही.",
+    "One of the 27 nakshatras, in English or Marathi, for example {example}.":
+        "27 नक्षत्रांपैकी एक, इंग्रजी किंवा मराठीत, उदा. {example}.",
+    "Blank: worked out from the date of birth.": "रिकामे: जन्मतारखेवरून काढले जाते.",
 }
 
 MONTHS_MR = ["जाने", "फेब्रु", "मार्च", "एप्रि", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"]

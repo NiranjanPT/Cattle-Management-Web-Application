@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from werkzeug.security import generate_password_hash
 
 from app import app, ex, get_db, q
+from services import nakshatra
 
 random.seed(7)
 T = date.today()
@@ -49,6 +50,8 @@ with app.app_context(), get_db().transaction():
     ids["GIR-008"] = ex("INSERT INTO cattle (tag_no, name, species, breed, sex, dob, color, weight_kg, dam_id, sire)"
                         " VALUES ('GIR-008','Chhoti','Calf','Gir','Female',%s,'Red',85,%s, 'Gir semen GS-118')",
                         (d(120), ids["GIR-001"]))
+    for c in q("SELECT id, dob FROM cattle WHERE dob IS NOT NULL"):  # each animal's birth nakshatra
+        ex("UPDATE cattle SET nakshatra=%s WHERE id=%s", (nakshatra.from_birth_date(c["dob"]), c["id"]))
 
     milkers = ["GIR-001", "GIR-002", "SAH-003", "MUR-005", "RS-007"]
     milk = []

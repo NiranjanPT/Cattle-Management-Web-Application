@@ -25,6 +25,7 @@ from werkzeug.utils import secure_filename
 import i18n
 import panchang
 from services import breeding, bulk_io
+from services import nakshatra as nak
 from services import tasks as taskflow
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -174,7 +175,7 @@ def fdate(d, fmt="%d %b %Y"):
 
 
 app.jinja_env.globals.update(_=tr, LANGS=i18n.LANGS, BRAND=i18n.BRAND, COMPANY=i18n.COMPANY,
-                             TAGLINE=i18n.TAGLINE)
+                             TAGLINE=i18n.TAGLINE, NAKSHATRAS=nak.NAKSHATRAS, nakshatra_name=nak.name)
 
 # Text people type (animal names, notes, product names...) is stored as typed. In Marathi it is shown
 # machine-translated (i18n.machine_translate), each text once: the result is kept in text_translations.
@@ -274,8 +275,8 @@ def inject():
 
 # ---------------------------------------------------------------- where each page sits: Back button and breadcrumbs
 
-SITE_PAGES = {"site_about": "About us", "site_products": "Products", "site_order": "How to order",
-              "site_contact": "Contact"}
+SITE_PAGES = {"site_about": "About us", "site_nakshatra": "Nakshatra cattle", "site_products": "Products",
+              "site_order": "How to order", "site_contact": "Contact"}
 TOP_PAGES = {"index", "website", "login", "dashboard"}  # no Back button on these
 
 
@@ -466,11 +467,43 @@ def parse_date(s, default=None):
 
 # ---------------------------------------------------------------- login, register, profile
 
+def nakshatra_counts():
+    """Active animals in each nakshatra, cows and bulls apart, in one query: {key: {"Female": n, "Male": n}}."""
+    return nak.counts_by_key(q("SELECT nakshatra, sex, COUNT(*) AS n FROM cattle WHERE status='Active'"
+                               " AND nakshatra IS NOT NULL GROUP BY nakshatra, sex"))
+
+
+def nakshatra_wheel(counts, link, selected=None):
+    """The segments of templates/_nakshatra_wheel.html in the visitor's language."""
+    return nak.wheel(counts, link, lang(), tr, selected)
+
+
 def _website():
-    """The home page: one screen with the logo, the tagline, two buttons and the facts strip."""
+    """The home page: one screen with the logo, the tagline, two buttons, the Nakshatra cattle band and the facts."""
     stats = {"cattle": q("SELECT COUNT(*) AS n FROM cattle WHERE status='Active'", one=True)["n"],
-             "products": q("SELECT COUNT(*) AS n FROM products WHERE active=1", one=True)["n"]}
+             "products": q("SELECT COUNT(*) AS n FROM products WHERE active=1", one=True)["n"],
+             "nakshatras": len(nakshatra_counts())}
     return render_template("home.html", stats=stats)
+
+
+@app.route("/nakshatra")
+@app.route("/nakshatra/<key>")
+def site_nakshatra(key=None):
+    """The public Nakshatra cattle page: the wheel, and the active animals of the nakshatra chosen on it.
+
+    Only what a visitor may see: name (or tag), photo, breed and sex of active animals. Never c.*, so prices,
+    purchase details, health records and notes can't reach this page.
+    """
+    if key is not None and nak.by_key(key) is None:
+        abort(404)
+    animals = q("SELECT tag_no, name, photo, breed, sex FROM cattle WHERE status='Active' AND nakshatra=%s"
+                " ORDER BY sex, name NULLS LAST, tag_no", (key,)) if key else []
+    counts = nakshatra_counts()
+    wheel = nakshatra_wheel(counts, lambda k: url_for("site_nakshatra", key=k) + "#animals", key)
+    chosen = next((s for s in wheel if s["key"] == key), None)
+    return render_template("site_nakshatra.html", wheel=wheel, chosen=chosen, animals=animals,
+                           with_animals=len(counts))
+
 
 # The website's other pages, one each for the menu
 @app.route("/about")
@@ -729,7 +762,7 @@ def user_delete(uid):
 
 GENETICS_FIELDS = ["breed_purity", "cross_percent", "a2_status", "a2_test_date", "a2_test_lab", "inaph_id",
                    "registration_no"]
-CATTLE_FIELDS = ["tag_no", "name", "species", "breed", "sex", "dob", "color", "weight_kg", "source",
+CATTLE_FIELDS = ["tag_no", "name", "species", "breed", "sex", "dob", "nakshatra", "color", "weight_kg", "source",
                  "purchase_date", "purchase_price", "dam_id", "sire", "status", "notes", *GENETICS_FIELDS]
 SPECIES = ["Cow", "Buffalo", "Bull", "Ox", "Calf", "Heifer"]
 BREEDS = ["Gir", "Sahiwal", "Red Sindhi", "Tharparkar", "Khillar", "Deoni", "Kankrej", "Ongole",
@@ -760,11 +793,25 @@ def _genetics(vals):
     return None
 
 
+def _birth_nakshatra(vals):
+    """The form's nakshatra: one of the 27 keys, or blank. Blank with a birth date: worked out from the date."""
+    if vals["nakshatra"] and vals["nakshatra"] not in nak.KEYS:
+        return tr("Choose a nakshatra from the list.")
+    if not vals["nakshatra"] and vals["dob"]:
+        d = parse_date(vals["dob"])
+        vals["nakshatra"] = nak.from_birth_date(d) if d and 1900 <= d.year <= 2100 else None
+    return None
+
+
 def _cattle_filters():
-    """(status, search, stage) from the address; an unknown ?stage= is ignored."""
-    stage = request.args.get("stage")
+    """(status, search, stage, nakshatra) from the address; an unknown ?stage= or ?nakshatra= is ignored.
+
+    nakshatra: one of the 27 keys, "none" (animals without one) or None (all).
+    """
+    stage, nk = request.args.get("stage"), request.args.get("nakshatra")
     return (request.args.get("status", "Active"), request.args.get("q", "").strip(),
-            stage if stage in breeding.STAGES else None)
+            stage if stage in breeding.STAGES else None, nk if nk in nak.KEYS or nk == nak.NONE else None)
+
 
 # the WHERE condition of each quick filter (breeding.STAGES), on the flags _cattle_query works out
 _STAGE_SQL = {"pregnant": "f.is_pregnant", "milking": "f.is_milking",
@@ -792,7 +839,7 @@ _CATTLE_SQL = (
     " WHERE TRUE")
 
 
-def _cattle_query(status, s, stage=None):
+def _cattle_query(status, s, stage=None, nakshatra=None):
     """The register with its filters (the page and its Excel export), with each mother's tag and the
     is_pregnant / is_milking / is_dry flags of the quick filters (India time)."""
     sql, args = _CATTLE_SQL, [breeding.milking_since(farm_today())]
@@ -804,17 +851,22 @@ def _cattle_query(status, s, stage=None):
         args += [f"%{s}%"] * 3
     if stage:
         sql += f" AND {_STAGE_SQL[stage]}"
+    if nakshatra == nak.NONE:
+        sql += " AND c.nakshatra IS NULL"
+    elif nakshatra:
+        sql += " AND c.nakshatra=%s"
+        args.append(nakshatra)
     return sql, args
 
 
-def _cattle_rows(status, s, stage=None):
-    sql, args = _cattle_query(status, s, stage)
+def _cattle_rows(status, s, stage=None, nakshatra=None):
+    sql, args = _cattle_query(status, s, stage, nakshatra)
     return q(sql + " ORDER BY c.tag_no", args)
 
 
-def _stage_counts(s):
-    """How many active animals each quick filter shows, with the search applied: {stage: n}."""
-    sql, args = _cattle_query("Active", s)
+def _stage_counts(s, nakshatra=None):
+    """How many active animals each quick filter shows, with the search and nakshatra applied: {stage: n}."""
+    sql, args = _cattle_query("Active", s, nakshatra=nakshatra)
     counts = ", ".join(f"COUNT(*) FILTER (WHERE {cond}) AS {k}" for k, cond in _STAGE_SQL.items())
     return q(f"SELECT {counts} FROM ({sql}) AS f", args, one=True)
 
@@ -822,15 +874,26 @@ def _stage_counts(s):
 @app.route("/cattle")
 @login_required(*FARM)
 def cattle_list():
-    status, s, stage = _cattle_filters()
-    rows, pager = paged(*_cattle_query(status, s, stage), order="tag_no")
+    status, s, stage, nk = _cattle_filters()
+    rows, pager = paged(*_cattle_query(status, s, stage, nk), order="tag_no")
     if stage:
-        sql, args = _cattle_query(status, s)
+        sql, args = _cattle_query(status, s, nakshatra=nk)
         everyone = q(f"SELECT COUNT(*) AS n FROM ({sql}) AS x", args, one=True)["n"]
     else:
         everyone = pager["total"]
     return render_template("cattle_list.html", rows=rows, pager=pager, status=status, s=s, stage=stage,
-                           stages=breeding.STAGES, counts=_stage_counts(s), everyone=everyone)
+                           nk=nk, stages=breeding.STAGES, counts=_stage_counts(s, nk), everyone=everyone)
+
+
+@app.route("/cattle/nakshatra-for")
+@login_required(*FARM)
+def nakshatra_for():
+    """The cattle form's suggestion: the birth nakshatra of ?dob=YYYY-MM-DD. {"key": null} for a bad or future date."""
+    d = parse_date(request.args.get("dob"))
+    if d is None or d > farm_today() or d.year < 1900:
+        return {"key": None, "name": None}
+    key = nak.from_birth_date(d)
+    return {"key": key, "name": nak.name(key, lang())}
 
 
 def _save_photo(file):
@@ -857,7 +920,7 @@ def cattle_form(cid=None):
         f = request.form
         vals = {k: (f.get(k) or None) for k in CATTLE_FIELDS}
         vals["tag_no"] = (vals["tag_no"] or "").strip()
-        problem = _genetics(vals)
+        problem = _genetics(vals) or _birth_nakshatra(vals)
         if not vals["tag_no"]:
             flash(tr("Tag number is required."), "error")
         elif q("SELECT 1 FROM cattle WHERE tag_no=%s AND id<>%s", (vals["tag_no"], cid or 0)):
@@ -878,8 +941,10 @@ def cattle_form(cid=None):
             flash(tr("Animal saved."), "ok")
             return redirect(url_for("cattle_profile", cid=cid))
     dams = q("SELECT id, tag_no, name FROM cattle WHERE sex='Female' AND id<>%s ORDER BY tag_no", (cid or 0,))
+    # the birth date's own nakshatra: the form's script replaces it when the date changes, but not a choice made by hand
+    calc = nak.from_birth_date(c["dob"]) if c and c["dob"] else ""
     return render_template("cattle_form.html", c=c, dams=dams, species=SPECIES, breeds=BREEDS, purity=PURITY,
-                           a2_statuses=A2_STATUSES)
+                           a2_statuses=A2_STATUSES, nakshatra_calc=calc)
 
 
 @app.route("/cattle/<int:cid>")
@@ -1244,8 +1309,13 @@ def import_template(kind):
 @login_required(*FARM)
 def cattle_export():
     spec = IMPORT_SPECS["cattle"]
-    rows = [[c["dam_tag"] if col.name == "mother_tag" else c[col.name] for col in spec.columns]
-            for c in _cattle_rows(*_cattle_filters())]
+    def cell(c, col):
+        if col.name == "mother_tag":
+            return c["dam_tag"]
+        if col.name == "nakshatra":  # the English name, which the import reads back
+            return nak.name(c["nakshatra"]) or None
+        return c[col.name]
+    rows = [[cell(c, col) for col in spec.columns] for c in _cattle_rows(*_cattle_filters())]
     return _spreadsheet(bulk_io.workbook(tr(spec.title), [tr(label) for label in spec.labels()], rows),
                         f"{spec.slug}-{farm_today()}.xlsx")
 
@@ -2071,9 +2141,14 @@ def dashboard():
     # this week's tasks not yet approved; for staff also everything sent back to them, whatever its date
     task_rows = _task_rows(f"t.status<>'Done' AND {scope} AND (t.due_date<=%s OR t.status=%s)",
                            (*scope_args, t + timedelta(days=7), taskflow.REWORK if user["role"] == "staff" else ""))
+    # Nakshatra cattle: the wheel of active animals, each segment opening the register filtered to it
+    nk_counts = nakshatra_counts()
+    nk_missing = q("SELECT COUNT(*) n FROM cattle WHERE status='Active' AND nakshatra IS NULL", one=True)["n"]
     return render_template("dashboard.html", stats=stats, counts=_stage_counts(""), upcoming=upcoming, recent=recent,
                            milk=milk, milk_max=max([x["l"] for x in milk] + [1]), pt=panchang.day_info(t),
-                           task_rows=task_rows, breeding_rows=breeding_reminders(t))
+                           task_rows=task_rows, breeding_rows=breeding_reminders(t),
+                           wheel=nakshatra_wheel(nk_counts, lambda k: url_for("cattle_list", nakshatra=k)),
+                           nk_with=len(nk_counts), nk_missing=nk_missing)
 
 
 @app.errorhandler(403)

@@ -99,12 +99,14 @@ def test_tiles_show_counts_and_open_their_lists(fresh_db, farm):
 
 def test_tiles_then_two_rows_of_cards(fresh_db, farm):
     html = page(login(fresh_db, "admin", "admin123"))
-    # first row: the milk chart and the tasks; second row: breeding reminders, coming up and recent events
+    # first row: the milk chart and the tasks; second row: breeding reminders, coming up and recent events;
+    # then the Nakshatra cattle wheel
     order = ['class="tiles counts"', 'class="grid dash pair top"', 'id="milk-title"', 'id="tasks-title"',
-             'class="grid dash trio"', 'id="breeding-title"', 'id="upcoming-title"', 'id="recent-title"']
+             'class="grid dash trio"', 'id="breeding-title"', 'id="upcoming-title"', 'id="recent-title"',
+             'class="card nak-card"']
     positions = [html.index(x) for x in order]
     assert positions == sorted(positions)
-    assert html.count('<section class="card') == 5
+    assert html.count('<section class="card') == 6
     for gone in ("shop-title", "health-title", "Sales this month"):  # on their own pages now
         assert gone not in html
     assert 'class="dash-today" href="/calendar"' in html  # the panchang, one line by the title

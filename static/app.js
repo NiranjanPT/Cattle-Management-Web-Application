@@ -53,6 +53,34 @@ document.addEventListener('DOMContentLoaded', () => {
     sync();
   });
 
+  // ---- the cattle form: a birth date picks its nakshatra (the moon at 6:00 AM IST, worked out by the server).
+  // The drop-down follows the date while it is blank or still holds the date's own nakshatra; a choice made by hand stays.
+  document.querySelectorAll('select[data-nakshatra-url]').forEach(sel => {
+    const dob = sel.form.querySelector('input[name=dob]');
+    const note = document.getElementById(sel.dataset.note);
+    let calc = sel.dataset.calc || '';
+    let asked = 0;
+    const showNote = () => { note.hidden = !calc || sel.value !== calc; };
+    sel.addEventListener('change', showNote);
+    if (!dob) return;
+    dob.addEventListener('change', async () => {
+      const byHand = sel.value !== '' && sel.value !== calc;
+      const mine = ++asked;
+      let key = '';
+      if (dob.value) {
+        try {
+          const r = await fetch(sel.dataset.nakshatraUrl + '?dob=' + encodeURIComponent(dob.value),
+                                { headers: { Accept: 'application/json' } });
+          if (r.ok) key = (await r.json()).key || '';
+        } catch (e) { /* offline: the server works it out on Save if the box is left blank */ }
+      }
+      if (mine !== asked) return;  // the date changed again meanwhile
+      calc = key;
+      if (!byHand) sel.value = key;
+      showNote();
+    });
+  });
+
   // ---- messages: put in again after loading, so screen readers announce them
   document.querySelectorAll('.flashes').forEach(box => {
     const html = box.innerHTML.trim();

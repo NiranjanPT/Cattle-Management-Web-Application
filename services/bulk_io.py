@@ -29,6 +29,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from psycopg.rows import tuple_row
 
 import i18n
+from services import nakshatra as nak
 
 MAX_BYTES = 5 * 1024 * 1024          # the largest file accepted
 MAX_ROWS = 5000                      # rows per file
@@ -67,7 +68,7 @@ class FileProblem(Exception):
 class Column:
     name: str             # the database column (mother_tag: the dam, by tag number)
     label: str            # English heading, the same as on the forms
-    type: str             # newtag | tag | mother | text | date | number | choice
+    type: str             # newtag | tag | mother | text | date | number | choice | nakshatra
     required: bool = False
     options: tuple = ()   # choice: the allowed values. A blank optional choice means the first one
     example: object = ""  # the template's example row; a timedelta means today plus that
@@ -101,6 +102,7 @@ def make_specs(records, species, breeds):
         Column("breed", "Breed", "text", example="Gir", examples=tuple(b for b in breeds if b != "Other")),
         Column("sex", "Sex", "choice", True, ("Female", "Male"), example="Female"),
         Column("dob", "Date of birth", "date", example=date(2022, 6, 15)),
+        Column("nakshatra", "Nakshatra", "nakshatra", example="Mula"),  # the example date's own nakshatra
         Column("color", "Colour / markings", "text", example="Red with white patches"),
         Column("weight_kg", "Weight (kg)", "number", example=380),
         Column("source", "Source", "choice", options=("Born on farm", "Purchased", "Donated"), example="Born on farm"),
@@ -287,7 +289,7 @@ def _check(col, text):
     if not text:
         if col.required:
             return None, msg("{col}: required.", col=col.label)
-        return (col.options[0] if col.type == "choice" else None), None
+        return (col.options[0] if col.type == "choice" else None), None  # a blank nakshatra: see validate()
     if len(text) > MAX_TEXT:
         return None, msg("{col}: longer than {n} characters.", col=col.label, n=MAX_TEXT)
     if text.startswith("=") or (col.type not in ("number", "date") and text.startswith(FORMULA_START)):
@@ -322,6 +324,11 @@ def _check(col, text):
                 return option, None
         return None, msg("{col}: {value} is not one of the choices ({options}).", col=col.label,
                          value=_short(text), options=col.options)
+    if col.type == "nakshatra":  # its key, English name or Marathi name
+        key = nak.lookup(text)
+        if key is None:
+            return None, msg("{col}: {value} is not one of the 27 nakshatras.", col=col.label, value=_short(text))
+        return key, None
     return text, None  # text, tag, newtag, mother
 
 
@@ -345,6 +352,8 @@ def validate(spec, rows, found, animals):
                 r.errors.append(problem)
             else:
                 r.values[col.name] = value
+        if spec.kind == "cattle" and not r.values.get("nakshatra") and r.values.get("dob"):
+            r.values["nakshatra"] = nak.from_birth_date(r.values["dob"])  # blank: worked out from the birth date
         tag = r.values.get("tag_no")
         if tag and spec.kind != "cattle":
             a = animal(tag)
@@ -530,6 +539,9 @@ def _explain(col, tr):
         parts.append(tr("One of: {options}.", options=", ".join(tr(o) for o in col.options)))
         if not col.required:
             parts.append(tr("Blank means {value}.", value=tr(col.options[0])))
+    elif col.type == "nakshatra":
+        parts.append(tr("One of the 27 nakshatras, in English or Marathi, for example {example}.", example=col.example))
+        parts.append(tr("Blank: worked out from the date of birth."))
     elif col.examples:
         parts.append(tr("Text, for example: {examples}.", examples=", ".join(tr(x) for x in col.examples[:6])))
     else:

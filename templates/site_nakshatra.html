@@ -1,0 +1,33 @@
+{% extends "site.html" %}
+{# The website's Nakshatra cattle page: the wheel, and beside it the active animals of the nakshatra chosen on it
+   (/nakshatra/<key>). Only name, photo, breed and sex are shown: app.site_nakshatra() selects nothing else. #}
+{% block title %}{{ _('Nakshatra cattle') }}{% endblock %}
+{% block site_content %}
+<section class="block nak-page" aria-labelledby="nak-title"><div class="wrap">
+  <h1 id="nak-title" class="page-title">{{ _('Nakshatra cattle') }}</h1>
+  <p class="lead">{{ _('Our speciality: every cow and bull at VrushaA2 is registered under the nakshatra it was born in, following the Hindu calendar.') }}</p>
+  <div class="nak-layout">
+    {% set wheel_label = _('Nakshatra wheel: our active cattle in each of the 27 nakshatras') %}
+    {% include "_nakshatra_wheel.html" %}
+    <section id="animals" class="nak-panel" tabindex="-1" aria-labelledby="animals-title">
+      {% if chosen %}
+      <h2 id="animals-title">{{ chosen.name }}</h2>
+      <p class="muted">{{ chosen.text }}</p>
+      {% if animals %}<ul class="nak-animals">
+        {% for a in animals %}<li>
+          {% if a.photo %}<img src="{{ url_for('static', filename='uploads/' + a.photo) }}" alt="" width="64" height="64" loading="lazy">
+          {% else %}<span class="nak-thumb" aria-hidden="true">{{ '🐂' if a.sex == 'Male' else '🐄' }}</span>{% endif %}
+          <span><b>{{ a.name|dv if a.name else a.tag_no }}</b>
+            <span class="muted">{{ (a.breed|dv ~ ' · ') if a.breed }}{{ _('Bull') if a.sex == 'Male' else _('Cow') }}</span></span>
+        </li>{% endfor %}
+      </ul>
+      {% else %}<p>{{ _('No animals in this nakshatra yet.') }}</p>{% endif %}
+      <p><a href="{{ url_for('site_nakshatra') }}">{{ _('Show the whole wheel') }}</a></p>
+      {% else %}
+      <h2 id="animals-title">{{ _('Choose a nakshatra') }}</h2>
+      <p class="muted">{{ _('Our cattle are in {n} of the 27 nakshatras. Choose a nakshatra on the wheel to meet the cows and bulls born under it.', n=with_animals) }}</p>
+      {% endif %}
+    </section>
+  </div>
+</div></section>
+{% endblock %}

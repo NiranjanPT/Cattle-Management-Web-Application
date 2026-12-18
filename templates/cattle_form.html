@@ -11,6 +11,14 @@
   <label>{{ _('Breed') }} <input name="breed" list="breeds" value="{{ v('breed') }}"><datalist id="breeds">{% for b in breeds %}<option value="{{ b }}">{{ _(b) if lang != 'en' }}</option>{% endfor %}</datalist></label>
   <label>{{ _('Sex') }} <select name="sex">{{ opts(['Female', 'Male'], c.sex if c) }}</select></label>
   <label>{{ _('Date of birth') }} <input type="date" name="dob" value="{{ v('dob') }}"></label>
+  {# app.js picks the birth date's nakshatra (the moon at 6:00 AM IST) when the date changes; a choice made by hand stays #}
+  {% set auto = nakshatra_calc and c and c.nakshatra == nakshatra_calc %}
+  <label>{{ _('Nakshatra') }} <select name="nakshatra" data-nakshatra-url="{{ url_for('nakshatra_for') }}" data-calc="{{ nakshatra_calc }}" data-note="nak-auto" aria-describedby="nak-auto nak-hint">
+    <option value="">{{ _('Not known') }}</option>
+    {% for n in NAKSHATRAS %}<option value="{{ n.key }}" {{ 'selected' if c and c.nakshatra == n.key }}>{{ n.mr if lang == 'mr' else n.en }}</option>{% endfor %}
+  </select>
+    <span id="nak-auto" class="small nak-auto" role="status"{% if not auto %} hidden{% endif %}>✓ {{ _('Calculated from birth date, change if needed.') }}</span>
+    <span id="nak-hint" class="small muted">{{ _('Left blank, it is worked out from the date of birth.') }}</span></label>
   <label>{{ _('Colour / markings') }} <input name="color" value="{{ v('color') }}"></label>
   <label>{{ _('Weight (kg)') }} <input type="number" step="0.1" name="weight_kg" value="{{ v('weight_kg') }}"></label>
   <label>{{ _('Source') }} <select name="source">{{ opts(['Born on farm', 'Purchased', 'Donated'], c.source if c) }}</select></label>

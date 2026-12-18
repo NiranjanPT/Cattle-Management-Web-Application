@@ -28,6 +28,7 @@
     <dt>{{ _('Type') }}</dt><dd>{{ _(c.species) }}, {{ _(c.sex) }}</dd>
     <dt>{{ _('Breed') }}</dt><dd>{{ c.breed|dv or '—' }}</dd>
     <dt>{{ _('Born') }}</dt><dd>{{ c.dob or '—' }} {% if c.dob %}<span class="muted">({{ age_text(c.dob) }})</span>{% endif %}</dd>
+    <dt>{{ _('Nakshatra') }}</dt><dd>{% if c.nakshatra %}<a href="{{ url_for('cattle_list', nakshatra=c.nakshatra) }}" title="{{ _('All active animals of this nakshatra') }}">{{ nakshatra_name(c.nakshatra, lang) }}</a>{% else %}—{% endif %}</dd>
     <dt>{{ _('Colour') }}</dt><dd>{{ c.color|dv or '—' }}</dd>
     <dt>{{ _('Weight') }}</dt><dd>{{ (c.weight_kg|num ~ ' kg') if c.weight_kg else '—' }}</dd>
     <dt>{{ _('Source') }}</dt><dd>{{ _(c.source) if c.source else '—' }}{% if c.purchase_date %}, {{ c.purchase_date }}{% endif %}{% if c.purchase_price %}, {{ c.purchase_price|money }}{% endif %}</dd>

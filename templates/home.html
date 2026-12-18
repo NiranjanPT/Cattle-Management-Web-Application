@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{# One screen, no scrolling on a laptop: the header, the hero, and the facts strip at the bottom.
-   Everything else is on its own page: About us, Products, How to order, Contact. #}
+{# One screen, no scrolling on a laptop: the header, the hero, the Nakshatra cattle band and the facts strip.
+   Everything else is on its own page: About us, Nakshatra cattle, Products, How to order, Contact. #}
 {% block title %}{{ _('Pure A2 milk from desi cows') }}{% endblock %}
 {% block head %}
 <meta name="description" content="{{ _('VrushaA2 Dairy Tech Pvt. Ltd.: A2 milk, ghee and dairy products from desi cows, delivered to your door.') }}">
@@ -24,6 +24,19 @@
       <a class="btn ghost lg" href="{{ url_for('site_products') }}">{{ _('See our products') }}</a>
     </div>
   </div>
+</div></section>
+{# our speciality, one short band: the full wheel is on its own page, so the home page stays one screen #}
+<section class="nak-band" aria-labelledby="nak-band-title"><div class="wrap nak-band-row">
+  <svg class="nak-icon" viewBox="0 0 64 64" width="56" height="56" aria-hidden="true" focusable="false">
+    <circle cx="32" cy="32" r="29"/><circle cx="32" cy="32" r="12"/>
+    {% for i in range(27) %}<line x1="32" y1="3" x2="32" y2="20" transform="rotate({{ (i * 360 / 27)|round(2) }} 32 32)"/>{% endfor %}
+  </svg>
+  <div class="nak-band-text">
+    <h2 id="nak-band-title">{{ _('Nakshatra cattle') }}{% if lang != 'mr' %} <span lang="mr">· नक्षत्र गोवंश</span>{% endif %}</h2>
+    <p>{{ _('Our speciality: every cow and bull at VrushaA2 is registered under the nakshatra it was born in, following the Hindu calendar.') }}
+      {% if stats.nakshatras %}<b>{{ _('Animals in {n} of 27 nakshatras.', n=stats.nakshatras) }}</b>{% endif %}</p>
+  </div>
+  <a class="btn" href="{{ url_for('site_nakshatra') }}">{{ _('See the nakshatra wheel') }} <span aria-hidden="true">→</span></a>
 </div></section>
 <section class="facts-band" aria-label="{{ _('About the farm') }}"><div class="wrap facts-row">
   {% if stats.cattle %}<div><b>{{ stats.cattle }}</b><span>{{ _('desi cattle in our care') }}</span></div>{% endif %}

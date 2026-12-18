@@ -14,6 +14,8 @@ from functools import lru_cache
 
 import ephem
 
+from services import nakshatra as _nakshatra_names
+
 IST = timezone(timedelta(hours=5, minutes=30))
 
 LOCATION = os.environ.get("FARM_LOCATION", "Sangli")
@@ -41,36 +43,22 @@ WEEKDAYS = ["Somavara", "Mangalavara", "Budhavara", "Guruvara",
 RASHIS = ["Mesha", "Vrishabha", "Mithuna", "Karka", "Simha", "Kanya",
           "Tula", "Vrishchika", "Dhanu", "Makara", "Kumbha", "Meena"]
 
-# name, Devanagari, ruling planet, deity, symbol
-NAKSHATRAS = [
-    ("Ashwini", "अश्विनी", "Ketu", "Ashwini Kumaras", "Horse's head"),
-    ("Bharani", "भरणी", "Venus", "Yama", "Yoni"),
-    ("Krittika", "कृत्तिका", "Sun", "Agni", "Razor / flame"),
-    ("Rohini", "रोहिणी", "Moon", "Brahma (Prajapati)", "Chariot"),
-    ("Mrigashira", "मृगशीर्ष", "Mars", "Soma", "Deer's head"),
-    ("Ardra", "आर्द्रा", "Rahu", "Rudra", "Teardrop"),
-    ("Punarvasu", "पुनर्वसु", "Jupiter", "Aditi", "Quiver of arrows"),
-    ("Pushya", "पुष्य", "Saturn", "Brihaspati", "Cow's udder"),
-    ("Ashlesha", "आश्लेषा", "Mercury", "Nagas", "Coiled serpent"),
-    ("Magha", "मघा", "Ketu", "Pitris", "Royal throne"),
-    ("Purva Phalguni", "पूर्वा फाल्गुनी", "Venus", "Bhaga", "Front legs of a bed"),
-    ("Uttara Phalguni", "उत्तरा फाल्गुनी", "Sun", "Aryaman", "Back legs of a bed"),
-    ("Hasta", "हस्त", "Moon", "Savitr", "Hand"),
-    ("Chitra", "चित्रा", "Mars", "Vishvakarma", "Bright jewel"),
-    ("Swati", "स्वाती", "Rahu", "Vayu", "Young shoot"),
-    ("Vishakha", "विशाखा", "Jupiter", "Indra and Agni", "Triumphal arch"),
-    ("Anuradha", "अनुराधा", "Saturn", "Mitra", "Lotus"),
-    ("Jyeshtha", "ज्येष्ठा", "Mercury", "Indra", "Earring"),
-    ("Mula", "मूल", "Ketu", "Nirriti", "Bunch of roots"),
-    ("Purva Ashadha", "पूर्वाषाढा", "Venus", "Apas", "Winnowing fan"),
-    ("Uttara Ashadha", "उत्तराषाढा", "Sun", "Vishvedevas", "Elephant tusk"),
-    ("Shravana", "श्रवण", "Moon", "Vishnu", "Ear"),
-    ("Dhanishta", "धनिष्ठा", "Mars", "Eight Vasus", "Drum"),
-    ("Shatabhisha", "शतभिषा", "Rahu", "Varuna", "Empty circle"),
-    ("Purva Bhadrapada", "पूर्वा भाद्रपदा", "Jupiter", "Aja Ekapada", "Front of a funeral cot"),
-    ("Uttara Bhadrapada", "उत्तरा भाद्रपदा", "Saturn", "Ahirbudhnya", "Back of a funeral cot"),
-    ("Revati", "रेवती", "Mercury", "Pushan", "Fish"),
+# ruling planet, deity, symbol of each nakshatra, in order; the names come from services/nakshatra.py
+_NAKSHATRA_DETAILS = [
+    ("Ketu", "Ashwini Kumaras", "Horse's head"), ("Venus", "Yama", "Yoni"), ("Sun", "Agni", "Razor / flame"),
+    ("Moon", "Brahma (Prajapati)", "Chariot"), ("Mars", "Soma", "Deer's head"), ("Rahu", "Rudra", "Teardrop"),
+    ("Jupiter", "Aditi", "Quiver of arrows"), ("Saturn", "Brihaspati", "Cow's udder"),
+    ("Mercury", "Nagas", "Coiled serpent"), ("Ketu", "Pitris", "Royal throne"),
+    ("Venus", "Bhaga", "Front legs of a bed"), ("Sun", "Aryaman", "Back legs of a bed"), ("Moon", "Savitr", "Hand"),
+    ("Mars", "Vishvakarma", "Bright jewel"), ("Rahu", "Vayu", "Young shoot"),
+    ("Jupiter", "Indra and Agni", "Triumphal arch"), ("Saturn", "Mitra", "Lotus"), ("Mercury", "Indra", "Earring"),
+    ("Ketu", "Nirriti", "Bunch of roots"), ("Venus", "Apas", "Winnowing fan"), ("Sun", "Vishvedevas", "Elephant tusk"),
+    ("Moon", "Vishnu", "Ear"), ("Mars", "Eight Vasus", "Drum"), ("Rahu", "Varuna", "Empty circle"),
+    ("Jupiter", "Aja Ekapada", "Front of a funeral cot"), ("Saturn", "Ahirbudhnya", "Back of a funeral cot"),
+    ("Mercury", "Pushan", "Fish"),
 ]
+# name, Devanagari, ruling planet, deity, symbol
+NAKSHATRAS = [(n.en, n.mr, *d) for n, d in zip(_nakshatra_names.NAKSHATRAS, _NAKSHATRA_DETAILS)]
 NAK_SPAN = 360 / 27
 PADA_SPAN = NAK_SPAN / 4
 

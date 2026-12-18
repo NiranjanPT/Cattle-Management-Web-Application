@@ -1,13 +1,14 @@
 {% extends "base.html" %}{% block title %}{{ _('Cattle register') }}{% endblock %}
 {% block content %}
+{% set nk_arg = nk or None %}
 <div class="row spread page-head"><h1>{{ _('Cattle register') }}</h1><div class="actions no-print">
   <a class="btn ghost" href="{{ url_for('import_page', kind='cattle') }}">⬆ {{ _('Import CSV') }}</a>
-  <a class="btn ghost" href="{{ url_for('cattle_export', status=status, q=s or None, stage=stage) }}">⬇ {{ _('Export to Excel') }}</a>
+  <a class="btn ghost" href="{{ url_for('cattle_export', status=status, q=s or None, stage=stage, nakshatra=nk_arg) }}">⬇ {{ _('Export to Excel') }}</a>
   <a class="btn" href="{{ url_for('cattle_form') }}">+ {{ _('Add animal') }}</a></div></div>
 {# quick filters: a stage covers active females only, so its link leaves out ?status= (the default is Active) #}
 <nav class="tabs no-print" aria-label="{{ _('Milk and pregnancy') }}">
-  <a href="{{ url_for('cattle_list', status=status, q=s or None) }}" class="{{ 'on' if not stage }}"{% if not stage %} aria-current="page"{% endif %}>{{ _('All') }} ({{ everyone }})</a>
-  {% for k, label in stages.items() %}<a href="{{ url_for('cattle_list', stage=k, q=s or None) }}" class="{{ 'on' if stage == k }}"{% if stage == k %} aria-current="page"{% endif %}>{{ _(label) }} ({{ counts[k] }})</a>{% endfor %}
+  <a href="{{ url_for('cattle_list', status=status, q=s or None, nakshatra=nk_arg) }}" class="{{ 'on' if not stage }}"{% if not stage %} aria-current="page"{% endif %}>{{ _('All') }} ({{ everyone }})</a>
+  {% for k, label in stages.items() %}<a href="{{ url_for('cattle_list', stage=k, q=s or None, nakshatra=nk_arg) }}" class="{{ 'on' if stage == k }}"{% if stage == k %} aria-current="page"{% endif %}>{{ _(label) }} ({{ counts[k] }})</a>{% endfor %}
 </nav>
 <form class="row card filters no-print" method="get" role="search">
   {% if stage %}<input type="hidden" name="stage" value="{{ stage }}">{% endif %}
@@ -15,16 +16,22 @@
   <label>{{ _('Status') }} <select name="status">
     {% for st in ['Active', 'Sold', 'Dead', ''] %}<option value="{{ st }}" {{ 'selected' if status == st }}>{{ _(st or 'All') }}</option>{% endfor %}
   </select></label>
+  <label>{{ _('Nakshatra') }} <select name="nakshatra">
+    <option value="">{{ _('All') }}</option>
+    {% for n in NAKSHATRAS %}<option value="{{ n.key }}" {{ 'selected' if nk == n.key }}>{{ n.mr if lang == 'mr' else n.en }}</option>{% endfor %}
+    <option value="none" {{ 'selected' if nk == 'none' }}>{{ _('Not known') }}</option>
+  </select></label>
   <button>{{ _('Filter') }}</button>
   <span class="muted small">{{ _('{n} animals', n=pager.total) }}</span>
 </form>
 {% set admin = user.role == 'admin' %}
 <div class="card table-wrap scroll" tabindex="0" role="region" aria-label="{{ _('Cattle register') }}"><table>
-<thead><tr><th>{{ _('Tag') }}</th><th>{{ _('Name') }}</th><th>{{ _('Type') }}</th><th>{{ _('Breed') }}</th><th>{{ _('Sex') }}</th><th>{{ _('Age') }}</th><th class="n">{{ _('Weight (kg)') }}</th><th>{{ _('Status') }}</th>{% if admin %}<th class="no-print"><span class="sr-only">{{ _('Actions') }}</span></th>{% endif %}</tr></thead>
+<thead><tr><th>{{ _('Tag') }}</th><th>{{ _('Name') }}</th><th>{{ _('Type') }}</th><th>{{ _('Breed') }}</th><th>{{ _('Sex') }}</th><th>{{ _('Age') }}</th><th>{{ _('Nakshatra') }}</th><th class="n">{{ _('Weight (kg)') }}</th><th>{{ _('Status') }}</th>{% if admin %}<th class="no-print"><span class="sr-only">{{ _('Actions') }}</span></th>{% endif %}</tr></thead>
 <tbody>
 {% for c in rows %}
 <tr><td><a href="{{ url_for('cattle_profile', cid=c.id) }}"><b>{{ c.tag_no }}</b></a></td><td>{{ c.name|dv }}</td>
 <td>{{ _(c.species) }}</td><td>{{ c.breed|dv }}</td><td>{{ _(c.sex) }}</td><td>{{ age_text(c.dob) }}</td>
+<td>{{ nakshatra_name(c.nakshatra, lang) }}</td>
 <td class="n">{{ c.weight_kg|num }}</td>
 <td><span class="badge {{ 'ok' if c.status == 'Active' else 'bad' if c.status == 'Dead' else '' }}">{{ _(c.status) }}</span>
   {%- if c.is_pregnant %} <span class="badge warn">{{ _('Pregnant') }}</span>{% endif %}
@@ -34,7 +41,7 @@
   onsubmit="return confirm({{ _('Remove {animal} and delete all its health, vaccination, feeding, breeding and milk records? This cannot be undone.', animal=c.tag_no ~ (' (' ~ c.name|dv ~ ')' if c.name else ''))|tojson|forceescape }})">
   <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ request.full_path }}">
   <button class="danger sm" aria-label="{{ _('Remove') }} {{ c.tag_no }}">{{ _('Remove') }}</button></form></td>{% endif %}</tr>
-{% else %}<tr><td colspan="{{ 9 if admin else 8 }}" class="muted">{{ _('No animals found.') }}</td></tr>{% endfor %}
+{% else %}<tr><td colspan="{{ 10 if admin else 9 }}" class="muted">{{ _('No animals found.') }}</td></tr>{% endfor %}
 </tbody></table></div>
 {% include "_pager.html" %}
 {% endblock %}

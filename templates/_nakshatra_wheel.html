@@ -1,0 +1,26 @@
+{# The nakshatra wheel: 27 segments, Ashwini at the top, going clockwise; the logo and name in the centre.
+   wheel: segments from app.nakshatra_wheel() (services/nakshatra.py works out the shapes); wheel_label: its name.
+   Each segment is a link (the register filtered to it, or the website's list of its animals), with the cows and
+   bulls in its tooltip and aria-label. In a narrow space (a phone, a narrow card) the 27 cards show instead. #}
+<div class="nak-wheel">
+<svg class="nak-svg" viewBox="0 0 720 720" role="group" aria-label="{{ wheel_label }}">
+  {% for s in wheel %}
+  <a href="{{ s.href }}" class="nak-seg{{ ' has' if s.total }}{{ ' on' if s.on }}" aria-label="{{ s.aria }}"{% if s.on %} aria-current="true"{% endif %}>
+    <title>{{ s.aria }}</title>
+    <path d="{{ s.path }}"/>
+    <text class="nak-name" x="{{ s.lx }}" y="{{ s.ly }}" transform="rotate({{ s.rotate }} {{ s.lx }} {{ s.ly }})" text-anchor="middle" dominant-baseline="central">{{ s.name }}</text>
+    {% if s.total %}<circle class="nak-badge" cx="{{ s.bx }}" cy="{{ s.by }}" r="17"/>
+    <text class="nak-count" x="{{ s.bx }}" y="{{ s.by }}" text-anchor="middle" dominant-baseline="central">{{ s.total }}</text>{% endif %}
+  </a>
+  {% endfor %}
+  <g class="nak-centre" aria-hidden="true">
+    <circle cx="360" cy="360" r="128"/>
+    <image href="{{ url_for('static', filename='brand/logo-mark.svg') }}" x="288" y="250" width="144" height="144"/>
+    <text x="360" y="428" text-anchor="middle" dominant-baseline="central">{{ _(BRAND) }}</text>
+  </g>
+</svg>
+<ol class="nak-cards" aria-label="{{ wheel_label }}">
+  {% for s in wheel %}<li><a href="{{ s.href }}" class="{{ 'has' if s.total }}{{ ' on' if s.on }}"{% if s.on %} aria-current="true"{% endif %}>
+    <span class="no" aria-hidden="true">{{ s.no }}</span><b>{{ s.name }}</b><span class="c">{{ s.text }}</span></a></li>{% endfor %}
+</ol>
+</div>

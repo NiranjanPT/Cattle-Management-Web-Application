@@ -17,7 +17,7 @@ TABLES = {"users", "cattle", "products", "orders", "order_items", "health_record
 
 MIGRATIONS = ["0001_initial_schema.py", "0002_tasks.py", "0003_text_translations.py", "0004_user_city_pincode.py",
               "0005_order_expected_delivery.py", "0006_home_delivery.py", "0007_breeding_reminders_genetics.py",
-              "0008_task_review.py"]  # in order
+              "0008_task_review.py", "0009_cattle_nakshatra.py"]  # in order
 
 
 def _migration_module(name="0001_initial_schema.py"):
@@ -77,6 +77,7 @@ def test_seed_demo(empty_db):
     with psycopg.connect(empty_db, prepare_threshold=None) as c:
         names = c.execute("SELECT i.name, p.name FROM order_items i JOIN products p ON p.id=i.product_id").fetchall()
     assert all(a == b for a, b in names)  # items point at the right products
+    assert _count("cattle WHERE nakshatra IS NULL") == 0  # every demo animal has a birth date, so a nakshatra
     again = subprocess.run(run, cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
     assert again.returncode != 0 and "already has cattle" in again.stderr
     assert _count("cattle") == 8
@@ -127,4 +128,31 @@ def test_migration_0008_moves_existing_tasks_and_back(empty_db):
         got = dict(c.execute("SELECT title, status FROM tasks").fetchall())
         assert got == {"nobody": "Open", "staff's": "Open", "admin's": "Open", "disabled's": "Open", "done": "Done"}
         assert c.execute("SELECT done_by FROM tasks WHERE title='done'").fetchone()[0] == staff
+    alembic("upgrade", "head")
+
+
+def _columns(conn, table):
+    return {r[0] for r in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name=%s",
+                                       (table,))}
+
+
+def test_migration_0009_fills_nakshatra_from_birth_dates_and_back(empty_db):
+    alembic("downgrade", "0008")
+    with psycopg.connect(empty_db, prepare_threshold=None, autocommit=True) as c:
+        assert "nakshatra" not in _columns(c, "cattle")
+        for tag, dob in [("BORN", "2022-06-15"), ("UNKNOWN", None)]:
+            c.execute("INSERT INTO cattle (tag_no, sex, dob) VALUES (%s, 'Female', %s)", (tag, dob))
+    alembic("upgrade", "head")
+    with psycopg.connect(empty_db, prepare_threshold=None, autocommit=True) as c:
+        # 2022-06-15, 6:00 AM IST: the moon is 7 deg into Mula
+        assert dict(c.execute("SELECT tag_no, nakshatra FROM cattle").fetchall()) == {"BORN": "mula", "UNKNOWN": None}
+        c.execute("UPDATE cattle SET nakshatra='uttara_bhadrapada' WHERE tag_no='UNKNOWN'")  # any of the 27 keys
+        with pytest.raises(psycopg.errors.CheckViolation):
+            c.execute("UPDATE cattle SET nakshatra='xyz' WHERE tag_no='BORN'")
+        with pytest.raises(psycopg.errors.CheckViolation):
+            c.execute("UPDATE cattle SET nakshatra='Mula' WHERE tag_no='BORN'")  # the key, not the name
+    alembic("downgrade", "0008")
+    with psycopg.connect(empty_db, prepare_threshold=None, autocommit=True) as c:
+        assert "nakshatra" not in _columns(c, "cattle")
+        assert c.execute("SELECT count(*) FROM cattle").fetchone()[0] == 2  # the animals stay
     alembic("upgrade", "head")

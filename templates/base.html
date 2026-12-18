@@ -54,6 +54,7 @@
   {% else %}
     {{ navlink(url_for('index'), _('Home'), ep in ('index', 'website')) }}
     {{ navlink(url_for('site_about'), _('About us'), ep == 'site_about') }}
+    {{ navlink(url_for('site_nakshatra'), _('Nakshatra cattle'), ep == 'site_nakshatra') }}
     {{ navlink(url_for('site_products'), _('Products'), ep == 'site_products') }}
     {{ navlink(url_for('site_order'), _('How to order'), ep == 'site_order') }}
     {{ navlink(url_for('site_contact'), _('Contact'), ep == 'site_contact') }}

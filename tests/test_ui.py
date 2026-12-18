@@ -181,7 +181,7 @@ def test_dashboard_quick_actions(fresh_db, place):
     for link in ["/cattle/new", "/records/milk/new", "/import", "/cattle/export.xlsx", "/records/health/export.xlsx"]:
         assert f'href="{link}' in quick, link
     assert "Add cattle" in quick and "Add record" in quick and "Import CSV" in quick and "Reports" in quick
-    assert page.count('class="view-all"') == 5  # breeding records, tasks, calendar, milk, records
+    assert page.count('class="view-all"') == 6  # breeding records, tasks, calendar, milk, records, cattle register
 
 
 def test_animal_profile_has_tabs(fresh_db, place):

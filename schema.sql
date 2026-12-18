@@ -230,3 +230,10 @@ CREATE TABLE task_events (
 );
 CREATE INDEX idx_task_events_task ON task_events (task_id, created_at);
 ALTER TABLE tasks ADD CONSTRAINT tasks_status_check CHECK (status IN ('Unassigned', 'Assigned', 'Submitted', 'Rework', 'Done'));
+
+-- Migration 0009: each animal's birth nakshatra, as a fixed English key (services/nakshatra.py has the list and
+-- the Marathi names). The migration also fills it in for animals that already have a birth date.
+ALTER TABLE cattle ADD COLUMN nakshatra TEXT CHECK (nakshatra IN ('ashwini', 'bharani', 'krittika', 'rohini',
+    'mrigashira', 'ardra', 'punarvasu', 'pushya', 'ashlesha', 'magha', 'purva_phalguni', 'uttara_phalguni', 'hasta',
+    'chitra', 'swati', 'vishakha', 'anuradha', 'jyeshtha', 'mula', 'purva_ashadha', 'uttara_ashadha', 'shravana',
+    'dhanishta', 'shatabhisha', 'purva_bhadrapada', 'uttara_bhadrapada', 'revati'));
