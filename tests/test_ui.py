@@ -86,7 +86,7 @@ def test_back_goes_to_the_page_above(fresh_db, place):
     expected = {
         "/cattle": "/dashboard", f"/cattle/{cow}": "/cattle", f"/cattle/{cow}/edit": f"/cattle/{cow}",
         "/cattle/new": "/cattle", "/records/milk": "/dashboard", "/records/milk/new": "/records/milk",
-        f"/records/milk/{rid}/edit": "/records/milk", "/tasks/new": "/tasks", "/import?kind=milk": "/records/milk",
+        f"/records/milk/{rid}/edit": "/records/milk", "/tasks": "/dashboard", "/import?kind=milk": "/records/milk",
         "/import": "/cattle", f"/orders/{oid}": "/admin/orders", "/admin/products/new": "/admin/products",
         "/calendar/nakshatras": "/calendar", "/calendar": "/dashboard", "/profile": "/dashboard", "/cart": "/shop",
         "/shop": "/dashboard", "/no-such-page": "/dashboard",
@@ -181,7 +181,7 @@ def test_dashboard_quick_actions(fresh_db, place):
     for link in ["/cattle/new", "/records/milk/new", "/import", "/cattle/export.xlsx", "/records/health/export.xlsx"]:
         assert f'href="{link}' in quick, link
     assert "Add cattle" in quick and "Add record" in quick and "Import CSV" in quick and "Reports" in quick
-    assert page.count('class="view-all"') >= 4
+    assert page.count('class="view-all"') == 5  # breeding records, tasks, calendar, milk, records
 
 
 def test_animal_profile_has_tabs(fresh_db, place):

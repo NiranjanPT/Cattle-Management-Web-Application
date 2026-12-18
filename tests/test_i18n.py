@@ -48,6 +48,9 @@ def _data_texts(app):
         for _, label, _, options in cfg["fields"]:
             out |= {label, label.replace(" (blank = auto)", ""), *(options or [])}
     out |= {label for label, _ in app.USER_SORTS.values()}
+    out |= {*app.breeding.TITLES.values(), *app.breeding.STATUS_LABELS.values(), *app.breeding.DRY_LABELS,
+            app.breeding.REINSEMINATE, *app.breeding.STAGES.values(), *app.PURITY, *app.A2_STATUSES,
+            *app.taskflow.STATUS_LABELS.values(), *app.taskflow.ACTIONS.values()}
     out |= {*panchang.TITHIS, *panchang.WEEKDAYS, *panchang.RASHIS}
     out |= {n[i] for n in panchang.NAKSHATRAS for i in (2, 3, 4)}
     out |= {a[3] for a in panchang.AGNIVAS.values()}

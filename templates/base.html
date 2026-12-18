@@ -41,7 +41,9 @@
     {# green count: orders customers have placed that nobody has dealt with yet (status Pending) #}
     {% set new_badge %}{% if new_orders %} <span class="badge new" title="{{ _('New orders: {n}', n=new_orders) }}"><span aria-hidden="true">{{ new_orders }}</span><span class="sr-only">{{ _('New orders: {n}', n=new_orders) }}</span></span>{% endif %}{% endset %}
     {{ navlink(url_for('manage_orders'), _('Customer orders'), ep in ('manage_orders', 'order_detail'), new_badge) }}
-    {% set due %}{% if tasks_due %} <span class="badge bad" title="{{ _('due today or overdue') }}">{{ tasks_due }}</span>{% endif %}{% endset %}
+    {# tasks waiting for this user: the admin's to review or to assign; staff's sent back, due today or overdue #}
+    {% set due_title = _('waiting for review or to assign') if user.role == 'admin' else _('sent back, due today or overdue') %}
+    {% set due %}{% if tasks_due %} <span class="badge bad" title="{{ due_title }}">{{ tasks_due }}</span>{% endif %}{% endset %}
     {{ navlink(url_for('tasks'), _('Tasks'), ep.startswith('task'), due) }}
     {{ navlink(url_for('calendar'), _('Calendar'), ep in ('calendar', 'nakshatras')) }}
     {% if user.role == 'admin' %}{{ navlink(url_for('users'), _('Users'), ep in ('users', 'user_form')) }}{% endif %}

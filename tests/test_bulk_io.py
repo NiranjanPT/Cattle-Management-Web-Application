@@ -375,6 +375,6 @@ def test_big_herd_totals_show_on_the_dashboard_and_record_pages(fresh_db, herd):
     dash = text(b.get("/dashboard"))
     with a.app.app_context():
         day = a.q("SELECT SUM(litres) AS l FROM milk_records WHERE date=CURRENT_DATE", one=True)["l"]
-    assert day > 100 and '<section class="card wide" aria-labelledby="milk-title">' in dash  # the chart's full width
+    assert day > 100 and f'<span class="v">{a.num(day)} L</span>' in dash  # the Milk today tile
     # whole litres over the bar once a day passes 100, so the labels fit; the exact figure in its tooltip
     assert f': {a.num(day)} L"><span class="val">{round(day)}</span>' in dash

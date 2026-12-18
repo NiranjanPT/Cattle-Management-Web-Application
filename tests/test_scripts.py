@@ -12,11 +12,12 @@ from conftest import ROOT, TEST_URL, alembic, reset_db
 
 # every table the migrations create, besides alembic_version
 TABLES = {"users", "cattle", "products", "orders", "order_items", "health_records", "vaccinations", "feedings",
-          "breedings", "milk_records", "tasks", "task_animals", "text_translations", "settings"}
+          "breedings", "milk_records", "tasks", "task_animals", "text_translations", "settings", "task_events"}
 
 
 MIGRATIONS = ["0001_initial_schema.py", "0002_tasks.py", "0003_text_translations.py", "0004_user_city_pincode.py",
-              "0005_order_expected_delivery.py", "0006_home_delivery.py"]  # in order
+              "0005_order_expected_delivery.py", "0006_home_delivery.py", "0007_breeding_reminders_genetics.py",
+              "0008_task_review.py"]  # in order
 
 
 def _migration_module(name="0001_initial_schema.py"):
@@ -95,3 +96,35 @@ def test_migration_0004_takes_pincodes_from_old_addresses(empty_db):
         assert c.execute("SELECT address FROM users WHERE username='withpin'").fetchone()[0].endswith("416416")  # kept
         with pytest.raises(psycopg.errors.CheckViolation):
             c.execute("UPDATE users SET pincode='12345' WHERE username='nopin'")
+
+
+def test_migration_0008_moves_existing_tasks_and_back(empty_db):
+    alembic("downgrade", "0007")
+    with psycopg.connect(empty_db, prepare_threshold=None, autocommit=True) as c:
+        def user(name, role, active=1):
+            return c.execute("INSERT INTO users (username, password_hash, full_name, role, active)"
+                             " VALUES (%s, 'x', %s, %s, %s) RETURNING id", (name, name, role, active)).fetchone()[0]
+        staff, boss, gone = user("ravi", "staff"), user("boss", "admin"), user("old", "staff", 0)
+        for title, status, who in [("nobody", "Open", None), ("staff's", "Open", staff), ("admin's", "Open", boss),
+                                   ("disabled's", "Open", gone), ("done", "Done", staff)]:
+            c.execute("INSERT INTO tasks (title, kind, due_date, status, assigned_to, done_at, done_by)"
+                      " VALUES (%s, 'other', CURRENT_DATE, %s, %s, %s, %s)",
+                      (title, status, who, "2026-12-01 10:00+05:30" if status == "Done" else None,
+                       who if status == "Done" else None))
+    alembic("upgrade", "head")
+    with psycopg.connect(empty_db, prepare_threshold=None, autocommit=True) as c:
+        got = {r[0]: r[1:] for r in c.execute("SELECT title, status, assigned_to, approved_by, approved_at IS NOT NULL"
+                                               " FROM tasks")}
+        assert got == {"nobody": ("Unassigned", None, None, False), "staff's": ("Assigned", staff, None, False),
+                       "admin's": ("Unassigned", None, None, False), "disabled's": ("Unassigned", None, None, False),
+                       "done": ("Done", staff, staff, True)}
+        assert c.execute("SELECT submitted_by FROM tasks WHERE title='done'").fetchone()[0] == staff  # was done_by
+        with pytest.raises(psycopg.errors.CheckViolation):
+            c.execute("UPDATE tasks SET status='Open' WHERE title='nobody'")
+        c.execute("INSERT INTO task_events (task_id, action) SELECT id, 'approve' FROM tasks WHERE title='done'")
+    alembic("downgrade", "0007")
+    with psycopg.connect(empty_db, prepare_threshold=None, autocommit=True) as c:
+        got = dict(c.execute("SELECT title, status FROM tasks").fetchall())
+        assert got == {"nobody": "Open", "staff's": "Open", "admin's": "Open", "disabled's": "Open", "done": "Done"}
+        assert c.execute("SELECT done_by FROM tasks WHERE title='done'").fetchone()[0] == staff
+    alembic("upgrade", "head")

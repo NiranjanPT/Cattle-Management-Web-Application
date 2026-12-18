@@ -85,15 +85,38 @@ h2 { font-size: 21px; line-height: 1.3; margin: 0 0 12px; }
 .spread { justify-content: space-between; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; margin-bottom: 16px; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; margin-bottom: 8px; }
-.card-head h2 { margin: 0; }
+.card-head h2, .card-head h3 { margin: 0; }
 .view-all { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 4px; font-weight: 600; font-size: 16px; }
 .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); }
 .grid > * { min-width: 0; }
 .grid > .card { margin-bottom: 0; }
 .grid > .wide { grid-column: 1 / -1; }
-/* the dashboard: the milk chart takes two of three columns, the other cards fill in around it */
-.grid.dash { align-items: start; }
-@media (min-width: 1200px) { .grid.dash { grid-template-columns: repeat(3, minmax(0, 1fr)); } .grid.dash > .wide { grid-column: span 2; } }
+/* the dashboard: a medium font; the cards of a row share one height */
+.grid.dash { align-items: stretch; }
+@media (min-width: 900px) { .dash-page .grid.dash > .card { min-height: 320px; } }  /* side by side only; phones stack them */
+.grid.dash.trio { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@media (min-width: 900px) { .grid.dash.trio { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1300px) { .grid.dash.trio { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.grid.dash.pair { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.grid.dash + .grid.dash { margin-top: 12px; }
+@media (min-width: 900px) { .grid.dash.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.dash-page .bars { height: 210px; padding-top: 22px; }
+.dash-page .bar .val, .dash-page .bar-labels span { font-size: 13px; }
+.card .scroll-y { max-height: 20rem; overflow: auto; }
+.dash-page { font-size: 15px; line-height: 1.5; }
+@media (pointer: fine) { .dash-page { --tap: 34px; } }  /* mouse: smaller buttons; touch screens keep 44 px */
+.dash-page .page-head { margin-bottom: 10px; }
+.dash-page h1 { font-size: 22px; margin: 0; }
+.dash-page h2 { font-size: 17px; }
+.dash-page .card { padding: 12px 14px; }
+.dash-page .card-head { margin-bottom: 4px; }
+.dash-page th, .dash-page td, .dash-page table.compact td { padding: 4px 6px; }
+.dash-page .small, .dash-page .badge, .dash-page .view-all, .dash-page th, .dash-page .btn.sm, .dash-page button.sm,
+.dash-page .menu-note { font-size: 13.5px; }
+.dash-page p { margin: 4px 0; }
+.dash-page table.events td.what { width: 100%; }  /* date and tag stay narrow, the event takes the rest */
+.dash-today { font-size: 14px; color: var(--muted); text-decoration: none; }
+.dash-today:hover { color: var(--accent); }
 .tiles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); margin-bottom: 16px; }
 .tile { display: flex; flex-direction: column; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 12px 16px; color: var(--text); text-decoration: none; }
@@ -101,11 +124,22 @@ a.tile:hover { border-color: var(--accent); color: var(--text); }
 .tile .k { color: var(--muted); font-size: 16px; }
 .tile .v { font-size: 30px; line-height: 1.25; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--accent-dark); }
 .tile .s { color: var(--muted); font-size: 16px; }
+/* the dashboard's counts: one short line of seven on a desktop, four on a tablet, two on a phone */
+.tiles.counts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+@media (min-width: 700px) { .tiles.counts { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1100px) { .tiles.counts { grid-template-columns: repeat(7, minmax(0, 1fr)); } }
+.tiles.counts .tile { padding: 6px 12px; }
+.tiles.counts .k { font-size: 13.5px; }
+.tiles.counts .v { font-size: 22px; }
+.tiles.counts .s { font-size: 13px; }
+.tiles.counts .s:empty { display: none; }
 .quick { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
 .quick .menu summary.btn { padding: 0 18px; }
 .quick .menu summary.btn.ghost { color: var(--accent); }
 .quick .menu[open] summary.btn.ghost, .quick .menu summary.btn.ghost:hover { background: var(--accent-soft); color: var(--accent-dark); }
-.today-chip { margin: 0; padding: 8px 12px; text-decoration: none; color: inherit; }
+/* the last menu of the dashboard's buttons (Reports) sits at the right edge: open it leftwards, on screen */
+.page-head .quick > .menu:last-child .menu-items { left: auto; right: 0; }
+.page-head .quick { margin-bottom: 0; }
 
 /* ---------------------------------------------------------------- tables */
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -119,6 +153,8 @@ table.compact td { padding: 6px 8px; }
 .table-wrap.scroll th { position: sticky; top: 0; z-index: 1; box-shadow: inset 0 -1px 0 var(--border); }
 td.acts, td.acts form { white-space: nowrap; }
 td.acts form { display: inline; }
+/* answer buttons side by side (Pregnant / Not pregnant, Yes / No) keep a gap between them */
+.breeding-reminders td.acts form + form { margin-left: 8px; }
 td a:not(.btn) { display: inline-flex; align-items: center; min-height: var(--tap); white-space: nowrap; }
 td.acts a:not(.btn) { padding: 0 6px; }
 td:has(> a:not(.btn)), td:has(> .btn), td:has(> form) { padding-top: 0; padding-bottom: 0; vertical-align: middle; }
@@ -205,6 +241,14 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
 dl.facts dt { color: var(--muted); }
 dl.facts dd { margin: 0; }
+/* tasks: the admin's remark when a task is sent back, and a task's history */
+.remark { color: var(--danger); }
+.remark-box { font-size: 18px; }
+.card.attention { border-color: var(--danger); }
+.review { display: grid; gap: 12px; margin-top: 12px; }
+ol.history { list-style: none; margin: 0; padding: 0; }
+ol.history li { padding: 8px 0; border-bottom: 1px solid var(--border); }
+ol.history li:last-child { border-bottom: none; }
 /* tab-like link rows (record types, statuses, roles) */
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .tabs a { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 14px; border-radius: 8px; text-decoration: none;

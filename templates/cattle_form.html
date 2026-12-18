@@ -22,6 +22,14 @@
   <label>{{ _('Status') }} <select name="status">{{ opts(['Active', 'Sold', 'Dead'], c.status if c) }}</select></label>
   <label>{{ _('Photo') }} <input type="file" name="photo" accept="image/*"></label>
   <label class="full">{{ _('Notes') }} <textarea name="notes">{{ v('notes') }}</textarea></label>
+  <h2 class="full">{{ _('Genetics') }}</h2>
+  <label>{{ _('Breed purity') }} <select name="breed_purity"><option value="">{{ _('Not known') }}</option>{{ opts(purity, c.breed_purity if c) }}</select></label>
+  <label>{{ _('Cross % (for a cross-bred animal)') }} <input type="number" step="0.01" min="0" max="100" name="cross_percent" value="{{ v('cross_percent') }}"></label>
+  <label>{{ _('A2 status') }} <select name="a2_status"><option value="">{{ _('Not known') }}</option>{{ opts(a2_statuses, c.a2_status if c) }}</select></label>
+  <label>{{ _('A2 test date') }} <input type="date" name="a2_test_date" value="{{ v('a2_test_date') }}"></label>
+  <label>{{ _('A2 test lab') }} <input name="a2_test_lab" value="{{ v('a2_test_lab') }}"></label>
+  <label>{{ _('INAPH / Pashu Aadhaar no. (12 digits)') }} <input name="inaph_id" inputmode="numeric" value="{{ v('inaph_id') }}"></label>
+  <label>{{ _('Registration no.') }} <input name="registration_no" value="{{ v('registration_no') }}"></label>
   <div class="full actions"><button>{{ _('Save') }}</button> <a class="btn ghost" href="{{ url_for('cattle_profile', cid=c.id) if c else url_for('cattle_list') }}">{{ _('Cancel') }}</a></div>
 </form></div>
 {% endblock %}

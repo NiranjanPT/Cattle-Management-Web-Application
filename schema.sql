@@ -195,3 +195,38 @@ CREATE TABLE settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- Migration 0007: answers to the breeding reminders (services/breeding.py works out the reminders),
+-- and the Genetics box of the cattle register
+ALTER TABLE breedings ADD COLUMN heat_watch_from DATE;
+ALTER TABLE breedings ADD COLUMN heat_result TEXT CHECK (heat_result IN ('Heat', 'No heat'));
+ALTER TABLE breedings ADD COLUMN heat_checked_on DATE;
+ALTER TABLE breedings ADD COLUMN pregnancy_checked_on DATE;
+ALTER TABLE breedings ADD COLUMN dry_off_started_on DATE;
+ALTER TABLE breedings ADD COLUMN dried_off_on DATE;
+ALTER TABLE cattle ADD COLUMN breed_purity TEXT CHECK (breed_purity IN ('Pure', 'Cross'));
+ALTER TABLE cattle ADD COLUMN cross_percent NUMERIC(5,2) CHECK (cross_percent BETWEEN 0 AND 100);
+ALTER TABLE cattle ADD COLUMN a2_status TEXT CHECK (a2_status IN ('A2A2', 'A1A2', 'A1A1', 'Not tested'));
+ALTER TABLE cattle ADD COLUMN a2_test_date DATE;
+ALTER TABLE cattle ADD COLUMN a2_test_lab TEXT;
+ALTER TABLE cattle ADD COLUMN inaph_id TEXT CHECK (inaph_id ~ '^[0-9]{12}$');
+ALTER TABLE cattle ADD COLUMN registration_no TEXT;
+
+-- Migration 0008: task review. The admin assigns, staff submit, the admin approves (Done) or sends back (Rework);
+-- task_events keeps every step. (The migration also moves existing tasks: done ones count as approved.)
+ALTER TABLE tasks DROP CONSTRAINT tasks_status_check;
+ALTER TABLE tasks ALTER COLUMN status SET DEFAULT 'Unassigned';
+ALTER TABLE tasks RENAME COLUMN done_at TO submitted_at;
+ALTER TABLE tasks RENAME COLUMN done_by TO submitted_by;
+ALTER TABLE tasks ADD COLUMN approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE tasks ADD COLUMN approved_at TIMESTAMPTZ;
+CREATE TABLE task_events (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    action TEXT NOT NULL CHECK (action IN ('create', 'assign', 'submit', 'rework', 'approve')),
+    note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_task_events_task ON task_events (task_id, created_at);
+ALTER TABLE tasks ADD CONSTRAINT tasks_status_check CHECK (status IN ('Unassigned', 'Assigned', 'Submitted', 'Rework', 'Done'));

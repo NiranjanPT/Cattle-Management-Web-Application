@@ -107,7 +107,6 @@ MR = {
     "The expected delivery date cannot be in the past.": "अपेक्षित पोहोच तारीख मागील असू शकत नाही.",
     "Order #{id} confirmed: expected delivery {date}.": "ऑर्डर #{id} निश्चित: अपेक्षित पोहोच {date}.",
     "Tasks": "कामे",
-    "due today or overdue": "आज देय किंवा थकीत",
     "Calendar": "पंचांग",
     "Users": "वापरकर्ते",
     "My orders": "माझ्या ऑर्डर",
@@ -170,20 +169,28 @@ MR = {
 
     # ---------------------------------------------------------------- dashboard
     "Farm dashboard": "गोठा डॅशबोर्ड",
-    "Tasks today": "आजची कामे",
     "{n} overdue": "{n} थकीत",
-    "all tasks": "सर्व कामे",
     "Active cattle": "सक्रिय जनावरे",
     "{n} female": "{n} मादी",
     "Milk today": "आजचे दूध",
     "{n} L this month": "या महिन्यात {n} लि.",
     "Pregnant": "गाभण",
-    "confirmed, not yet calved": "निश्चित, अजून वेत नाही",
-    "Vaccines due": "देय लसी",
-    "overdue or in next 14 days": "थकीत किंवा पुढील 14 दिवसांत",
     "Pending orders": "प्रलंबित ऑर्डर",
-    "review": "पाहा",
-    "Shop sales": "दुकान विक्री",
+    "Farm at a glance": "गोठा एका नजरेत",
+    "Deliveries due: {n}": "देय पोहोच: {n}",
+    "Coming up": "लवकरच येणारे",
+    "Calving": "वेत",
+    "No calvings or vaccines due soon.": "लवकर कोणतेही वेत किंवा लसीकरण देय नाही.",
+    "Recent events": "अलीकडील घटना",
+    "Mark as given": "दिली म्हणून नोंदवा",
+    "Given": "दिली",
+    "Given: a later dose is recorded": "दिली: नंतरच्या मात्रेची नोंद आहे",
+    "Recording the {vaccine} dose for {tag}, due on {date}.": "{tag} साठी {date} रोजी देय असलेल्या {vaccine} मात्रेची नोंद.",
+    "Check the date given and the next due date, then save: the dose is then no longer shown as due.":
+        "दिल्याची तारीख आणि पुढील देय तारीख तपासा, मग जतन करा: त्यानंतर ही मात्रा देय म्हणून दिसणार नाही.",
+    "No events recorded yet.": "अजून कोणतीही नोंद नाही.",
+    "Vaccinated": "लसीकरण केले",
+    "Calf {tag}": "वासरू {tag}",
     "this month": "या महिन्यात",
     "Tasks this week": "या आठवड्यातील कामे",
     "Task": "काम",
@@ -194,10 +201,6 @@ MR = {
     "Milk records": "दूध नोंदी",
     "Vaccinations due": "देय लसीकरण",
     "Nothing due in the next 14 days.": "पुढील 14 दिवसांत काहीही देय नाही.",
-    "Upcoming calvings": "येणारी वेते",
-    "No confirmed pregnancies.": "निश्चित गाभण नोंदी नाहीत.",
-    "Recent health events": "अलीकडील आरोग्य नोंदी",
-    "No health records yet.": "अजून आरोग्य नोंदी नाहीत.",
 
     # ---------------------------------------------------------------- tasks
     "Due": "देय दिनांक",
@@ -205,22 +208,69 @@ MR = {
     "Assigned to": "जबाबदार",
     "Whole herd": "संपूर्ण कळप",
     "whole herd": "संपूर्ण कळप",
-    "Opens the record form, filled in; saving it completes the task":
-        "भरलेला नोंद फॉर्म उघडतो; जतन केल्यावर काम पूर्ण होते",
     "Delete this task?": "हे काम हटवायचे?",
     "Delete task": "काम हटवा",
     "New task": "नवीन काम",
     "Edit task": "काम संपादित करा",
-    "Everyone's tasks": "सर्वांची कामे",
-    "Assigned to me": "माझी कामे",
-    "{n} open.": "{n} बाकी.",
-    "For vaccination, health, feeding, breeding and milking tasks, Done → opens that record form already "
-    "filled in; saving it completes the task, and a repeating task schedules its next date.":
-        "लसीकरण, आरोग्य, चारा, प्रजनन आणि दोहनाच्या कामांसाठी «पूर्ण →» तो नोंद फॉर्म आधीच भरून उघडतो; "
-        "तो जतन केल्यावर काम पूर्ण होते आणि पुन्हा होणाऱ्या कामाची पुढची तारीख ठरते.",
-    "No open tasks. Schedule one with + New task or from a day on the calendar.":
-        "बाकी कामे नाहीत. «+ नवीन काम» ने किंवा पंचांगातील दिवसावरून काम ठरवा.",
-    "Recently done": "अलीकडे पूर्ण",
+    "My tasks": "माझी कामे",
+    "To assign": "द्यायची बाकी",
+    "Assigned": "दिलेली",
+    "Submitted for review": "तपासणीसाठी सादर",
+    "Needs rework": "पुन्हा करायचे",
+    "Created": "तयार केले",
+    "Submitted": "सादर केले",
+    "Sent back for rework": "पुन्हा करण्यासाठी परत पाठवले",
+    "Approved": "मंजूर",
+    "Approve": "मंजूर करा",
+    "Approved by": "मंजूर करणारे",
+    "Review": "तपासा",
+    "Submit": "सादर करा",
+    "Submit again": "पुन्हा सादर करा",
+    "Remark": "शेरा",
+    "Last remark": "शेवटचा शेरा",
+    "Remark: what should be put right?": "शेरा: काय दुरुस्त करायचे?",
+    "Note (optional)": "टीप (ऐच्छिक)",
+    "Note for the admin (optional)": "प्रशासकासाठी टीप (ऐच्छिक)",
+    "History": "इतिहास",
+    "No history recorded for this task.": "या कामाचा इतिहास नोंदलेला नाही.",
+    "No tasks here.": "येथे कामे नाहीत.",
+    "Nobody yet (To assign)": "अजून कोणी नाही (द्यायची बाकी)",
+    "Nothing assigned to you right now.": "सध्या तुम्हाला कोणतेही काम दिलेले नाही.",
+    "To do": "करायची कामे",
+    "Waiting for approval": "मंजुरीच्या प्रतीक्षेत",
+    "Waiting for review": "तपासणीच्या प्रतीक्षेत",
+    "Recently approved": "अलीकडे मंजूर",
+    "Staff member": "कर्मचारी",
+    "All staff": "सर्व कर्मचारी",
+    "disabled": "बंद",
+    "{n} to assign": "{n} द्यायची बाकी",
+    "{n} need rework": "{n} पुन्हा करायची",
+    "waiting for review or to assign": "तपासणीच्या प्रतीक्षेत किंवा द्यायची बाकी",
+    "sent back, due today or overdue": "परत पाठवलेली, आज देय किंवा थकीत",
+    "Approved: {title}.": "मंजूर: {title}.",
+    "Sent back for rework: {title}.": "पुन्हा करण्यासाठी परत पाठवले: {title}.",
+    "Submitted for approval: {title}.": "मंजुरीसाठी सादर केले: {title}.",
+    "An approved task cannot be changed.": "मंजूर झालेले काम बदलता येत नाही.",
+    "This task is already submitted, or is not yours to submit.":
+        "हे काम आधीच सादर केले आहे, किंवा ते सादर करणे तुमच्याकडे नाही.",
+    "This task is not waiting for review.": "हे काम तपासणीच्या प्रतीक्षेत नाही.",
+    "Write a remark: it tells the staff member what to put right.":
+        "शेरा लिहा: कर्मचाऱ्याला काय दुरुस्त करायचे ते त्यातून कळते.",
+    "Doing task {title} (due {date}).": "काम करत आहात: {title} (देय {date}).",
+    "Check the details and save: the task is then submitted to the admin for approval.":
+        "तपशील तपासा आणि जतन करा: त्यानंतर काम प्रशासकाकडे मंजुरीसाठी सादर होते.",
+    "Opens the record form, filled in; saving it submits the task for approval":
+        "भरलेला नोंद फॉर्म उघडतो; तो जतन केल्यावर काम मंजुरीसाठी सादर होते",
+    "Put the record right first if needed (Records → Edit), then submit again.":
+        "गरज असल्यास आधी नोंद दुरुस्त करा (नोंदी → संपादित करा), मग पुन्हा सादर करा.",
+    "Red lines are farm events: vaccines due, expected calvings and your tasks.":
+        "लाल ओळी गोठ्यातील घटना आहेत: देय लसी, अपेक्षित वेते आणि तुमची कामे.",
+    "Staff submit their tasks; approve them here, or send them back with a remark. A task is done only once approved.":
+        "कर्मचारी आपली कामे सादर करतात; ती येथे मंजूर करा, किंवा शेऱ्यासह परत पाठवा. मंजुरीनंतरच काम पूर्ण होते.",
+    "Do the task, then submit it: the admin approves it or sends it back with a remark. For vaccination, health, "
+    "feeding, breeding and milking tasks, Submit → opens the record form already filled in; saving it submits the task.":
+        "काम करा, मग ते सादर करा: प्रशासक ते मंजूर करतात किंवा शेऱ्यासह परत पाठवतात. लसीकरण, आरोग्य, चारा, प्रजनन "
+        "आणि दोहनाच्या कामांसाठी «सादर करा →» भरलेला नोंद फॉर्म उघडतो; तो जतन केल्यावर काम सादर होते.",
     "What": "काय",
     "Item": "वस्तू",
     "(vaccine, feed, treatment...)": "(लस, चारा, उपचार...)",
@@ -238,7 +288,6 @@ MR = {
     "Save task": "काम जतन करा",
     "Please choose a date for the task.": "कृपया कामासाठी दिनांक निवडा.",
     "Task saved: {title}, {date}.": "काम जतन: {title}, {date}.",
-    "Task done: {title}.": "काम पूर्ण: {title}.",
     "Next one scheduled for {date}.": "पुढचे काम {date} रोजी ठरवले.",
     "{date}: {note}.": "{date}: {note}.",
     "Next day with Agni on earth: {date}.": "अग्नी पृथ्वीवर असलेला पुढचा दिवस: {date}.",
@@ -451,11 +500,6 @@ MR = {
     "Milk": "दूध",
     "Delete this record?": "ही नोंद हटवायची?",
     "No records.": "नोंदी नाहीत.",
-    "Completing task {title} (due {date}).": "काम पूर्ण करत आहात: {title} (देय {date}).",
-    "Check the details and save: the task is then marked done and the next one is scheduled.":
-        "माहिती तपासा आणि जतन करा: त्यानंतर काम पूर्ण होईल आणि पुढचे काम ठरवले जाईल.",
-    "Check the details and save: the task is then marked done.":
-        "माहिती तपासा आणि जतन करा: त्यानंतर काम पूर्ण होईल.",
     "(hold Ctrl or ⌘ to pick several for a group entry)": "(गट नोंदीसाठी अनेक निवडायला Ctrl किंवा ⌘ दाबून ठेवा)",
     "Please choose an animal and fill the required fields.": "कृपया जनावर निवडा आणि आवश्यक माहिती भरा.",
     "Saved {n} {what}.": "{what} जतन: {n}.",
@@ -721,6 +765,62 @@ MR = {
     "About the farm": "गोठ्याविषयी",
     "Fresh from our desi cows. You pay when your order is delivered.": "आमच्या देशी गायींकडून ताजे. ऑर्डर घरी पोहोचल्यावर पैसे द्या.",
     "Questions about an order, a visit to the farm or a regular delivery? Get in touch.": "ऑर्डर, गोठ्याला भेट किंवा नियमित डिलिव्हरीबद्दल प्रश्न आहेत? आमच्याशी संपर्क साधा.",
+
+    # ---------------------------------------------------------------- breeding reminders (services/breeding.py)
+    "Breeding reminders": "प्रजनन स्मरणपत्रे",
+    "No heat watch, pregnancy check or drying off due today.": "आज माज पाहणे, गर्भ तपासणी किंवा आटवणे बाकी नाही.",
+    "Watch for heat": "माज पाहा",
+    "Pregnancy check due": "गर्भ तपासणी करायची आहे",
+    "Start drying off": "आटवणे सुरू करा",
+    "Completely dry, stop milking": "पूर्ण आटवा, दूध काढणे बंद करा",
+    "Re-inseminate": "पुन्हा रेतन करा",
+    "Day {n} after service ({date})": "रेतनानंतर {n} वा दिवस ({date})",
+    "Main day": "मुख्य दिवस",
+    "Watch {start} to {end}; main day {main}": "{start} ते {end} पाहा; मुख्य दिवस {main}",
+    "Service {date}; expected calving {calving}": "रेतन {date}; अपेक्षित वेत {calving}",
+    "Heat observed?": "माज दिसला?",
+    "No": "नाही",
+    "Inseminated": "रेतन झाले",
+    "Open (not pregnant)": "रिकामी (गाभण नाही)",
+    "Calved": "व्यायली",
+    "Drying off": "आटवणे सुरू",
+    "Dry": "आटलेली",
+    "Milking|cow": "दुभती",  # a cow in milk (the badge and quick filter); "Milking" alone is the task, दोहन
+    "Pregnant + Milking": "गाभण + दुभती",
+    "Milk and pregnancy": "दूध व गाभण स्थिती",
+    "{n} days to go": "{n} दिवस बाकी",
+    "{n} days past": "{n} दिवस उलटले",
+    "{tag}: this reminder was already answered.": "{tag}: या स्मरणपत्राचे उत्तर आधीच दिले आहे.",
+    "{tag}: heat observed, so the service of {date} has not taken. A Re-inseminate task for today is waiting for the admin to assign.":
+        "{tag}: माज दिसला, म्हणजे {date} चे रेतन यशस्वी झाले नाही. आजचे «पुन्हा रेतन करा» हे काम प्रशासकाने कोणाला तरी देण्याची वाट पाहत आहे.",
+    "{tag}: no heat seen. Pregnancy check due on {date}.": "{tag}: माज दिसला नाही. गर्भ तपासणी {date} रोजी करायची आहे.",
+    "{tag}: no heat seen. Watch for heat again from {date}.": "{tag}: माज दिसला नाही. {date} पासून पुन्हा माज पाहा.",
+    "{tag} is pregnant. Start drying off on {dry}; expected calving {date}.":
+        "{tag} गाभण आहे. {dry} रोजी आटवणे सुरू करा; अपेक्षित वेत {date}.",
+    "{tag} is not pregnant. Watch for heat from {date}.": "{tag} गाभण नाही. {date} पासून माज पाहा.",
+    "{tag}: drying off started.": "{tag}: आटवणे सुरू केले.",
+    "{tag}: completely dry. Milking stopped until calving.": "{tag}: पूर्ण आटली. वेतापर्यंत दूध काढणे बंद.",
+
+    # ---------------------------------------------------------------- genetics (cattle register)
+    "Genetics": "अनुवंश",
+    "Breed purity": "जातीची शुद्धता",
+    "Pure": "शुद्ध",
+    "Cross": "संकरित",
+    "Not known": "माहीत नाही",
+    "Cross % (for a cross-bred animal)": "संकर % (संकरित जनावरासाठी)",
+    "A2 status": "A2 स्थिती",
+    "A2A2": "A2A2",
+    "A1A2": "A1A2",
+    "A1A1": "A1A1",
+    "Not tested": "तपासणी केलेली नाही",
+    "tested": "तपासणी",
+    "A2 test date": "A2 तपासणीचा दिनांक",
+    "A2 test lab": "A2 तपासणी प्रयोगशाळा",
+    "INAPH / Pashu Aadhaar no.": "INAPH / पशु आधार क्र.",
+    "INAPH / Pashu Aadhaar no. (12 digits)": "INAPH / पशु आधार क्र. (12 अंक)",
+    "Registration no.": "नोंदणी क्र.",
+    "Cross % must be a number from 0 to 100.": "संकर % हा 0 ते 100 मधील अंक असावा.",
+    "The INAPH / Pashu Aadhaar number must be 12 digits.": "INAPH / पशु आधार क्रमांक 12 अंकी असावा.",
 }
 
 MONTHS_MR = ["जाने", "फेब्रु", "मार्च", "एप्रि", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"]
@@ -753,8 +853,10 @@ def machine_translate(texts, lang="mr", email=None, timeout=12, workers=6):
 
 
 def translate(text, lang, **kw):
-    if lang == "mr":
-        text = MR.get(text, text)
+    """`text` in `lang`. A "|context" ending tells apart one English word with two Marathi meanings
+    ("Milking" the task is दोहन, "Milking|cow" the cow in milk is दुभती); English shows the part before it."""
+    if text in MR:  # only our own texts carry a context; anything else is shown as given
+        text = MR[text] if lang == "mr" else text.split("|", 1)[0]
     return text.format(**kw) if kw else text
 
 

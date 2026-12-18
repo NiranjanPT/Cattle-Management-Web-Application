@@ -81,7 +81,8 @@ def everyone_pages(f):
             "/calendar/nakshatras"]
 
 
-ADMIN_ONLY = ["/admin/users", "/admin/users?role=staff", "/admin/users/new"]
+ADMIN_ONLY = ["/admin/users", "/admin/users?role=staff", "/admin/users/new", "/tasks/new",
+              "/tasks/export.xlsx", "/tasks/export.xlsx?tab=done"]
 
 
 def assert_pages(b, urls, status):
@@ -150,7 +151,7 @@ def test_dates_and_numbers_render(fresh_db, farm):
     dash = b.get("/dashboard").get_data(as_text=True)
     assert '<span class="v">9 L</span>' in dash  # milk today: 4.5 + 4.5
     assert f"{T:%d %b}: 9 L" in dash  # 14-day chart reads the date-keyed totals
-    assert f"Overdue {T - timedelta(days=1)}" in dash
+    assert f"Overdue · {T - timedelta(days=1):%d %b}" in dash  # the vaccine due yesterday, under Coming up
     vacc = b.get("/records/vaccinations").get_data(as_text=True)
     assert f'<span class="badge bad">{T - timedelta(days=1)}</span>' in vacc
     assert f'<span class="badge ">{T}</span>' in vacc

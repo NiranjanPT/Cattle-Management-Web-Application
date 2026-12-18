@@ -32,7 +32,7 @@
     {% for d in days %}
     {% set short = d.date|fdate('%d %b') %}
     <div class="day {{ 'today' if d.date == today }} {{ 'purnima' if d.tithi == 'Purnima' }} {{ 'amavasya' if d.tithi == 'Amavasya' }} {{ 'agninak' if d.agni_nakshatra }}">
-      <div class="d"><span>{{ short }}</span><span class="muted small">{{ _(d.weekday) if lang == 'mr' else d.weekday[:-4] }}{% if user.role != 'customer' %} <a class="add no-print" href="{{ url_for('task_form', date=d.date.isoformat(), back=request.full_path) }}" title="{{ _('Schedule a task on {day}', day=short) }}" aria-label="{{ _('Schedule a task on {day}', day=short) }}">+</a>{% endif %}</span></div>
+      <div class="d"><span>{{ short }}</span><span class="muted small">{{ _(d.weekday) if lang == 'mr' else d.weekday[:-4] }}{% if user.role == 'admin' %} <a class="add no-print" href="{{ url_for('task_form', date=d.date.isoformat(), back=request.full_path) }}" title="{{ _('Schedule a task on {day}', day=short) }}" aria-label="{{ _('Schedule a task on {day}', day=short) }}">+</a>{% endif %}</span></div>
       <div class="t">{{ _(d.paksha) }} {{ _(d.tithi) }}{% if d.tithi in ('Purnima', 'Amavasya') %} {{ '🌕' if d.tithi == 'Purnima' else '🌑' }}{% elif d.tithi == 'Ekadashi' %} ✦{% endif %}</div>
       {% set nk = nakshatras[d.nakshatra_index] %}
       <div class="nk" title="{{ _(nk[3]) }} · {{ _('ruled by {planet}', planet=_(nk[2])) }}">{{ d.nakshatra_dev if lang == 'mr' else d.nakshatra }} {{ d.pada }}</div>
@@ -58,7 +58,7 @@
   {{ _('Agni moves when the tithi changes. Each day shows every place Agni stays from sunrise on that day to the next sunrise, with the exact start and end time of each (12-hour clock, farm time); a time after midnight also shows its date.') }}
   {{ _('Days with an orange border fall in Agni Nakshatra (Kathiri), when the sun moves from Bharani pada 3 to Rohini pada 1, about 4 to 28 May.') }}
   {{ _('Its first and last days show the time it begins and ends.') }}
-  {% if user.role != 'customer' %} {{ _('Red lines are farm events: vaccines due, expected calvings and scheduled tasks. Use + on a day to schedule a task.') }}{% endif %}</p>
+  {% if user.role == 'admin' %} {{ _('Red lines are farm events: vaccines due, expected calvings and scheduled tasks. Use + on a day to schedule a task.') }}{% elif user.role == 'staff' %} {{ _('Red lines are farm events: vaccines due, expected calvings and your tasks.') }}{% endif %}</p>
 </div>
 <div class="card table-wrap"><h2>{{ _('The year at a glance') }}</h2><table>
 <tr><th>#</th><th>{{ _('Month') }}</th><th></th><th>{{ _('Starts (Pratipada)') }}</th><th>{{ _('Purnima') }}</th><th>{{ _('Ends (Amavasya)') }}</th></tr>

@@ -1,16 +1,37 @@
 {% extends "base.html" %}{% block title %}{{ _('Tasks') }}{% endblock %}
 {% block content %}
-<div class="row spread page-head"><h1>{{ _('Tasks') }}</h1><a class="btn" href="{{ url_for('task_form') }}">+ {{ _('New task') }}</a></div>
-<div class="row card filters no-print">
-  <a class="btn {{ 'ghost' if mine }} sm" href="{{ url_for('tasks') }}"{% if not mine %} aria-current="page"{% endif %}>{{ _("Everyone's tasks") }}</a>
-  <a class="btn {{ 'ghost' if not mine }} sm" href="{{ url_for('tasks', mine=1) }}"{% if mine %} aria-current="page"{% endif %}>{{ _('Assigned to me') }}</a>
-  <span class="muted small">{{ _('{n} open.', n=pager.total) }} {{ _('For vaccination, health, feeding, breeding and milking tasks, Done → opens that record form already filled in; saving it completes the task, and a repeating task schedules its next date.') }}</span>
+{% if admin %}
+{# the admin: every task, by status tab and staff member #}
+<div class="row spread page-head"><h1>{{ _('Tasks') }}</h1><div class="actions no-print">
+  <a class="btn ghost" href="{{ url_for('tasks_export', tab=tab, staff=staff_id) }}">⬇ {{ _('Export to Excel') }}</a>
+  <a class="btn" href="{{ url_for('task_form') }}">+ {{ _('New task') }}</a></div></div>
+<nav class="tabs no-print" aria-label="{{ _('Status') }}">
+  {% for k, st in TASKFLOW.ADMIN_TABS.items() %}<a href="{{ url_for('tasks', tab=k, staff=staff_id) }}" class="{{ 'on' if tab == k }}"{% if tab == k %} aria-current="page"{% endif %}>{{ _(TASKFLOW.STATUS_LABELS[st]) if st else _('All') }} ({{ counts.get(st, 0) if st else counts.values()|sum }})</a>{% endfor %}
+</nav>
+<form class="row card filters no-print" method="get">
+  <input type="hidden" name="tab" value="{{ tab }}">
+  <label>{{ _('Staff member') }} <select name="staff"><option value="">{{ _('All staff') }}</option>
+    {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if staff_id == s.id }}>{{ s.full_name|dv }}{{ (' (' ~ _('disabled') ~ ')') if not s.active }}</option>{% endfor %}</select></label>
+  <button>{{ _('Filter') }}</button>
+  <span class="muted small">{{ _('Staff submit their tasks; approve them here, or send them back with a remark. A task is done only once approved.') }}</span>
+</form>
+<div class="card">
+  {% if rows %}{% set rows, back = rows, request.full_path %}{% include "_task_table.html" %}{% include "_pager.html" %}
+  {% else %}<p class="muted">{{ _('No tasks here.') }}{% if tab == 'to_assign' %} <a href="{{ url_for('task_form') }}">+ {{ _('New task') }}</a>{% endif %}</p>{% endif %}
 </div>
-<div class="card"><h2>{{ _('Open') }}</h2>
-  {% if open_rows %}{% set rows, back = open_rows, request.full_path %}{% include "_task_table.html" %}{% include "_pager.html" %}
-  {% else %}<p class="muted">{{ _('No open tasks. Schedule one with + New task or from a day on the calendar.') }} <a href="{{ url_for('calendar') }}">{{ _('Calendar') }}</a></p>{% endif %}
-</div>
-{% if done_rows %}<div class="card"><h2>{{ _('Recently done') }}</h2>
-  {% set rows, back = done_rows, request.full_path %}{% include "_task_table.html" %}
-</div>{% endif %}
+{% else %}
+{# staff: their own tasks only #}
+<div class="row spread page-head"><h1>{{ _('My tasks') }}</h1></div>
+<p class="muted small">{{ _('Do the task, then submit it: the admin approves it or sends it back with a remark. For vaccination, health, feeding, breeding and milking tasks, Submit → opens the record form already filled in; saving it submits the task.') }}</p>
+{% set back = request.full_path %}
+{% if rework_rows %}<div class="card attention"><h2>{{ _('Needs rework') }} ({{ rework_rows|length }})</h2>
+  {% set rows = rework_rows %}{% include "_task_table.html" %}</div>{% endif %}
+<div class="card"><h2>{{ _('To do') }} ({{ todo_rows|length }})</h2>
+  {% if todo_rows %}{% set rows = todo_rows %}{% include "_task_table.html" %}
+  {% else %}<p class="muted">{{ _('Nothing assigned to you right now.') }}</p>{% endif %}</div>
+{% if waiting_rows %}<div class="card"><h2>{{ _('Waiting for approval') }} ({{ waiting_rows|length }})</h2>
+  {% set rows = waiting_rows %}{% include "_task_table.html" %}</div>{% endif %}
+{% if done_rows %}<div class="card"><h2>{{ _('Recently approved') }}</h2>
+  {% set rows = done_rows %}{% include "_task_table.html" %}</div>{% endif %}
+{% endif %}
 {% endblock %}

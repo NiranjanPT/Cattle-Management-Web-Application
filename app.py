@@ -5,7 +5,6 @@ import os
 import re
 import secrets
 import time
-from calendar import monthrange
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import wraps
@@ -25,11 +24,17 @@ from werkzeug.utils import secure_filename
 
 import i18n
 import panchang
-from services import bulk_io
+from services import breeding, bulk_io
+from services import tasks as taskflow
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE_DIR, "static", "uploads")
 TIMEZONE = "Asia/Kolkata"  # order times and "this month" are counted in farm time
+
+
+def farm_today():
+    """Today's date at the farm (India time). The server may run in UTC, a day behind until 5:30 AM IST."""
+    return datetime.now(ZoneInfo(TIMEZONE)).date()
 
 load_dotenv(os.path.join(BASE_DIR, ".env"))  # real environment variables win over .env
 
@@ -250,15 +255,21 @@ def home_delivery():
 def inject():
     cart = session.get("cart", {})
     user = current_user()
-    # for the menu: open tasks due today or overdue, and orders nobody has dealt with yet (a green count)
+    # for the menu: the tasks waiting for this user (the admin: to review or to assign; staff: their own sent
+    # back, or due today or overdue), and orders nobody has dealt with yet (a green count)
     tasks_due = new_orders = 0
+    if user and user["role"] == "admin":
+        tasks_due = q("SELECT COUNT(*) AS n FROM tasks WHERE status IN (%s, %s)",
+                      (taskflow.SUBMITTED, taskflow.UNASSIGNED), one=True)["n"]
+    elif user and user["role"] == "staff":
+        tasks_due = q("SELECT COUNT(*) AS n FROM tasks WHERE assigned_to=%s AND (status=%s"
+                      " OR (status=%s AND due_date<=%s))",
+                      (user["id"], taskflow.REWORK, taskflow.ASSIGNED, farm_today()), one=True)["n"]
     if user and user["role"] in FARM:
-        tasks_due = q("SELECT COUNT(*) AS n FROM tasks WHERE status='Open' AND due_date<=%s",
-                      (date.today(),), one=True)["n"]
         new_orders = q("SELECT COUNT(*) AS n FROM orders WHERE status='Pending'", one=True)["n"]
     return {"user": user, "csrf_token": session.get("csrf", ""), "tasks_due": tasks_due, "new_orders": new_orders,
             "home_delivery": home_delivery(),
-            "cart_count": sum(cart.values()) if cart else 0, "today": date.today(), "lang": lang()}
+            "cart_count": sum(cart.values()) if cart else 0, "today": farm_today(), "lang": lang()}
 
 
 # ---------------------------------------------------------------- where each page sits: Back button and breadcrumbs
@@ -301,7 +312,7 @@ def _parent(ep, args, user):
         "cattle_form": ("cattle_profile", {"cid": args["cid"]}) if args.get("cid") else ("cattle_list", {}),
         "records": ("dashboard", {}), "record_form": ("records", {"kind": kind}),
         "import_page": ("records", {"kind": kind}) if kind in RECORDS else ("cattle_list", {}),
-        "import_confirm": ("import_page", {}), "tasks": ("dashboard", {}), "task_form": ("tasks", {}),
+        "import_confirm": ("import_page", {}), "tasks": ("dashboard", {}), "task_form": ("tasks", {}), "task_detail": ("tasks", {}),
         "products": ("dashboard", {}), "product_form": ("products", {}), "manage_orders": ("dashboard", {}),
         "users": ("dashboard", {}), "user_form": ("users", {}), "nakshatras": ("calendar", {}),
         "shop": site_home if customer else ("dashboard", {}), "cart": ("shop", {}), "my_orders": ("shop", {}),
@@ -436,8 +447,8 @@ def age_text(dob):
     if not dob:
         return ""
     d = dob if isinstance(dob, date) else date.fromisoformat(dob)
-    months = (date.today().year - d.year) * 12 + date.today().month - d.month
-    if date.today().day < d.day:
+    months = (farm_today().year - d.year) * 12 + farm_today().month - d.month
+    if farm_today().day < d.day:
         months -= 1
     y, m = divmod(max(months, 0), 12)
     return tr("{y} y {m} m", y=y, m=m) if y else tr("{m} m", m=m)
@@ -461,11 +472,10 @@ def _website():
              "products": q("SELECT COUNT(*) AS n FROM products WHERE active=1", one=True)["n"]}
     return render_template("home.html", stats=stats)
 
-
 # The website's other pages, one each for the menu
 @app.route("/about")
 def site_about():
-    t = date.today()
+    t = farm_today()
     return render_template("site_about.html", pt=panchang.day_info(t), pmonth=panchang.month_of(t),
                            location=panchang.LOCATION)
 
@@ -661,8 +671,11 @@ def user_form(uid=None):
             if u:
                 # never the password: it is set when a staff account is added, changed by its owner on
                 # My profile, and for staff only, reset by an admin (user_password below)
-                ex("UPDATE users SET username=%s, full_name=%s, phone=%s, email=%s, address=%s, city=%s, pincode=%s,"
-                   " role=%s, active=%s WHERE id=%s", vals + (uid,))
+                with get_db().transaction():
+                    ex("UPDATE users SET username=%s, full_name=%s, phone=%s, email=%s, address=%s, city=%s,"
+                       " pincode=%s, role=%s, active=%s WHERE id=%s", vals + (uid,))
+                    if u["role"] == "staff" and (role != "staff" or not active):
+                        unassign_tasks_of(uid)  # their open tasks go back to To assign
             else:
                 ex("INSERT INTO users (username, full_name, phone, email, address, city, pincode, role, active,"
                    " password_hash) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
@@ -705,48 +718,119 @@ def user_delete(uid):
               "error")
         return redirect(url_for("user_form", uid=uid))
     else:
-        ex("DELETE FROM users WHERE id=%s", (uid,))  # their tasks stay, with nobody assigned
+        with get_db().transaction():
+            unassign_tasks_of(uid)  # their open tasks go back to To assign; the others keep their history
+            ex("DELETE FROM users WHERE id=%s", (uid,))
         flash(tr("{name} removed.", name=data_text(u["full_name"])), "ok")
     return redirect(url_for("users"))
 
 
 # ---------------------------------------------------------------- cattle
 
+GENETICS_FIELDS = ["breed_purity", "cross_percent", "a2_status", "a2_test_date", "a2_test_lab", "inaph_id",
+                   "registration_no"]
 CATTLE_FIELDS = ["tag_no", "name", "species", "breed", "sex", "dob", "color", "weight_kg", "source",
-                 "purchase_date", "purchase_price", "dam_id", "sire", "status", "notes"]
+                 "purchase_date", "purchase_price", "dam_id", "sire", "status", "notes", *GENETICS_FIELDS]
 SPECIES = ["Cow", "Buffalo", "Bull", "Ox", "Calf", "Heifer"]
 BREEDS = ["Gir", "Sahiwal", "Red Sindhi", "Tharparkar", "Khillar", "Deoni", "Kankrej", "Ongole",
           "Hallikar", "HF Cross", "Jersey Cross", "Murrah", "Mehsana", "Jaffarabadi", "Pandharpuri", "Other"]
+PURITY = ["Pure", "Cross"]
+A2_STATUSES = ["A2A2", "A1A2", "A1A1", "Not tested"]
+
+
+def _genetics(vals):
+    """Tidy the Genetics box of the cattle form in place; returns a problem to show, or None."""
+    vals["breed_purity"] = vals["breed_purity"] if vals["breed_purity"] in PURITY else None
+    vals["a2_status"] = vals["a2_status"] if vals["a2_status"] in A2_STATUSES else None
+    if vals["breed_purity"] != "Cross":
+        vals["cross_percent"] = None  # a cross % only means something for a cross-bred animal
+    elif vals["cross_percent"] is not None:
+        try:
+            pct = Decimal(vals["cross_percent"])
+        except ArithmeticError:
+            pct = None
+        if pct is None or not 0 <= pct <= 100:
+            return tr("Cross % must be a number from 0 to 100.")
+    for k in ("a2_test_lab", "registration_no"):
+        vals[k] = (vals[k] or "").strip() or None
+    if vals["inaph_id"]:
+        vals["inaph_id"] = re.sub(r"[\s-]", "", vals["inaph_id"])
+        if not re.fullmatch(r"[0-9]{12}", vals["inaph_id"]):
+            return tr("The INAPH / Pashu Aadhaar number must be 12 digits.")
+    return None
 
 
 def _cattle_filters():
-    return request.args.get("status", "Active"), request.args.get("q", "").strip()
+    """(status, search, stage) from the address; an unknown ?stage= is ignored."""
+    stage = request.args.get("stage")
+    return (request.args.get("status", "Active"), request.args.get("q", "").strip(),
+            stage if stage in breeding.STAGES else None)
+
+# the WHERE condition of each quick filter (breeding.STAGES), on the flags _cattle_query works out
+_STAGE_SQL = {"pregnant": "f.is_pregnant", "milking": "f.is_milking",
+              "pregnant_milking": "f.is_pregnant AND f.is_milking", "dry": "f.is_dry"}
+
+# Each animal's flags, all false unless she is an active female:
+#   is_pregnant: her latest breeding record is Confirmed and has no calving yet
+#   is_milking:  she has calved (a calving on any breeding record, or a calf with her as its mother), has milk
+#                recorded since breeding.milking_since(today), and her latest record is not marked completely
+#                dry (a calving on that same record ends the dry period)
+#   is_dry:      she has calved and is not milking
+_CATTLE_SQL = (
+    "SELECT c.*, d.tag_no AS dam_tag, f.is_pregnant, f.is_milking, f.is_dry FROM cattle c"
+    " LEFT JOIN cattle d ON d.id=c.dam_id"
+    " LEFT JOIN LATERAL (SELECT b.pregnancy, b.actual_calving, b.dried_off_on FROM breedings b"
+    "  WHERE b.cattle_id=c.id ORDER BY b.date DESC, b.id DESC LIMIT 1) lb ON TRUE"
+    " CROSS JOIN LATERAL (SELECT c.status='Active' AND c.sex='Female' AS herd,"
+    "  COALESCE(lb.pregnancy='Confirmed' AND lb.actual_calving IS NULL, FALSE) AS pregnant,"
+    "  (EXISTS (SELECT 1 FROM breedings x WHERE x.cattle_id=c.id AND x.actual_calving IS NOT NULL)"
+    "   OR EXISTS (SELECT 1 FROM cattle k WHERE k.dam_id=c.id)) AS calved,"
+    "  (EXISTS (SELECT 1 FROM milk_records m WHERE m.cattle_id=c.id AND m.date>=%s)"
+    "   AND NOT COALESCE(lb.dried_off_on IS NOT NULL AND lb.actual_calving IS NULL, FALSE)) AS milked) h"
+    " CROSS JOIN LATERAL (SELECT h.herd AND h.pregnant AS is_pregnant, h.herd AND h.calved AND h.milked AS is_milking,"
+    "  h.herd AND h.calved AND NOT h.milked AS is_dry) f"
+    " WHERE TRUE")
 
 
-def _cattle_query(status, s):
-    """The register with its filters (the page and its Excel export), with each mother's tag."""
-    sql = "SELECT c.*, d.tag_no AS dam_tag FROM cattle c LEFT JOIN cattle d ON d.id=c.dam_id WHERE TRUE"
-    args = []
+def _cattle_query(status, s, stage=None):
+    """The register with its filters (the page and its Excel export), with each mother's tag and the
+    is_pregnant / is_milking / is_dry flags of the quick filters (India time)."""
+    sql, args = _CATTLE_SQL, [breeding.milking_since(farm_today())]
     if status:
         sql += " AND c.status=%s"
         args.append(status)
     if s:
         sql += " AND (c.tag_no ILIKE %s OR c.name ILIKE %s OR c.breed ILIKE %s)"
         args += [f"%{s}%"] * 3
+    if stage:
+        sql += f" AND {_STAGE_SQL[stage]}"
     return sql, args
 
 
-def _cattle_rows(status, s):
-    sql, args = _cattle_query(status, s)
+def _cattle_rows(status, s, stage=None):
+    sql, args = _cattle_query(status, s, stage)
     return q(sql + " ORDER BY c.tag_no", args)
+
+
+def _stage_counts(s):
+    """How many active animals each quick filter shows, with the search applied: {stage: n}."""
+    sql, args = _cattle_query("Active", s)
+    counts = ", ".join(f"COUNT(*) FILTER (WHERE {cond}) AS {k}" for k, cond in _STAGE_SQL.items())
+    return q(f"SELECT {counts} FROM ({sql}) AS f", args, one=True)
 
 
 @app.route("/cattle")
 @login_required(*FARM)
 def cattle_list():
-    status, s = _cattle_filters()
-    rows, pager = paged(*_cattle_query(status, s), order="tag_no")
-    return render_template("cattle_list.html", rows=rows, pager=pager, status=status, s=s)
+    status, s, stage = _cattle_filters()
+    rows, pager = paged(*_cattle_query(status, s, stage), order="tag_no")
+    if stage:
+        sql, args = _cattle_query(status, s)
+        everyone = q(f"SELECT COUNT(*) AS n FROM ({sql}) AS x", args, one=True)["n"]
+    else:
+        everyone = pager["total"]
+    return render_template("cattle_list.html", rows=rows, pager=pager, status=status, s=s, stage=stage,
+                           stages=breeding.STAGES, counts=_stage_counts(s), everyone=everyone)
 
 
 def _save_photo(file):
@@ -773,10 +857,13 @@ def cattle_form(cid=None):
         f = request.form
         vals = {k: (f.get(k) or None) for k in CATTLE_FIELDS}
         vals["tag_no"] = (vals["tag_no"] or "").strip()
+        problem = _genetics(vals)
         if not vals["tag_no"]:
             flash(tr("Tag number is required."), "error")
         elif q("SELECT 1 FROM cattle WHERE tag_no=%s AND id<>%s", (vals["tag_no"], cid or 0)):
             flash(tr("Another animal already has that tag number."), "error")
+        elif problem:
+            flash(problem, "error")
         else:
             photo = _save_photo(request.files.get("photo"))
             if photo:
@@ -791,7 +878,8 @@ def cattle_form(cid=None):
             flash(tr("Animal saved."), "ok")
             return redirect(url_for("cattle_profile", cid=cid))
     dams = q("SELECT id, tag_no, name FROM cattle WHERE sex='Female' AND id<>%s ORDER BY tag_no", (cid or 0,))
-    return render_template("cattle_form.html", c=c, dams=dams, species=SPECIES, breeds=BREEDS)
+    return render_template("cattle_form.html", c=c, dams=dams, species=SPECIES, breeds=BREEDS, purity=PURITY,
+                           a2_statuses=A2_STATUSES)
 
 
 @app.route("/cattle/<int:cid>")
@@ -805,11 +893,16 @@ def cattle_profile(cid):
             for k, cfg in RECORDS.items()}
     calves = q("SELECT id, tag_no, name, dob FROM cattle WHERE dam_id=%s ORDER BY dob", (cid,))
     milk30 = q("SELECT COALESCE(SUM(litres),0) t, COUNT(DISTINCT date) d FROM milk_records"
-               " WHERE cattle_id=%s AND date>=%s", (cid, (date.today() - timedelta(days=30)).isoformat()), one=True)
-    task_rows = _task_rows("t.status='Open' AND (t.all_animals=1 OR EXISTS (SELECT 1 FROM task_animals x"
-                           " WHERE x.task_id=t.id AND x.cattle_id=%s))", (cid,))
+               " WHERE cattle_id=%s AND date>=%s", (cid, (farm_today() - timedelta(days=30)).isoformat()), one=True)
+    scope, scope_args = _task_scope()  # staff: only their own tasks
+    task_rows = _task_rows(f"t.status<>'Done' AND {scope} AND (t.all_animals=1 OR EXISTS (SELECT 1 FROM task_animals x"
+                           " WHERE x.task_id=t.id AND x.cattle_id=%s))", (*scope_args, cid))
+    today = farm_today()
+    latest = q("SELECT * FROM breedings WHERE cattle_id=%s ORDER BY date DESC, id DESC LIMIT 1", (cid,), one=True)
     return render_template("cattle_profile.html", c=c, data=data, calves=calves, milk30=milk30,
-                           records=RECORDS, task_rows=task_rows)
+                           records=RECORDS, task_rows=task_rows,
+                           breeding_status=breeding.status_of(latest, today) if c["sex"] == "Female" else None,
+                           breeding_rows=breeding_reminders(today, cid))
 
 
 @app.route("/cattle/<int:cid>/delete", methods=["POST"])
@@ -881,7 +974,11 @@ RECORDS = {
         "required": ["date", "session", "litres"], "list": ["date", "session", "litres"],
     },
 }
-GESTATION_DAYS = {"Buffalo": 310}  # others: 283
+GESTATION_DAYS = breeding.GESTATION_DAYS  # others: breeding.DEFAULT_GESTATION_DAYS (283); set in services/breeding.py
+VACC_DUE_SOON_DAYS = 14  # a vaccine shows as due (dashboard, Mark as given) from 14 days before its next due date
+# a vaccination is still due until a later dose of the same vaccine is recorded for the animal; `v` is the row
+_VACC_GIVEN_LATER = ("EXISTS (SELECT 1 FROM vaccinations v2 WHERE v2.cattle_id=v.cattle_id"
+                     " AND v2.vaccine=v.vaccine AND v2.date_given>v.date_given)")
 
 
 def _record_filters():
@@ -906,7 +1003,9 @@ def _record_where(cfg, cid, d_from, d_to):
 
 def _record_query(cfg, cid, d_from, d_to):
     where, args = _record_where(cfg, cid, d_from, d_to)
-    return f"SELECT r.*, c.tag_no, c.name AS cname FROM {cfg['table']} r JOIN cattle c ON c.id=r.cattle_id" + where, args
+    extra = (", " + _VACC_GIVEN_LATER.replace("v.", "r.") + " AS given_later") if cfg["table"] == "vaccinations" else ""
+    return (f"SELECT r.*, c.tag_no, c.name AS cname{extra} FROM {cfg['table']} r JOIN cattle c ON c.id=r.cattle_id"
+            + where, args)
 
 
 def _record_rows(cfg, cid, d_from, d_to):
@@ -924,7 +1023,8 @@ def records(kind):
     animals = q("SELECT id, tag_no, name FROM cattle ORDER BY tag_no")
     labels = {f[0]: f[1] for f in cfg["fields"]}
     return render_template("records.html", kind=kind, cfg=cfg, rows=rows, pager=pager, animals=animals, cid=cid,
-                           d_from=d_from or "", d_to=d_to or "", labels=labels)
+                           d_from=d_from or "", d_to=d_to or "", labels=labels,
+                           due_by=farm_today() + timedelta(days=VACC_DUE_SOON_DAYS))
 
 
 @app.route("/records/<kind>/new", methods=["GET", "POST"])
@@ -935,9 +1035,13 @@ def record_form(kind, rid=None):
     r = q(f"SELECT * FROM {cfg['table']} WHERE id=%s", (rid,), one=True) if rid else None
     if rid and not r:
         abort(404)
-    # opened from a task: pre-fill it, and complete the task when the records are saved
+    # opened from a task by the staff member it is assigned to: pre-fill it, and hand the task in for the
+    # admin's approval when the records are saved
     task_id = None if r else request.values.get("task", type=int)
-    task = (_task_rows("t.id=%s AND t.status='Open' AND t.kind=%s", (task_id, kind)) or [None])[0] if task_id else None
+    user = current_user()
+    task = (_task_rows("t.id=%s AND t.kind=%s AND t.status=%s AND t.assigned_to=%s",
+                       (task_id, kind, taskflow.ASSIGNED, user["id"])) or [None])[0] \
+        if task_id and user["role"] == "staff" else None
     if request.method == "POST":
         f = request.form
         cattle_ids = f.getlist("cattle_id") if not r else [f.get("cattle_id")]
@@ -947,13 +1051,13 @@ def record_form(kind, rid=None):
         if not cattle_ids or missing:
             flash(tr("Please choose an animal and fill the required fields."), "error")
         else:
-            nxt = done = None
+            done = None
             with get_db().transaction():  # all the records and the task, or nothing
                 for cid in cattle_ids:
                     row = dict(vals)
                     if kind == "breeding" and not row["expected_calving"]:
                         species = q("SELECT species FROM cattle WHERE id=%s", (cid,), one=True)
-                        days = GESTATION_DAYS.get(species["species"] if species else "", 283)
+                        days = breeding.gestation_days(species["species"] if species else None)
                         row["expected_calving"] = (date.fromisoformat(row["date"]) + timedelta(days=days)).isoformat()
                     row["cattle_id"] = cid
                     cols = list(row)
@@ -963,24 +1067,47 @@ def record_form(kind, rid=None):
                     else:
                         ex(f"INSERT INTO {cfg['table']} ({', '.join(cols)}) VALUES ({', '.join('%s' for _ in cols)})",
                            [row[k] for k in cols])
-                if task:
-                    done = q("SELECT * FROM tasks WHERE id=%s AND status='Open' FOR UPDATE", (task["id"],), one=True)
-                    if done:
-                        nxt = complete_task(done)
+                if task:  # locked and checked again: a second click hands nothing in twice
+                    done = q("SELECT * FROM tasks WHERE id=%s FOR UPDATE", (task["id"],), one=True)
+                    if done and done["status"] == taskflow.ASSIGNED and taskflow.can_submit(done, user):
+                        submit_task(done, (f.get("task_note") or "").strip())
+                    else:
+                        done = None
             flash(tr("Saved {n} {what}.", n=len(cattle_ids),
                      what=tr(cfg["one"] + ("s" if len(cattle_ids) > 1 else ""))), "ok")
             if done:
-                flash(_done_message(done, nxt), "ok")
+                flash(tr("Submitted for approval: {title}.", title=data_text(done["title"])), "ok")
             return redirect(_safe_back(url_for("records", kind=kind)))
     animals = q("SELECT id, tag_no, name, sex FROM cattle WHERE status='Active' OR id=%s ORDER BY tag_no",
                 (r["cattle_id"] if r else 0,))
+    due = _due_vaccination(request.args.get("given", type=int)) if kind == "vaccinations" and not r and not task else None
     if task:
         pre_ids = {a["id"] for a in animals} if task["all_animals"] else set(task["cattle_ids"])
         prefill = {TASK_ITEM_FIELD[kind]: task["item"]} if task["item"] else {}
+    elif due:
+        pre_ids, prefill = {due["cattle_id"]}, _given_prefill(due, farm_today())
     else:
         pre_ids, prefill = {request.args.get("cattle_id", type=int)}, {}
     return render_template("record_form.html", kind=kind, cfg=cfg, r=r, animals=animals, pre_ids=pre_ids,
-                           prefill=prefill, task=task, back=request.args.get("back", ""))
+                           prefill=prefill, task=task, due_dose=due, back=request.args.get("back", ""))
+
+
+def _due_vaccination(vid):
+    """The vaccination record whose next dose is being given, with its animal's tag; None if there is no such
+    record, it has no next due date, or a later dose is already recorded."""
+    if not vid:
+        return None
+    return q("SELECT v.*, c.tag_no FROM vaccinations v JOIN cattle c ON c.id=v.cattle_id"
+             f" WHERE v.id=%s AND v.next_due IS NOT NULL AND NOT {_VACC_GIVEN_LATER}", (vid,), one=True)
+
+
+def _given_prefill(due, today):
+    """The new dose's form: given today, the same vaccine, dose and vaccinator, and the next dose after the same
+    interval as last time (e.g. 6 months), which can be changed before saving."""
+    out = {k: due[k] for k in ("vaccine", "dose", "given_by") if due[k]}
+    if due["date_given"] and due["next_due"] > due["date_given"]:
+        out["next_due"] = (today + (due["next_due"] - due["date_given"])).isoformat()
+    return out
 
 
 @app.route("/records/<kind>/<int:rid>/delete", methods=["POST"])
@@ -1101,7 +1228,7 @@ def import_skipped():
     spec = IMPORT_SPECS[data["kind"]]
     header = [tr("Row")] + [tr(label) for label in spec.labels()] + [tr("Problems")]
     resp = flask.Response(bulk_io.csv_bytes(header, data["rows"]), mimetype="text/csv")
-    resp.headers["Content-Disposition"] = f'attachment; filename="{spec.slug}-skipped-{date.today()}.csv"'
+    resp.headers["Content-Disposition"] = f'attachment; filename="{spec.slug}-skipped-{farm_today()}.csv"'
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -1120,7 +1247,7 @@ def cattle_export():
     rows = [[c["dam_tag"] if col.name == "mother_tag" else c[col.name] for col in spec.columns]
             for c in _cattle_rows(*_cattle_filters())]
     return _spreadsheet(bulk_io.workbook(tr(spec.title), [tr(label) for label in spec.labels()], rows),
-                        f"{spec.slug}-{date.today()}.xlsx")
+                        f"{spec.slug}-{farm_today()}.xlsx")
 
 
 @app.route("/records/<kind>/export.xlsx")
@@ -1131,7 +1258,7 @@ def records_export(kind):
     cols = [c for c in spec.columns if c.name != "tag_no"]
     header = [tr("Tag number"), tr("Name")] + [tr(c.label.replace(" (blank = auto)", "")) for c in cols]
     rows = [[r["tag_no"], r["cname"]] + [r[c.name] for c in cols] for r in _record_rows(cfg, *_record_filters())]
-    return _spreadsheet(bulk_io.workbook(tr(spec.title), header, rows), f"{spec.slug}-{date.today()}.xlsx")
+    return _spreadsheet(bulk_io.workbook(tr(spec.title), header, rows), f"{spec.slug}-{farm_today()}.xlsx")
 
 
 # ---------------------------------------------------------------- tasks
@@ -1151,9 +1278,7 @@ def _step(d, repeat):
         return d + timedelta(days=1)
     if repeat == "weekly":
         return d + timedelta(weeks=1)
-    y, m = divmod(d.month - 1 + (1 if repeat == "monthly" else 12), 12)
-    y, m = d.year + y, m + 1
-    return date(y, m, min(d.day, monthrange(y, m)[1]))  # 31 Jan + 1 month = 28/29 Feb
+    return breeding.add_months(d, 1 if repeat == "monthly" else 12)  # 31 Jan + 1 month = 28/29 Feb
 
 
 def next_occurrence(due, repeat, after):
@@ -1167,33 +1292,98 @@ def next_occurrence(due, repeat, after):
 
 
 def _task_rows(where="TRUE", args=(), order="t.due_date, t.id"):
-    """Tasks with their assignee and animals (tags as text, ids as a list)."""
-    return q("SELECT t.*, u.full_name AS assignee,"
+    """Tasks with their assignee, approver, animals (tags as text, ids as a list) and the admin's latest remark."""
+    return q("SELECT t.*, u.full_name AS assignee, ap.full_name AS approver,"
              " COALESCE(string_agg(c.tag_no, ', ' ORDER BY c.tag_no), '') AS tags,"
-             " array_remove(array_agg(c.id ORDER BY c.tag_no), NULL) AS cattle_ids"
-             " FROM tasks t LEFT JOIN users u ON u.id=t.assigned_to"
+             " array_remove(array_agg(c.id ORDER BY c.tag_no), NULL) AS cattle_ids,"
+             " (SELECT e.note FROM task_events e WHERE e.task_id=t.id AND e.action='rework'"
+             "  ORDER BY e.created_at DESC, e.id DESC LIMIT 1) AS remark"
+             " FROM tasks t LEFT JOIN users u ON u.id=t.assigned_to LEFT JOIN users ap ON ap.id=t.approved_by"
              " LEFT JOIN task_animals ta ON ta.task_id=t.id LEFT JOIN cattle c ON c.id=ta.cattle_id"
-             f" WHERE {where} GROUP BY t.id, u.full_name ORDER BY {order}", args)
+             f" WHERE {where} GROUP BY t.id, u.full_name, ap.full_name ORDER BY {order}", args)
 
 
-def complete_task(t):
-    """Mark task t done and schedule its next repeat. Call inside a transaction with t locked."""
-    ex("UPDATE tasks SET status='Done', done_at=now(), done_by=%s WHERE id=%s", (current_user()["id"], t["id"]))
-    nxt = next_occurrence(t["due_date"], t["repeat"], date.today())
+def _task_scope():
+    """The tasks this user may see, as SQL on `t`: every task for the admin, only their own for staff."""
+    user = current_user()
+    return ("TRUE", ()) if user["role"] == "admin" else ("t.assigned_to=%s", (user["id"],))
+
+
+def _task_or_404(tid, lock=False):
+    """The task, if this user may see it (404 for another staff member's), locked when `lock` (in a transaction)."""
+    scope, args = _task_scope()
+    return q(f"SELECT * FROM tasks t WHERE t.id=%s AND {scope}" + (" FOR UPDATE" if lock else ""),
+             (tid, *args), one=True) or abort(404)
+
+
+def _task_event(tid, action, note=None):
+    """One line of a task's history: create, assign (note: who), submit, rework (note: the remark), approve."""
+    get_db().execute("INSERT INTO task_events (task_id, user_id, action, note) VALUES (%s, %s, %s, %s)",
+                     (tid, current_user()["id"], action, note or None))
+
+
+def _assignable_staff():
+    return q("SELECT id, full_name FROM users WHERE role='staff' AND active=1 ORDER BY full_name")
+
+
+def submit_task(t, note=None):
+    """The assigned staff member hands the task in for the admin's approval. Call in a transaction, t locked."""
+    ex("UPDATE tasks SET status=%s, submitted_at=now(), submitted_by=%s WHERE id=%s",
+       (taskflow.SUBMITTED, current_user()["id"], t["id"]))
+    _task_event(t["id"], "submit", note)
+
+
+def approve_task(t, note=None):
+    """The admin approves a submitted task (Done) and its next repeat is scheduled, for the same staff member
+    if they still work here. Call inside a transaction with t locked. Returns the next date, or None."""
+    ex("UPDATE tasks SET status=%s, approved_at=now(), approved_by=%s WHERE id=%s",
+       (taskflow.DONE, current_user()["id"], t["id"]))
+    _task_event(t["id"], "approve", note)
+    nxt = next_occurrence(t["due_date"], t["repeat"], farm_today())
     if nxt:
+        staff = {s["id"]: s["full_name"] for s in _assignable_staff()}
+        owner = t["assigned_to"] if t["assigned_to"] in staff else None
         new_id = ex("INSERT INTO tasks (title, kind, item, due_date, repeat, all_animals, assigned_to, notes,"
-                    " created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (t["title"], t["kind"], t["item"], nxt, t["repeat"], t["all_animals"], t["assigned_to"],
-                     t["notes"], t["created_by"]))
+                    " created_by, status) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (t["title"], t["kind"], t["item"], nxt, t["repeat"], t["all_animals"], owner, t["notes"],
+                     t["created_by"], taskflow.status_after_assignment(taskflow.UNASSIGNED, owner)))
         # task_animals has no id column, so not ex() (which adds RETURNING id)
         get_db().execute("INSERT INTO task_animals (task_id, cattle_id)"
                          " SELECT %s, cattle_id FROM task_animals WHERE task_id=%s", (new_id, t["id"]))
+        _task_event(new_id, "create")
+        if owner:
+            _task_event(new_id, "assign", staff[owner])
     return nxt
 
 
-def _done_message(t, nxt):
-    return tr("Task done: {title}.", title=data_text(t["title"])) + (
+def _approved_message(t, nxt):
+    return tr("Approved: {title}.", title=data_text(t["title"])) + (
         " " + tr("Next one scheduled for {date}.", date=fdate(nxt)) if nxt else "")
+
+
+def unassign_tasks_of(uid):
+    """A staff member who leaves (account removed, disabled or no longer staff): their tasks still to do, or sent
+    back, go to To assign. A submitted task stays in the admin's review."""
+    rows = q("SELECT id FROM tasks WHERE assigned_to=%s AND status IN (%s, %s) FOR UPDATE",
+             (uid, taskflow.ASSIGNED, taskflow.REWORK))
+    for r in rows:
+        ex("UPDATE tasks SET assigned_to=NULL, status=%s WHERE id=%s", (taskflow.UNASSIGNED, r["id"]))
+        _task_event(r["id"], "assign")
+    return len(rows)
+
+
+def _admin_task_filter():
+    """The admin's Tasks page and export: (tab, staff id, SQL, args, order) from ?tab= and ?staff=."""
+    tab = request.args.get("tab")
+    tab = tab if tab in taskflow.ADMIN_TABS else taskflow.DEFAULT_TAB
+    staff_id = request.args.get("staff", type=int)
+    status = taskflow.ADMIN_TABS[tab]
+    where, args = ("t.status=%s", [status]) if status else ("TRUE", [])
+    if staff_id:
+        where += " AND t.assigned_to=%s"
+        args.append(staff_id)
+    order = "t.approved_at DESC NULLS LAST, t.id DESC" if tab == "done" else "t.due_date, t.id"
+    return tab, staff_id, where, args, order
 
 
 def next_havan_day(d, within=30):
@@ -1209,7 +1399,8 @@ def _safe_back(default):
     return back if back.startswith("/") and not back.startswith("//") else default
 
 
-app.jinja_env.globals.update(TASK_KINDS=TASK_KINDS, REPEATS=REPEATS,
+app.jinja_env.globals.update(TASK_KINDS=TASK_KINDS, REPEATS=REPEATS, BREEDING=breeding, TASKFLOW=taskflow,
+                             RECORD_KINDS=tuple(TASK_ITEM_FIELD),
                              agni_on=lambda d: panchang.day_info(d)["agni"],
                              agni_periods=panchang.agni_periods, agni_nakshatra_change=panchang.agni_nakshatra_change)
 
@@ -1217,23 +1408,57 @@ app.jinja_env.globals.update(TASK_KINDS=TASK_KINDS, REPEATS=REPEATS,
 @app.route("/tasks")
 @login_required(*FARM)
 def tasks():
-    mine = request.args.get("mine") == "1"
-    extra, args = (" AND t.assigned_to=%s", (current_user()["id"],)) if mine else ("", ())
-    # open tasks 25 a page, by their ids; then the full rows (with animals and assignee) for that page
-    ids, pager = paged("SELECT t.id, t.due_date FROM tasks t WHERE t.status='Open'" + extra, args, order="due_date, id")
-    open_rows = _task_rows("t.id = ANY(%s)", ([r["id"] for r in ids],)) if ids else []
-    return render_template("tasks.html", mine=mine, open_rows=open_rows, pager=pager,
-                           done_rows=_task_rows("t.status='Done'" + extra, args, order="t.done_at DESC LIMIT 20"))
+    """The admin: every task, by tab (To assign, Assigned, Submitted for review, Needs rework, Done) and staff
+    member. Staff: their own tasks only: sent back, to do, waiting for approval, recently done."""
+    user = current_user()
+    if user["role"] != "admin":
+        mine = lambda status, order="t.due_date, t.id": _task_rows(  # noqa: E731
+            "t.assigned_to=%s AND t.status=%s", (user["id"], status), order=order)
+        return render_template("tasks.html", admin=False, rework_rows=mine(taskflow.REWORK),
+                               todo_rows=mine(taskflow.ASSIGNED), waiting_rows=mine(taskflow.SUBMITTED),
+                               done_rows=mine(taskflow.DONE, "t.approved_at DESC NULLS LAST, t.id DESC LIMIT 20"))
+    tab, staff_id, where, args, order = _admin_task_filter()
+    # 25 a page, by their ids; then the full rows (with animals, assignee and remark) for that page
+    ids, pager = paged(f"SELECT t.id, t.due_date, t.approved_at FROM tasks t WHERE {where}", args,
+                       order=order.replace("t.", ""))
+    rows = _task_rows("t.id = ANY(%s)", ([r["id"] for r in ids],), order=order) if ids else []
+    by_staff = " WHERE assigned_to=%s" if staff_id else ""
+    counts = {r["status"]: r["n"] for r in q(f"SELECT status, COUNT(*) AS n FROM tasks{by_staff} GROUP BY status",
+                                              (staff_id,) if staff_id else ())}
+    staff = q("SELECT id, full_name, active FROM users WHERE role='staff' ORDER BY active DESC, full_name")
+    return render_template("tasks.html", admin=True, tab=tab, staff_id=staff_id, rows=rows, pager=pager,
+                           counts=counts, staff=staff)
+
+
+@app.route("/tasks/<int:tid>")
+@login_required(*FARM)
+def task_detail(tid):
+    """One task: what, when, who; the admin's latest remark; the next step for this user; and its history."""
+    scope, args = _task_scope()
+    t = (_task_rows(f"t.id=%s AND {scope}", (tid, *args)) or [None])[0] or abort(404)
+    events = q("SELECT e.*, u.full_name FROM task_events e LEFT JOIN users u ON u.id=e.user_id"
+               " WHERE e.task_id=%s ORDER BY e.created_at, e.id", (tid,))
+    user = current_user()
+    return render_template("task_detail.html", t=t, events=events, can_submit=taskflow.can_submit(t, user),
+                           can_review=taskflow.can_review(t, user), can_edit=taskflow.can_edit(t, user),
+                           back=_safe_back(url_for("tasks")))
 
 
 @app.route("/tasks/new", methods=["GET", "POST"])
 @app.route("/tasks/<int:tid>/edit", methods=["GET", "POST"])
-@login_required(*FARM)
+@login_required("admin")
 def task_form(tid=None):
+    """The admin plans a task and assigns it to a staff member (or leaves it in To assign)."""
     t = (_task_rows("t.id=%s", (tid,)) or [None])[0] if tid else None
     if tid and not t:
         abort(404)
-    staff = q("SELECT id, full_name FROM users WHERE role IN ('admin', 'staff') AND active=1 ORDER BY full_name")
+    if t and t["status"] == taskflow.DONE:
+        flash(tr("An approved task cannot be changed."), "error")
+        return redirect(url_for("task_detail", tid=tid))
+    staff = _assignable_staff()
+    if t and t["assigned_to"] and t["assigned_to"] not in {s["id"] for s in staff}:
+        staff.append({"id": t["assigned_to"], "full_name": t["assignee"]})  # keep a disabled owner choosable
+    names = {s["id"]: s["full_name"] for s in staff}
     if request.method == "POST":
         f = request.form
         kind = f.get("kind") if f.get("kind") in TASK_KINDS else "other"
@@ -1245,20 +1470,31 @@ def task_form(tid=None):
         wanted = [] if all_animals else [int(x) for x in f.getlist("cattle_id") if x.isdigit()]
         cattle_ids = [r["id"] for r in q("SELECT id FROM cattle WHERE id = ANY(%s) ORDER BY id", (wanted,))]
         assigned = f.get("assigned_to", type=int)
-        assigned = assigned if assigned in {s["id"] for s in staff} else None
+        assigned = assigned if assigned in names else None
         if not due:
             flash(tr("Please choose a date for the task."), "error")
         else:
             vals = (title, kind, item, due, repeat, all_animals, assigned, f.get("notes") or None)
             with get_db().transaction():
                 if t:
+                    cur = q("SELECT * FROM tasks WHERE id=%s FOR UPDATE", (tid,), one=True)
+                    if not cur or cur["status"] == taskflow.DONE:  # approved meanwhile: leave it as it is
+                        flash(tr("An approved task cannot be changed."), "error")
+                        return redirect(url_for("task_detail", tid=tid))
+                    status = taskflow.status_after_assignment(cur["status"], assigned)
                     ex("UPDATE tasks SET title=%s, kind=%s, item=%s, due_date=%s, repeat=%s, all_animals=%s,"
-                       " assigned_to=%s, notes=%s WHERE id=%s", vals + (tid,))
+                       " assigned_to=%s, notes=%s, status=%s WHERE id=%s", vals + (status, tid))
                     get_db().execute("DELETE FROM task_animals WHERE task_id=%s", (tid,))
+                    if assigned != cur["assigned_to"]:
+                        _task_event(tid, "assign", names.get(assigned))
                 else:
+                    status = taskflow.status_after_assignment(taskflow.UNASSIGNED, assigned)
                     tid = ex("INSERT INTO tasks (title, kind, item, due_date, repeat, all_animals, assigned_to,"
-                             " notes, created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                             vals + (current_user()["id"],))
+                             " notes, created_by, status) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                             vals + (current_user()["id"], status))
+                    _task_event(tid, "create")
+                    if assigned:
+                        _task_event(tid, "assign", names[assigned])
                 for cid in cattle_ids:
                     get_db().execute("INSERT INTO task_animals (task_id, cattle_id) VALUES (%s, %s)", (tid, cid))
             flash(tr("Task saved: {title}, {date}.", title=data_text(title), date=fdate(due)), "ok")
@@ -1268,36 +1504,217 @@ def task_form(tid=None):
                 flash(tr("{date}: {note}.", date=fdate(due, "%d %b"), note=tr(agni["note"]))
                       + (" " + tr("Next day with Agni on earth: {date}.", date=fdate(good, "%a %d %b"))
                          if good else ""), "error")
-            return redirect(_safe_back(url_for("tasks")))
+            return redirect(_safe_back(url_for("tasks", tab="assigned" if assigned else "to_assign")))
     animals = q("SELECT id, tag_no, name FROM cattle WHERE status='Active'"
                 " OR id = ANY(%s) ORDER BY tag_no", (t["cattle_ids"] if t else [],))
     items = {k: next((opts for name, _, _, opts in RECORDS[k]["fields"] if name == field), [])
              for k, field in TASK_ITEM_FIELD.items()}
-    pre_date = parse_date(request.args.get("date")) or date.today()
+    pre_date = parse_date(request.args.get("date")) or farm_today()
     pre_cattle = request.args.get("cattle_id", type=int)
     return render_template("task_form.html", t=t, animals=animals, staff=staff, items=items,
                            pre_date=pre_date, pre_cattle=pre_cattle, back=request.args.get("back", ""))
 
 
-@app.route("/tasks/<int:tid>/done", methods=["POST"])
+@app.route("/tasks/<int:tid>/submit", methods=["POST"])
 @login_required(*FARM)
-def task_done(tid):
-    t = q("SELECT * FROM tasks WHERE id=%s", (tid,), one=True) or abort(404)
-    if t["kind"] in RECORDS:  # completed by saving the record, in the record form
-        return redirect(url_for("record_form", kind=t["kind"], task=tid, back=_safe_back(url_for("tasks"))))
+def task_submit(tid):
+    """The assigned staff member hands in the task, with an optional note, for the admin's approval.
+
+    A record task (vaccination, health...) done for the first time is handed in by saving its record form,
+    filled in; after a rework the record is corrected with its Edit link and the task handed in again here."""
+    user = current_user()
+    if user["role"] != "staff":
+        abort(403)  # the admin reviews tasks; they are not handed in to themselves
+    back = _safe_back(url_for("tasks"))
     with get_db().transaction():
-        t = q("SELECT * FROM tasks WHERE id=%s FOR UPDATE", (tid,), one=True)
-        if t["status"] == "Open":
-            flash(_done_message(t, complete_task(t)), "ok")
-    return redirect(_safe_back(url_for("tasks")))
+        t = _task_or_404(tid, lock=True)  # someone else's task: 404
+        if not taskflow.can_submit(t, user):
+            flash(tr("This task is already submitted, or is not yours to submit."), "ok")
+        elif t["status"] == taskflow.ASSIGNED and t["kind"] in TASK_ITEM_FIELD:
+            return redirect(url_for("record_form", kind=t["kind"], task=tid, back=back))
+        else:
+            submit_task(t, (request.form.get("note") or "").strip())
+            flash(tr("Submitted for approval: {title}.", title=data_text(t["title"])), "ok")
+    return redirect(back)
+
+
+@app.route("/tasks/<int:tid>/approve", methods=["POST"])
+@login_required("admin")
+def task_approve(tid):
+    with get_db().transaction():
+        t = _task_or_404(tid, lock=True)
+        if taskflow.can_review(t, current_user()):
+            flash(_approved_message(t, approve_task(t, (request.form.get("note") or "").strip())), "ok")
+        else:  # a second click, or an old page
+            flash(tr("This task is not waiting for review."), "ok")
+    return redirect(_safe_back(url_for("tasks", tab="submitted")))
+
+
+@app.route("/tasks/<int:tid>/rework", methods=["POST"])
+@login_required("admin")
+def task_rework(tid):
+    """The admin sends a submitted task back; the remark (required) is what the staff member sees."""
+    remark = (request.form.get("remark") or "").strip()
+    if not remark:
+        flash(tr("Write a remark: it tells the staff member what to put right."), "error")
+        return redirect(url_for("task_detail", tid=tid))
+    with get_db().transaction():
+        t = _task_or_404(tid, lock=True)
+        if taskflow.can_review(t, current_user()):
+            ex("UPDATE tasks SET status=%s WHERE id=%s", (taskflow.REWORK, tid))
+            _task_event(tid, "rework", remark)
+            flash(tr("Sent back for rework: {title}.", title=data_text(t["title"])), "ok")
+        else:
+            flash(tr("This task is not waiting for review."), "ok")
+    return redirect(_safe_back(url_for("tasks", tab="submitted")))
 
 
 @app.route("/tasks/<int:tid>/delete", methods=["POST"])
-@login_required(*FARM)
+@login_required("admin")
 def task_delete(tid):
     ex("DELETE FROM tasks WHERE id=%s", (tid,))
     flash(tr("Task deleted."), "ok")
     return redirect(_safe_back(url_for("tasks")))
+
+
+def _farm_time(v):
+    """A TIMESTAMPTZ as farm time without the zone, for Excel (which has no time zones)."""
+    return v.astimezone(ZoneInfo(TIMEZONE)).replace(tzinfo=None) if v else None
+
+
+@app.route("/tasks/export.xlsx")
+@login_required("admin")
+def tasks_export():
+    """The admin's Tasks page as an Excel file: the chosen tab and staff member, every row."""
+    tab, staff_id, where, args, order = _admin_task_filter()
+    header = [tr(h) for h in ("Due", "Task", "What", "Animals", "Assigned to", "Status", "Submitted", "Approved",
+                              "Approved by", "Last remark")]
+    rows = [[t["due_date"], t["title"], tr(TASK_KINDS[t["kind"]]),
+             tr("Whole herd") if t["all_animals"] else t["tags"], t["assignee"],
+             tr(taskflow.STATUS_LABELS[t["status"]]), _farm_time(t["submitted_at"]), _farm_time(t["approved_at"]),
+             t["approver"], t["remark"]] for t in _task_rows(where, args, order)]
+    return _spreadsheet(bulk_io.workbook(tr("Tasks"), header, rows), f"tasks-{tab}-{farm_today()}.xlsx")
+
+
+# ---------------------------------------------------------------- breeding reminders
+# Worked out from each animal's latest breeding record by services/breeding.py, where the day and month
+# counts are set. The buttons on a reminder save the answer on that record; a heat seen adds a task.
+
+_LATEST_BREEDING = ("SELECT DISTINCT ON (b.cattle_id) b.*, c.tag_no, c.name AS cname, c.species FROM breedings b"
+                    " JOIN cattle c ON c.id=b.cattle_id WHERE c.status='Active' AND c.sex='Female'{where}"
+                    " ORDER BY b.cattle_id, b.date DESC, b.id DESC")
+
+
+def breeding_reminders(today, cattle_id=None):
+    """The breeding reminders due today or overdue, for the herd or one animal, the longest-waiting first."""
+    rows = q(_LATEST_BREEDING.format(where=" AND b.cattle_id=%s" if cattle_id else ""),
+             (cattle_id,) if cattle_id else ())
+    out = [{**r, "b": b} for b in rows for r in breeding.reminders_for(b, today)]
+    return sorted(out, key=lambda r: (r["due"], r["b"]["tag_no"]))
+
+
+def _expected_calving(b):
+    return b["expected_calving"] or b["date"] + timedelta(days=breeding.gestation_days(b["species"]))
+
+
+def _breeding_to_answer(bid):
+    """The breeding record (locked) and the kinds of reminder it has due now. Call inside a transaction.
+
+    Only the animal's latest record has reminders, so an old page's button, or a second click, finds
+    nothing to answer and changes nothing."""
+    b = q("SELECT b.*, c.tag_no, c.species, c.status AS cattle_status, c.sex FROM breedings b"
+          " JOIN cattle c ON c.id=b.cattle_id WHERE b.id=%s FOR UPDATE OF b", (bid,), one=True) or abort(404)
+    newer = q("SELECT 1 FROM breedings WHERE cattle_id=%s AND (date, id) > (%s, %s)",
+              (b["cattle_id"], b["date"], b["id"]))
+    active = b["cattle_status"] == "Active" and b["sex"] == "Female" and not newer
+    return b, {r["kind"] for r in breeding.reminders_for(b, farm_today())} if active else set()
+
+
+def _answered(b):
+    flash(tr("{tag}: this reminder was already answered.", tag=b["tag_no"]), "ok")
+
+
+@app.route("/breeding/<int:bid>/heat", methods=["POST"])
+@login_required(*FARM)
+def breeding_heat(bid):
+    """Heat observed? Yes: the service did not take, re-inseminate. No: wait for the pregnancy check."""
+    seen = request.form.get("seen")
+    if seen not in ("yes", "no"):
+        abort(400)
+    today = farm_today()
+    with get_db().transaction():
+        b, due = _breeding_to_answer(bid)
+        if breeding.HEAT not in due:
+            _answered(b)
+        elif seen == "yes":
+            ex("UPDATE breedings SET pregnancy='Not pregnant', heat_result='Heat', heat_checked_on=%s WHERE id=%s",
+               (today, bid))
+            # the stored title is English, shown in Marathi through i18n.MR like other texts from the lists
+            # unassigned: it waits in the admin's To assign tab for someone to be given it
+            tid = ex("INSERT INTO tasks (title, kind, item, due_date, created_by, status)"
+                     " VALUES (%s, 'breeding', %s, %s, %s, %s)",
+                     (breeding.REINSEMINATE, b["method"], today, current_user()["id"], taskflow.UNASSIGNED))
+            get_db().execute("INSERT INTO task_animals (task_id, cattle_id) VALUES (%s, %s)", (tid, b["cattle_id"]))
+            _task_event(tid, "create")
+            flash(tr("{tag}: heat observed, so the service of {date} has not taken. "
+                     "A Re-inseminate task for today is waiting for the admin to assign.", tag=b["tag_no"], date=fdate(b["date"])), "ok")
+        elif b["pregnancy"] == "Pending":
+            ex("UPDATE breedings SET heat_result='No heat', heat_checked_on=%s WHERE id=%s", (today, bid))
+            flash(tr("{tag}: no heat seen. Pregnancy check due on {date}.", tag=b["tag_no"],
+                     date=fdate(b["date"] + timedelta(days=breeding.PREG_CHECK_DAY))), "ok")
+        else:  # open: no heat in this cycle, so watch the next one
+            nxt = breeding.heat_anchor(b, today) + timedelta(days=breeding.CYCLE_DAYS)
+            ex("UPDATE breedings SET heat_watch_from=%s, heat_checked_on=%s WHERE id=%s", (nxt, today, bid))
+            flash(tr("{tag}: no heat seen. Watch for heat again from {date}.", tag=b["tag_no"],
+                     date=fdate(nxt + timedelta(days=breeding.HEAT_WATCH_FROM))), "ok")
+    return redirect(_safe_back(url_for("dashboard")))
+
+
+@app.route("/breeding/<int:bid>/pregnancy", methods=["POST"])
+@login_required(*FARM)
+def breeding_pregnancy(bid):
+    """The pregnancy check: Pregnant schedules drying off; Not pregnant starts the heat watch again."""
+    result = request.form.get("result")
+    if result not in ("pregnant", "open"):
+        abort(400)
+    today = farm_today()
+    with get_db().transaction():
+        b, due = _breeding_to_answer(bid)
+        if breeding.PREG_CHECK not in due:
+            _answered(b)
+        elif result == "pregnant":
+            calving = _expected_calving(b)
+            ex("UPDATE breedings SET pregnancy='Confirmed', pregnancy_checked_on=%s, expected_calving=%s WHERE id=%s",
+               (today, calving, bid))
+            flash(tr("{tag} is pregnant. Start drying off on {dry}; expected calving {date}.", tag=b["tag_no"],
+                     dry=fdate(breeding.add_months(b["date"], breeding.DRY_OFF_START_MONTHS)), date=fdate(calving)),
+                  "ok")
+        else:  # her next heat is one cycle after the one this service was in
+            nxt = b["date"] + timedelta(days=breeding.CYCLE_DAYS)
+            ex("UPDATE breedings SET pregnancy='Not pregnant', pregnancy_checked_on=%s, heat_watch_from=%s,"
+               " heat_result=NULL WHERE id=%s", (today, nxt, bid))
+            first = breeding.heat_anchor({**b, "pregnancy": "Not pregnant", "heat_watch_from": nxt}, today)
+            flash(tr("{tag} is not pregnant. Watch for heat from {date}.", tag=b["tag_no"],
+                     date=fdate(first + timedelta(days=breeding.HEAT_WATCH_FROM))), "ok")
+    return redirect(_safe_back(url_for("dashboard")))
+
+
+@app.route("/breeding/<int:bid>/dry", methods=["POST"])
+@login_required(*FARM)
+def breeding_dry(bid):
+    """Drying off started (month 6), or the animal is completely dry (month 7)."""
+    step = request.form.get("step")
+    kind, col = {"start": (breeding.DRY_START, "dry_off_started_on"),
+                 "dry": (breeding.DRY_FULL, "dried_off_on")}.get(step) or abort(400)
+    with get_db().transaction():
+        b, due = _breeding_to_answer(bid)
+        if kind not in due:
+            _answered(b)
+        else:
+            ex(f"UPDATE breedings SET {col}=%s WHERE id=%s", (farm_today(), bid))
+            flash(tr("{tag}: drying off started.", tag=b["tag_no"]) if step == "start"
+                  else tr("{tag}: completely dry. Milking stopped until calving.", tag=b["tag_no"]), "ok")
+    return redirect(_safe_back(url_for("dashboard")))
 
 
 # ---------------------------------------------------------------- shop
@@ -1459,7 +1876,7 @@ def order_status(oid):
             problem = None
             if expected is None:
                 problem = tr("Please enter the expected delivery date to confirm this order.")
-            elif expected < datetime.now(ZoneInfo(TIMEZONE)).date() and expected != o["expected_delivery"]:
+            elif expected < farm_today() and expected != o["expected_delivery"]:
                 problem = tr("The expected delivery date cannot be in the past.")  # a date already saved may have passed
             if problem:
                 flash(problem, "error")
@@ -1542,7 +1959,7 @@ def product_form(pid=None):
 @app.route("/calendar")
 @login_required()
 def calendar():
-    today = date.today()
+    today = farm_today()
     year = request.args.get("year", type=int) or panchang.year_for(today)
     year = min(max(year, 1900), 2100)
     months = panchang.lunar_months(year)
@@ -1557,7 +1974,7 @@ def calendar():
     if current_user()["role"] in FARM and days:
         lo, hi = days[0]["date"].isoformat(), days[-1]["date"].isoformat()
         for r in q("SELECT v.next_due d, c.tag_no, v.vaccine FROM vaccinations v JOIN cattle c ON c.id=v.cattle_id"
-                   " WHERE v.next_due BETWEEN %s AND %s", (lo, hi)):
+                   f" WHERE v.next_due BETWEEN %s AND %s AND NOT {_VACC_GIVEN_LATER}", (lo, hi)):
             # events are worded in the template, so typed text in them can be shown in Marathi
             events.setdefault(r["d"].isoformat(), []).append({"kind": "vaccine", "tag": r["tag_no"],
                                                               "what": r["vaccine"]})
@@ -1565,7 +1982,8 @@ def calendar():
                    " WHERE b.actual_calving IS NULL AND b.pregnancy<>'Not pregnant'"
                    " AND b.expected_calving BETWEEN %s AND %s", (lo, hi)):
             events.setdefault(r["d"].isoformat(), []).append({"kind": "calving", "tag": r["tag_no"]})
-        for t in _task_rows("t.due_date BETWEEN %s AND %s", (lo, hi)):
+        scope, scope_args = _task_scope()  # staff: only their own tasks
+        for t in _task_rows(f"t.due_date BETWEEN %s AND %s AND {scope}", (lo, hi, *scope_args)):
             events.setdefault(t["due_date"].isoformat(), []).append(
                 {"kind": "done" if t["status"] == "Done" else "task", "what": t["title"],
                  "herd": bool(t["all_animals"]), "tags": t["tags"]})
@@ -1594,7 +2012,7 @@ def nakshatras():
                      "rashi": panchang.RASHIS[int(start // 30)],
                      "from": f"{int(start)}°{round((start % 1) * 60):02d}′",
                      "to": f"{int(start + panchang.NAK_SPAN)}°{round(((start + panchang.NAK_SPAN) % 1) * 60):02d}′"})
-    return render_template("nakshatras.html", rows=rows, today=panchang.day_info(date.today()))
+    return render_template("nakshatras.html", rows=rows, today=panchang.day_info(farm_today()))
 
 
 # ---------------------------------------------------------------- dashboard
@@ -1602,39 +2020,60 @@ def nakshatras():
 @app.route("/dashboard")
 @login_required(*FARM)
 def dashboard():
-    t = date.today()
-    ti = t.isoformat()
-    soon = (t + timedelta(days=14)).isoformat()
-    month_start = t.replace(day=1).isoformat()
+    """The counts, then today's work (breeding reminders, tasks) and what is coming up (calvings, vaccines), then
+    the 14-day milk chart and the recent events. Farm staff only: customers are sent to the shop."""
+    t = farm_today()
     stats = {
         "active": q("SELECT COUNT(*) n FROM cattle WHERE status='Active'", one=True)["n"],
         "female": q("SELECT COUNT(*) n FROM cattle WHERE status='Active' AND sex='Female'", one=True)["n"],
-        "milk_today": q("SELECT COALESCE(SUM(litres),0) n FROM milk_records WHERE date=%s", (ti,), one=True)["n"],
-        "milk_month": q("SELECT COALESCE(SUM(litres),0) n FROM milk_records WHERE date>=%s", (month_start,),
+        "milk_today": q("SELECT COALESCE(SUM(litres),0) n FROM milk_records WHERE date=%s", (t,), one=True)["n"],
+        "milk_month": q("SELECT COALESCE(SUM(litres),0) n FROM milk_records WHERE date>=%s", (t.replace(day=1),),
                         one=True)["n"],
-        "pregnant": q("SELECT COUNT(DISTINCT cattle_id) n FROM breedings WHERE pregnancy='Confirmed'"
-                      " AND actual_calving IS NULL", one=True)["n"],
-        "pending_orders": q("SELECT COUNT(*) n FROM orders WHERE status='Pending'", one=True)["n"],
-        "sales_month": q("SELECT COALESCE(SUM(total),0) n FROM orders WHERE status<>'Cancelled' AND created_at>=%s",
-                         (month_start,), one=True)["n"],
+        # orders waiting for a decision, and confirmed orders whose delivery day is today or has passed
+        **q("SELECT COUNT(*) FILTER (WHERE status='Pending') AS pending_orders,"
+            " COUNT(*) FILTER (WHERE status='Confirmed' AND expected_delivery<=%s) AS deliveries_due FROM orders",
+            (t,), one=True),
     }
-    vacc_due = q("SELECT v.*, c.tag_no, c.name cname FROM vaccinations v JOIN cattle c ON c.id=v.cattle_id"
-                 " WHERE c.status='Active' AND v.next_due<=%s AND NOT EXISTS (SELECT 1 FROM vaccinations v2"
-                 " WHERE v2.cattle_id=v.cattle_id AND v2.vaccine=v.vaccine AND v2.date_given>v.date_given)"
-                 " ORDER BY v.next_due", (soon,))
-    calvings = q("SELECT b.*, c.tag_no, c.name cname FROM breedings b JOIN cattle c ON c.id=b.cattle_id"
-                 " WHERE b.pregnancy='Confirmed' AND b.actual_calving IS NULL ORDER BY b.expected_calving LIMIT 8")
-    recent_health = q("SELECT h.*, c.tag_no FROM health_records h JOIN cattle c ON c.id=h.cattle_id"
-                      " ORDER BY h.date DESC, h.id DESC LIMIT 5")
+    vacc_due = q("SELECT v.id, v.cattle_id, v.vaccine, v.next_due, c.tag_no FROM vaccinations v"
+                 f" JOIN cattle c ON c.id=v.cattle_id WHERE c.status='Active' AND v.next_due<=%s AND NOT {_VACC_GIVEN_LATER}"
+                 " ORDER BY v.next_due LIMIT 8", (t + timedelta(days=VACC_DUE_SOON_DAYS),))
+    # due in the next 30 days, or due already and not yet recorded as calved
+    calvings = q("SELECT b.cattle_id, b.expected_calving, c.tag_no FROM breedings b JOIN cattle c ON c.id=b.cattle_id"
+                 " WHERE c.status='Active' AND b.pregnancy='Confirmed' AND b.actual_calving IS NULL"
+                 " AND b.expected_calving<=%s ORDER BY b.expected_calving LIMIT 8", (t + timedelta(days=30),))
+    # one list, soonest first: vaccines due in 14 days and calvings in 30 (at most 8 of each, from the queries)
+    upcoming = sorted([{"due": v["next_due"], "cattle_id": v["cattle_id"], "tag_no": v["tag_no"], "what": v["vaccine"],
+                        "kind": "vaccine", "id": v["id"]} for v in vacc_due]
+                      + [{"due": b["expected_calving"], "cattle_id": b["cattle_id"], "tag_no": b["tag_no"],
+                          "what": "Calving", "kind": "calving"} for b in calvings],
+                      key=lambda u: (u["due"], u["tag_no"]))
+    # the latest events of every kind in one list, newest first: health, vaccine given, service, calving
+    # (feeding and milk are daily routine and have their own pages)
+    recent = q("SELECT e.*, c.tag_no FROM ("
+               " SELECT date AS d, id, cattle_id, 'health' AS kind, kind AS what, diagnosis AS detail FROM health_records"
+               " UNION ALL SELECT date_given, id, cattle_id, 'vaccine', vaccine, NULL FROM vaccinations"
+               " UNION ALL SELECT date, id, cattle_id, 'service', method, bull_or_semen FROM breedings"
+               " UNION ALL SELECT actual_calving, id, cattle_id, 'calving', NULL, calf_tag FROM breedings"
+               "  WHERE actual_calving IS NOT NULL"
+               ") e JOIN cattle c ON c.id=e.cattle_id WHERE e.d<=%s ORDER BY e.d DESC, e.id DESC LIMIT 10", (t,))
     days = [(t - timedelta(days=i)) for i in range(13, -1, -1)]
     by_day = {r["date"]: r["l"] for r in q("SELECT date, SUM(litres) l FROM milk_records WHERE date>=%s"
                                             " GROUP BY date", (days[0],))}  # keyed by date objects
     milk = [{"d": d, "l": by_day.get(d, 0)} for d in days]
-    m = panchang.month_of(t)
-    task_rows = _task_rows("t.status='Open' AND t.due_date<=%s", (t + timedelta(days=7),))
-    return render_template("dashboard.html", stats=stats, vacc_due=vacc_due, calvings=calvings,
-                           recent_health=recent_health, milk=milk, milk_max=max([x["l"] for x in milk] + [1]),
-                           pt=panchang.day_info(t), pmonth=m, task_rows=task_rows)
+    # tasks: the admin sees everyone's (what waits for review, what nobody has yet); staff only their own
+    user = current_user()
+    scope, scope_args = _task_scope()
+    stats.update(q("SELECT COUNT(*) FILTER (WHERE status=%s) AS review, COUNT(*) FILTER (WHERE status=%s) AS to_assign,"
+                   " COUNT(*) FILTER (WHERE status IN (%s, %s)) AS my_open, COUNT(*) FILTER (WHERE status=%s) AS rework"
+                   f" FROM tasks t WHERE {scope}",
+                   (taskflow.SUBMITTED, taskflow.UNASSIGNED, taskflow.ASSIGNED, taskflow.REWORK, taskflow.REWORK,
+                    *scope_args), one=True))
+    # this week's tasks not yet approved; for staff also everything sent back to them, whatever its date
+    task_rows = _task_rows(f"t.status<>'Done' AND {scope} AND (t.due_date<=%s OR t.status=%s)",
+                           (*scope_args, t + timedelta(days=7), taskflow.REWORK if user["role"] == "staff" else ""))
+    return render_template("dashboard.html", stats=stats, counts=_stage_counts(""), upcoming=upcoming, recent=recent,
+                           milk=milk, milk_max=max([x["l"] for x in milk] + [1]), pt=panchang.day_info(t),
+                           task_rows=task_rows, breeding_rows=breeding_reminders(t))
 
 
 @app.errorhandler(403)

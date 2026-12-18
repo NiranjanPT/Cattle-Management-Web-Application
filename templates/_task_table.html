@@ -1,27 +1,41 @@
-{# Task list shared by the Tasks page, the dashboard and the animal profile. Needs `rows` and `back`. #}
+{# Task list shared by the Tasks page, the dashboard and the animal profile. Needs `rows` and `back`;
+   `compact` (the dashboard) leaves out Edit and Delete, which stay on the Tasks page.
+   Staff only ever get their own tasks here (the queries are scoped); the buttons follow services/tasks.py:
+   staff submit (a record task the first time through its record form), the admin approves or reviews. #}
+{% set admin = user.role == 'admin' %}
 <div class="table-wrap"><table>
-<thead><tr><th>{{ _('Due') }}</th><th>{{ _('Task') }}</th><th>{{ _('Animals') }}</th><th>{{ _('Assigned to') }}</th><th><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead>
+<thead><tr><th>{{ _('Due') }}</th><th>{{ _('Task') }}</th><th>{{ _('Animals') }}</th>{% if admin %}<th>{{ _('Assigned to') }}</th>{% endif %}<th>{{ _('Status') }}</th><th><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead>
 <tbody>
 {% for t in rows %}
-{% set late = t.status == 'Open' and t.due_date < today %}
+{% set late = TASKFLOW.is_overdue(t, today) %}
 <tr class="{{ 'task-done' if t.status == 'Done' }}">
-  <td class="nw">{% if t.status == 'Done' %}✓ {{ t.done_at|dt('%d %b') }}
+  <td class="nw">{% if t.status == 'Done' %}✓ {{ t.approved_at|dt('%d %b') }}
     {% else %}<span class="badge {{ 'bad' if late else 'warn' if t.due_date == today }}">{{ (_('Overdue') ~ ' · ') if late }}{{ _('Today') if t.due_date == today else t.due_date|fdate('%a %d %b') }}</span>{% endif %}</td>
-  <td><b>{{ t.title|dv }}</b> <span class="muted small">{{ _(TASK_KINDS[t.kind]) }}{% if t.repeat != 'none' %} · {{ _(REPEATS[t.repeat])|lower }}{% endif %}</span>
-    {% if t.kind == 'havan' %}{% set a = agni_on(t.due_date) %}<div class="agni {{ 'good' if a.good_for_havan else 'bad' }}">🔥 {{ _(a.note) }}</div>{% endif %}
-    {% if t.notes %}<div class="muted small">{{ t.notes|dv }}</div>{% endif %}</td>
+  <td><a href="{{ url_for('task_detail', tid=t.id) }}"><b>{{ t.title|dv }}</b></a> <span class="muted small">{{ _(TASK_KINDS[t.kind]) }}{% if t.repeat != 'none' %} · {{ _(REPEATS[t.repeat])|lower }}{% endif %}</span>
+    {% if t.kind == 'havan' and t.status != 'Done' %}{% set a = agni_on(t.due_date) %}<div class="agni {{ 'good' if a.good_for_havan else 'bad' }}">🔥 {{ _(a.note) }}</div>{% endif %}
+    {% if t.status == 'Rework' and t.remark %}<div class="remark small">✎ {{ _('Remark') }}: {{ t.remark|dv }}</div>
+    {% elif t.notes %}<div class="muted small">{{ t.notes|dv }}</div>{% endif %}</td>
   <td>{{ _('Whole herd') if t.all_animals else (t.tags or '—') }}</td>
-  <td>{{ t.assignee|dv or '—' }}</td>
+  {% if admin %}<td>{{ t.assignee|dv or '—' }}</td>{% endif %}
+  <td><span class="badge {{ TASKFLOW.STATUS_BADGES[t.status] }}">{{ _(TASKFLOW.STATUS_LABELS[t.status]) }}</span></td>
   <td class="acts no-print">
-    {% if t.status == 'Open' %}
-      {% if t.kind in TASK_KINDS and t.kind not in ('havan', 'other') %}
-      <a class="btn sm" href="{{ url_for('record_form', kind=t.kind, task=t.id, back=back) }}" title="{{ _('Opens the record form, filled in; saving it completes the task') }}">{{ _('Done') }} →</a>
+    {% if TASKFLOW.can_submit(t, user) %}
+      {% if t.status == 'Assigned' and t.kind in RECORD_KINDS %}
+      <a class="btn sm" href="{{ url_for('record_form', kind=t.kind, task=t.id, back=back) }}" title="{{ _('Opens the record form, filled in; saving it submits the task for approval') }}">{{ _('Submit') }} →</a>
+      {% elif t.status == 'Assigned' %}
+      <form method="post" action="{{ url_for('task_submit', tid=t.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}"><button class="sm">{{ _('Submit') }}</button></form>
       {% else %}
-      <form method="post" action="{{ url_for('task_done', tid=t.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}"><button class="sm">{{ _('Done') }}</button></form>
+      <a class="btn sm" href="{{ url_for('task_detail', tid=t.id) }}">{{ _('Submit again') }}</a>
       {% endif %}
-      <a href="{{ url_for('task_form', tid=t.id, back=back) }}" aria-label="{{ _('Edit') }} {{ t.title|dv }}">{{ _('Edit') }}</a>
     {% endif %}
-    <form method="post" action="{{ url_for('task_delete', tid=t.id) }}" onsubmit="return confirm({{ _('Delete this task?')|tojson|forceescape }})"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}"><button class="danger sm" aria-label="{{ _('Delete task') }} {{ t.title|dv }}">✕</button></form>
+    {% if TASKFLOW.can_review(t, user) %}
+      <form method="post" action="{{ url_for('task_approve', tid=t.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}"><button class="sm">✓ {{ _('Approve') }}</button></form>
+      <a href="{{ url_for('task_detail', tid=t.id) }}">{{ _('Review') }}</a>
+    {% endif %}
+    {% if admin and not compact %}
+      {% if TASKFLOW.can_edit(t, user) %}<a href="{{ url_for('task_form', tid=t.id, back=back) }}" aria-label="{{ _('Edit') }} {{ t.title|dv }}">{{ _('Edit') }}</a>{% endif %}
+      <form method="post" action="{{ url_for('task_delete', tid=t.id) }}" onsubmit="return confirm({{ _('Delete this task?')|tojson|forceescape }})"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}"><button class="danger sm" aria-label="{{ _('Delete task') }} {{ t.title|dv }}">✕</button></form>
+    {% endif %}
   </td>
 </tr>
 {% endfor %}

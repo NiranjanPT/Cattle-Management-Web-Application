@@ -34,13 +34,39 @@
     <dt>{{ _('Mother') }}</dt><dd>{% if c.dam_id %}<a href="{{ url_for('cattle_profile', cid=c.dam_id) }}">{{ c.dam_tag }} {{ c.dam_name|dv }}</a>{% else %}—{% endif %}</dd>
     <dt>{{ _('Father') }}</dt><dd>{{ c.sire|dv or '—' }}</dd>
     <dt>{{ _('Calves') }}</dt><dd>{% for k in calves %}<a href="{{ url_for('cattle_profile', cid=k.id) }}">{{ k.tag_no }}</a>{{ ', ' if not loop.last }}{% else %}—{% endfor %}</dd>
+    {% if breeding_status %}{% set s = breeding_status %}<dt>{{ _('Breeding') }}</dt><dd>
+      <span class="badge {{ 'ok' if s.status == 'Pregnant' else 'warn' if s.status == 'Inseminated' else '' }}">{{ _(s.label) }}</span>
+      {% if s.status == 'Inseminated' %}{{ _('Day {n} after service ({date})', n=s.day_no, date=s.since|fdate('%d %b')) }}
+      {% elif s.status == 'Calved' %}{{ s.since|fdate }}
+      {% elif s.status == 'Pregnant' %}{% if s.dry %}· {{ _(s.dry) }}{% endif %}{% endif %}</dd>
+    {% if s.status == 'Pregnant' and s.calving %}<dt>{{ _('Expected calving') }}</dt><dd><b>{{ s.calving|fdate }}</b>
+      <span class="muted">({{ _('{n} days to go', n=s.days_to_go) if s.days_to_go >= 0 else _('{n} days past', n=-s.days_to_go) }})</span></dd>{% endif %}
+    {% endif %}
     {% if c.sex == 'Female' %}<dt>{{ _('Milk, 30 days') }}</dt><dd>{{ _('{litres} L over {days} days', litres=milk30.t|num, days=milk30.d) }}{% if milk30.d %} ({{ (milk30.t / milk30.d)|num }} {{ _('L/day') }}){% endif %}</dd>{% endif %}
   </dl>
   {% if c.notes %}<p class="full" style="flex-basis:100%">{{ c.notes|dv }}</p>{% endif %}
 </div>
+{% if breeding_rows %}
+<div class="card">
+  <div class="card-head"><h2>{{ _('Breeding reminders') }}</h2>
+    <a class="view-all no-print" href="{{ url_for('records', kind='breeding', cattle_id=c.id) }}">{{ _('Breeding records') }} →</a></div>
+  {% set back, one_animal = request.path, true %}{% include "_breeding_reminders.html" %}
+</div>
+{% endif %}
+<div class="card">
+  <div class="card-head"><h2>{{ _('Genetics') }}</h2>
+    <a class="view-all no-print" href="{{ url_for('cattle_form', cid=c.id) }}">{{ _('Edit') }} →</a></div>
+  <dl class="facts">
+    <dt>{{ _('Breed purity') }}</dt><dd>{% if c.breed_purity %}{{ _(c.breed_purity) }}{% if c.breed_purity == 'Cross' and c.cross_percent is not none %} ({{ c.cross_percent|num }}%){% endif %}{% else %}—{% endif %}</dd>
+    <dt>{{ _('A2 status') }}</dt><dd>{% if c.a2_status %}<span class="badge {{ 'ok' if c.a2_status == 'A2A2' else '' }}">{{ _(c.a2_status) }}</span>{% else %}—{% endif %}
+      {% if c.a2_test_date or c.a2_test_lab %}<span class="muted small">{{ _('tested') }} {{ c.a2_test_date|fdate if c.a2_test_date }}{{ ', ' if c.a2_test_date and c.a2_test_lab }}{{ c.a2_test_lab|dv if c.a2_test_lab }}</span>{% endif %}</dd>
+    <dt>{{ _('INAPH / Pashu Aadhaar no.') }}</dt><dd>{{ c.inaph_id or '—' }}</dd>
+    <dt>{{ _('Registration no.') }}</dt><dd>{{ c.registration_no or '—' }}</dd>
+  </dl>
+</div>
 <div class="card">
   <div class="card-head"><h2>{{ _('Tasks') }}</h2>
-    <span class="row no-print"><a class="btn sm" href="{{ url_for('task_form', cattle_id=c.id, back=request.path) }}">+ {{ _('Task') }}</a>
+    <span class="row no-print">{% if user.role == 'admin' %}<a class="btn sm" href="{{ url_for('task_form', cattle_id=c.id, back=request.path) }}">+ {{ _('Task') }}</a>{% endif %}
     <a class="view-all" href="{{ url_for('tasks') }}">{{ _('All tasks') }} →</a></span></div>
   {% if task_rows %}{% set rows, back = task_rows, request.path %}{% include "_task_table.html" %}
   {% else %}<p class="muted small">{{ _('No open tasks for this animal.') }}</p>{% endif %}

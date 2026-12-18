@@ -1,0 +1,29 @@
+{# Breeding reminders, shared by the dashboard and the animal profile. Needs `breeding_rows` and `back`;
+   `one_animal` hides the animal column on the profile. Each button saves the answer on the breeding record. #}
+{% macro answer(endpoint, bid, name, value, label, cls='sm') %}<form method="post" action="{{ url_for(endpoint, bid=bid) }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="{{ name }}" value="{{ value }}"><button class="{{ cls }}">{{ label }}</button></form>{% endmacro %}
+<div class="table-wrap"><table class="compact breeding-reminders">
+<tbody>
+{% for r in breeding_rows %}{% set b = r.b %}
+<tr>
+  {% if not one_animal %}<td><a href="{{ url_for('cattle_profile', cid=b.cattle_id) }}">{{ b.tag_no }}</a><div class="muted small">{{ b.cname|dv }}</div></td>{% endif %}
+  <td><b>{{ _(r.title) }}</b>
+    {% if r.kind == 'heat' %}
+      <div class="small">{{ _('Day {n} after service ({date})', n=r.day_no, date=b.date|fdate('%d %b')) }}{% if r.main %} · <span class="badge warn">{{ _('Main day') }}</span>{% endif %}</div>
+      <div class="muted small">{{ _('Watch {start} to {end}; main day {main}', start=r.window[0]|fdate('%d %b'), end=r.window[1]|fdate('%d %b'), main=r.due|fdate('%d %b')) }}</div>
+    {% elif r.kind == 'pregnancy' %}
+      <div class="small">{{ _('Day {n} after service ({date})', n=r.day_no, date=b.date|fdate('%d %b')) }}</div>
+    {% else %}
+      <div class="muted small">{{ _('Service {date}; expected calving {calving}', date=b.date|fdate('%d %b %Y'), calving=b.expected_calving|fdate('%d %b %Y') if b.expected_calving else '—') }}</div>
+    {% endif %}
+    <span class="badge {{ 'bad' if r.overdue else 'warn' }}">{{ (_('Overdue') ~ ' · ') if r.overdue }}{{ _('Today') if r.today else r.due|fdate('%a %d %b') }}</span></td>
+  <td class="acts no-print">
+    {% if r.kind == 'heat' %}<span class="small">{{ _('Heat observed?') }}</span>
+      {{ answer('breeding_heat', b.id, 'seen', 'yes', _('Yes')) }}{{ answer('breeding_heat', b.id, 'seen', 'no', _('No'), 'sm ghost') }}
+    {% elif r.kind == 'pregnancy' %}
+      {{ answer('breeding_pregnancy', b.id, 'result', 'pregnant', _('Pregnant')) }}{{ answer('breeding_pregnancy', b.id, 'result', 'open', _('Not pregnant'), 'sm ghost') }}
+    {% elif r.kind == 'dry_start' %}{{ answer('breeding_dry', b.id, 'step', 'start', _('Done')) }}
+    {% else %}{{ answer('breeding_dry', b.id, 'step', 'dry', _('Done')) }}{% endif %}
+  </td>
+</tr>
+{% endfor %}
+</tbody></table></div>

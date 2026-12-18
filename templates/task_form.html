@@ -16,7 +16,7 @@
   <label>{{ _('Repeat') }}
     <select name="repeat">{% for k, label in REPEATS.items() %}<option value="{{ k }}" {{ 'selected' if t and t.repeat == k }}>{{ _(label) }}</option>{% endfor %}</select></label>
   <label>{{ _('Assigned to') }}
-    <select name="assigned_to"><option value="">{{ _('Nobody yet') }}</option>
+    <select name="assigned_to"><option value="">{{ _('Nobody yet (To assign)') }}</option>
     {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if t and t.assigned_to == s.id }}>{{ s.full_name|dv }}</option>{% endfor %}</select></label>
   <label class="full"><input type="checkbox" name="all_animals" id="all_animals" value="1" {{ 'checked' if t and t.all_animals }}> {{ _('Whole herd (all active animals)') }}</label>
   <label class="full" id="pick">{{ _('Animals') }} <span class="muted small">{{ _('(hold Ctrl or ⌘ to pick several; none = not about particular animals)') }}</span>
