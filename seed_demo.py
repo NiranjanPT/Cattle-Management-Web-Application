@@ -1,14 +1,34 @@
-"""Fill an empty database with sample cattle, records, products and users.
+"""Fill an empty TEST database with sample cattle, records, products and users.
 
-Run once, after `alembic upgrade head`:  python seed_demo.py
+Runs only when DATABASE_URL is the test branch (the same database as DATABASE_URL_TEST), so demo data can never
+reach the main database or the live site:  set DATABASE_URL to the test branch, then  python seed_demo.py
 Everything goes in one transaction: if anything fails, nothing is added.
 """
+import os
 import random
+import sys
 from datetime import date, timedelta
+from urllib.parse import urlsplit
 
-from werkzeug.security import generate_password_hash
+from dotenv import load_dotenv
 
-from app import app, ex, get_db, q
+
+def _target(url):
+    """Host (without -pooler), port and database of a connection string: two URLs for one database match."""
+    u = urlsplit(url or "")
+    return (u.hostname or "").replace("-pooler", ""), u.port, u.path
+
+
+# Checked before app is imported, so nothing connects to a database that isn't the test branch.
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))  # real environment variables win
+if not os.environ.get("DATABASE_URL_TEST") or not os.environ.get("DATABASE_URL") \
+        or _target(os.environ["DATABASE_URL"]) != _target(os.environ["DATABASE_URL_TEST"]):
+    sys.exit("Demo data is only for the test branch: DATABASE_URL must be the same database as DATABASE_URL_TEST."
+             " Nothing was added.")
+
+from werkzeug.security import generate_password_hash  # noqa: E402
+
+from app import app, ex, get_db, q  # noqa: E402
 from services import nakshatra
 
 random.seed(7)

@@ -85,6 +85,19 @@ def test_seed_demo(empty_db):
     assert _count("cattle") == 8
 
 
+@pytest.mark.parametrize("url", ["postgresql://u:p@ep-main-example-pooler.example.neon.tech/neondb", None])
+def test_seed_demo_refuses_anything_but_the_test_branch(url):
+    """Demo data must never reach the main database or the live site (which has no DATABASE_URL_TEST)."""
+    env = {**os.environ, "DATABASE_URL": url or TEST_URL}
+    if url is None:  # the live site: no test branch configured at all
+        env["DATABASE_URL_TEST"] = ""
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "seed_demo.py")], cwd=ROOT, env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode != 0
+    assert "only for the test branch" in r.stderr and "Nothing was added" in r.stderr
+    assert "@" not in r.stderr  # never prints a connection string
+
+
 def test_migration_0004_takes_pincodes_from_old_addresses(empty_db):
     alembic("downgrade", "0003")
     with psycopg.connect(empty_db, prepare_threshold=None, autocommit=True) as c:

@@ -36,10 +36,14 @@ alembic upgrade head
 This also sets the database's time zone to Asia/Kolkata (order times and monthly totals
 are counted in farm time).
 
-### 4. Optional: add demo data
-For a fresh database with sample animals, records, products and orders, run this
-**before** starting the app for the first time (the app creates an `admin` account on
-its first start, and the demo data needs an empty database):
+### 4. Optional: demo data (test branch only)
+`seed_demo.py` fills an empty database with sample animals, records, products, orders and
+the demo logins `staff` / `staff123` and `customer` / `customer123`. It runs **only on the
+test branch**: it refuses (and adds nothing) unless `DATABASE_URL` is the same database as
+`DATABASE_URL_TEST`, so demo data can never reach the main database or the live site.
+Nothing in the app runs it. To look around with demo data, point `DATABASE_URL` at the
+test branch, run it before the first start of the app, and remember that `pytest` wipes
+that branch:
 ```bash
 python seed_demo.py
 ```
@@ -51,14 +55,10 @@ python app.py
 
 Open http://127.0.0.1:5000: the company website, with **Log in** at the top right.
 
-| Login | Password | Can do |
-|---|---|---|
-| admin | admin123 | everything, including managing users |
-| staff | staff123 | cattle, records, tasks, products, orders (demo data only) |
-| customer | customer123 | shop, milk subscription and bill, calendar (demo data only) |
-
-Change the admin password on the **My profile** page straight away. Customers can
-create their own accounts from the login page.
+On a database with no users, the app's first start creates `admin` / `admin123`, which can
+do everything, including managing users. Change that password on the **My profile** page
+straight away. The admin adds staff accounts on **Users**; customers create their own
+accounts from the login page.
 
 The data lives in your Neon database. Neon keeps a restore history (point-in-time
 restore) and you can make a backup copy any time by creating a branch, or with
