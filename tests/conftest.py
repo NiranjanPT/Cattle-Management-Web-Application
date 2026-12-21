@@ -43,7 +43,8 @@ def reset_db():
     """Wipe the test database whatever state it is in, then build it with `alembic upgrade head`."""
     import psycopg
     with psycopg.connect(TEST_URL, prepare_threshold=None, autocommit=True) as c:
-        c.execute("DROP SCHEMA public CASCADE")
+        # IF EXISTS: a connection lost between these two lines leaves no schema, and the next run must still start
+        c.execute("DROP SCHEMA IF EXISTS public CASCADE")
         c.execute("CREATE SCHEMA public")
     alembic("upgrade", "head")
 
