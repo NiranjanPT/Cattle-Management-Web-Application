@@ -12,12 +12,14 @@ from conftest import ROOT, TEST_URL, alembic, reset_db
 
 # every table the migrations create, besides alembic_version
 TABLES = {"users", "cattle", "products", "orders", "order_items", "health_records", "vaccinations", "feedings",
-          "breedings", "milk_records", "tasks", "task_animals", "text_translations", "settings", "task_events"}
+          "breedings", "milk_records", "tasks", "task_animals", "text_translations", "settings", "task_events",
+          "milk_subscriptions", "milk_subscription_terms", "milk_pauses", "milk_prices", "milk_day_requests",
+          "milk_deliveries", "milk_complaints", "milk_payments"}
 
 
 MIGRATIONS = ["0001_initial_schema.py", "0002_tasks.py", "0003_text_translations.py", "0004_user_city_pincode.py",
               "0005_order_expected_delivery.py", "0006_home_delivery.py", "0007_breeding_reminders_genetics.py",
-              "0008_task_review.py", "0009_cattle_nakshatra.py"]  # in order
+              "0008_task_review.py", "0009_cattle_nakshatra.py", "0010_milk_subscriptions.py"]  # in order
 
 
 def _migration_module(name="0001_initial_schema.py"):

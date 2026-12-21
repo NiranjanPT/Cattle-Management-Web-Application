@@ -1,0 +1,119 @@
+{% extends "base.html" %}{% import "_milk.html" as m with context %}
+{% block title %}{{ _('My milk') }}{% endblock %}
+{% block content %}
+{# The customer's milk. No subscription: the subscribe form. Otherwise a one-line summary and a month calendar:
+   static/app.js draws the days from month.json (the same rows the bill uses) and opens the one dialog below for a
+   tapped day. The dialog's forms are plain forms; the server checks every rule again (8:30 PM cutoff, own days). #}
+<div class="row spread page-head"><h1>{{ _('My milk') }}</h1>
+  <div class="row no-print"><a class="btn ghost sm" href="{{ url_for('milk_bill') }}">🧾 {{ _('My bill') }}</a></div></div>
+
+{% if not sub %}
+{% if form.products %}
+<section class="card" aria-labelledby="new-sub">
+  <h2 id="new-sub">{{ _('Start a milk subscription') }}</h2>
+  <p class="small muted">{{ _('Milk comes on your delivery days and you pay one bill a month for what was delivered.') }}</p>
+  {% include "_milk_subscribe.html" %}
+</section>
+{% else %}<div class="card"><p class="muted">{{ _('Milk subscriptions are not available yet.') }}</p></div>{% endif %}
+
+{% else %}
+{% set month_key = month.strftime('%Y-%m') %}
+{% set back = url_for('milk_my', sub=sub.id, month=month_key) %}
+{% if subs|length > 1 %}<nav class="tabs" aria-label="{{ _('Your milk') }}">{% for s in subs %}<a href="{{ url_for('milk_my', sub=s.id) }}" class="{{ 'on' if s.id == sub.id }}"{% if s.id == sub.id %} aria-current="page"{% endif %}>{{ s.milk|dv }}</a>{% endfor %}</nav>{% endif %}
+
+<section class="card milk-strip" aria-label="{{ _('Your plan') }}">
+  <p class="milk-line"><b>{{ sub.milk|dv }}</b> · {{ m.terms(now_terms) }} · {{ (price|money ~ '/L') if price is not none else _('Price not set yet') }}
+    {%- if sub.start_date > today %} · <span class="badge warn">{{ _('Starts {date}', date=sub.start_date|fdate('%d %b')) }}</span>
+    {%- elif away %} · <span class="badge warn">⏸ {{ _('Paused') }} {{ _('until {date}', date=away[0].to_date|fdate('%d %b')) if away[0].to_date else _('until resumed') }}</span>
+    {%- elif sub.end_date %} · <span class="badge bad">{{ _('Last delivery day: {date}.', date=sub.end_date|fdate('%a %d %b %Y')) }}</span>{% endif %}</p>
+  <p class="milk-line">{{ _('This month so far: {amount}', amount=so_far|money) }}
+    <a class="btn ghost sm" href="{{ url_for('milk_settings', sid=sub.id) }}">⚙ {{ _('Settings') }}</a></p>
+</section>
+
+<section class="card mcal-card" aria-labelledby="cal-title" data-milk-cal="{{ url_for('milk_month', sid=sub.id) }}"
+         data-page="{{ url_for('milk_my', sub=sub.id) }}" data-month="{{ month_key }}" data-open="{{ day.isoformat() if day }}"
+         data-t-cell="{{ _('{day}, {qty} L, {state}') }}" data-t-litres="{{ _('{qty} L') }}" data-t-error="{{ _('The calendar could not be loaded. Check your connection and reload the page.') }}">
+  <div class="mcal-nav">
+    <button type="button" class="ghost sm" data-cal-move="prev" aria-label="{{ _('Previous month') }}" hidden>‹</button>
+    <h2 id="cal-title" data-cal-title aria-live="polite">{{ month|fdate('%b %Y') }}</h2>
+    <button type="button" class="ghost sm" data-cal-move="next" aria-label="{{ _('Next month') }}" hidden>›</button>
+  </div>
+  <div class="mcal mcal-head" aria-hidden="true">{% for w in MILK.WEEKDAY_LABELS %}<span>{{ _(w) }}</span>{% endfor %}</div>
+  <div class="mcal" data-cal-grid></div>
+  <p class="small muted" data-cal-status>{{ _('Loading…') }}</p>
+  <noscript><p>{{ _('The calendar needs JavaScript. You can still change your plan in Settings and see every day on My bill.') }}</p></noscript>
+  <ul class="mcal-legend" aria-label="{{ _('What the colours mean') }}">
+    {% for key in MILK.LEGEND %}<li><span class="mc-chip st-{{ key }}" aria-hidden="true">{{ MILK.STATES[key][1] }}</span> {{ _(MILK.STATES[key][0]) }}</li>{% endfor %}
+  </ul>
+  <p class="small muted">{{ _('Tap a day to change it. Days after tomorrow can be changed any time, tomorrow until {time}. Less milk or a pause is done at once; more milk waits for the farm.', time=_(MILK.CUTOFF_TEXT)) }}</p>
+</section>
+
+{# the day dialog: app.js fills in the day and shows the parts that apply #}
+<dialog class="mday" id="mday" aria-labelledby="mday-title"
+        data-t-regular="{{ _('Regular: {qty} L') }}" data-t-amount="{{ _('{qty} L × {price} = {amount}') }}"
+        data-t-got="{{ _('{qty} L · {amount}') }}" data-t-noprice="{{ _('Price not set yet') }}"
+        data-t-more="{{ _('More than {qty} L waits for the farm to accept it.') }}"
+        data-t-oneoff="{{ _('Not a delivery day: milk on this day waits for the farm to accept it.') }}"
+        data-t-asked="{{ _('You asked for {qty} L: {status}') }}" data-t-farm="{{ _('Farm: {remark}') }}"
+        data-t-paused="{{ _('Paused {dates}') }}" data-t-report="{{ _('You reported {qty} L received: {status}') }}">
+  <div class="mday-head"><h2 id="mday-title"></h2>
+    <button type="button" class="ghost sm" data-close aria-label="{{ _('Close') }}">✕</button></div>
+  <p class="mday-info" data-f="info"></p>
+  <p class="mday-note warn" data-f="locked" hidden></p>
+  <p data-f="request" hidden></p>
+  <p data-f="complaint" hidden></p>
+
+  <form method="post" action="{{ url_for('milk_complaint_delete', cid=0) }}" data-sec="withdraw" data-action="{{ url_for('milk_complaint_delete', cid=0) }}" hidden>
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}" data-back>
+    <button class="ghost sm">{{ _('Withdraw report') }}</button>
+  </form>
+
+  <form method="post" action="{{ url_for('milk_day', sid=sub.id) }}" class="mday-sec" data-sec="change" hidden>
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}" data-back>
+    <input type="hidden" name="date" data-date>
+    <div class="stepper-field"><label for="mday-qty">{{ _('Litres (0 = no milk this day)') }}</label>
+      <div class="stepper" data-stepper><button type="button" class="ghost" data-step="-1" aria-label="{{ _('Half a litre less') }}">−</button>
+        <input type="number" id="mday-qty" name="qty" min="0" max="50" step="0.5" inputmode="decimal" required>
+        <button type="button" class="ghost" data-step="1" aria-label="{{ _('Half a litre more') }}">+</button></div></div>
+    <p class="mday-amount" data-f="amount" aria-live="polite"></p>
+    <p class="small muted" data-f="hint"></p>
+    <div class="actions"><button name="action" value="set">{{ _('Save') }}</button>
+      <button class="ghost" name="action" value="regular" formnovalidate data-f="regular-btn">{{ _('Back to regular') }}</button></div>
+  </form>
+
+  <div class="mday-sec" data-sec="pause" hidden>
+    <form method="post" action="{{ url_for('milk_pause', sid=sub.id) }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}" data-back>
+      <input type="hidden" name="from_date" data-date><input type="hidden" name="to_date" data-date>
+      <button class="ghost">⏸ {{ _('Pause this day') }}</button>
+    </form>
+    <form method="post" action="{{ url_for('milk_pause', sid=sub.id) }}" class="mday-range">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}" data-back>
+      <input type="hidden" name="from_date" data-date>
+      <label>{{ _('Pause from this day to') }} <input type="date" name="to_date" data-date-min required></label>
+      <button class="ghost">{{ _('Pause these days') }}</button>
+    </form>
+  </div>
+
+  <form method="post" action="{{ url_for('milk_day', sid=sub.id) }}" class="mday-sec" data-sec="resume" hidden>
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}" data-back>
+    <input type="hidden" name="date" data-date>
+    <p data-f="pausetext"></p>
+    <button name="action" value="resume">▶ {{ _('Resume from this day') }}</button>
+  </form>
+
+  <form method="post" action="{{ url_for('milk_complaint') }}" class="mday-sec" data-sec="report" hidden>
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}" data-back>
+    <input type="hidden" name="day" data-sid="{{ sub.id }}">
+    <h3>{{ _('Milk not received / received less') }}</h3>
+    <div class="stepper-field"><label for="mday-got">{{ _('Litres received (0 if none)') }}</label>
+      <div class="stepper" data-stepper><button type="button" class="ghost" data-step="-1" aria-label="{{ _('Half a litre less') }}">−</button>
+        <input type="number" id="mday-got" name="qty" min="0" max="50" step="0.5" inputmode="decimal" value="0" required>
+        <button type="button" class="ghost" data-step="1" aria-label="{{ _('Half a litre more') }}">+</button></div></div>
+    <label>{{ _('Note (optional)') }} <textarea name="note" maxlength="500"></textarea></label>
+    <p class="small muted">{{ _('The day stays on your bill, marked Under review, until the farm answers.') }}</p>
+    <button>{{ _('Report') }}</button>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}

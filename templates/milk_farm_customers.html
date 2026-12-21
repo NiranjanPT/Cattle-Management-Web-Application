@@ -1,0 +1,37 @@
+{% extends "base.html" %}{% import "_milk.html" as m with context %}
+{% block title %}{{ _('Milk') }} · {{ _('Customers') }}{% endblock %}
+{% block content %}
+{# Every subscription in one table: the search box filters as you type (and ?q= on the server). A name opens the
+   customer's sheet (_milk_farm_panel.html) beside the table; without JavaScript the link shows it on the page. #}
+{% include "_milk_farm_tabs.html" %}
+<div class="row spread farm-tools no-print">
+  <form method="get" class="row filters" role="search">
+    <label>{{ _('Search') }} <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Name, area or phone') }}" data-filter="cust-table" autocomplete="off"></label>
+    <label>{{ _('Status') }} <select name="status"><option value="">{{ _('All') }}</option>{% for st in MILK.SUB_STATUSES %}<option value="{{ st }}" {{ 'selected' if status == st }}>{{ _(st) }}</option>{% endfor %}</select></label>
+    <button class="sm">{{ _('Show') }}</button>
+  </form>
+  <a class="btn sm" href="{{ url_for('milk_sub_new') }}">+ {{ _('New subscription') }}</a>
+</div>
+
+{% if panel %}<section class="card sheet-inline" aria-labelledby="sheet-title" data-sheet-inline>{% include "_milk_farm_panel.html" %}</section>{% endif %}
+
+<div class="card table-wrap">
+  <table class="compact farm-list customers" id="cust-table">
+    <thead><tr><th>{{ _('Customer') }}</th><th>{{ _('Milk') }}</th><th class="n">{{ _('Litres') }}</th><th>{{ _('How often') }}</th><th>{{ _('Status') }}</th><th class="n">{{ _('Balance') }}</th></tr></thead>
+    <tbody>
+    {% for r in rows %}{% set s = r.sub %}{% set t = r.now_terms %}
+    <tr data-row data-search="{{ [s.full_name, s.username, s.phone, s.city, s.pincode, s.address]|select|join(' ')|lower }}">
+      <td class="fm-who"><a href="{{ url_for('farm_milk_customers', open=s.id, q=q or None, status=status or None) }}" data-panel="{{ url_for('farm_milk_panel', sid=s.id) }}"><b>{{ s.full_name|dv }}</b></a>
+        <br><span class="small muted">{{ s.city|dv if s.city }} {{ s.pincode or '' }}</span></td>
+      <td>{{ s.milk|dv }}</td>
+      <td class="n">{{ (t.qty|num ~ ' L') if t else '—' }}</td>
+      <td>{% if t %}{% if t.frequency == 'weekdays' %}{% for w in t.weekdays or [] %}{{ _(MILK.WEEKDAY_LABELS[w]) }}{{ ', ' if not loop.last }}{% endfor %}{% else %}{{ _(MILK.FREQUENCIES[t.frequency]) }}{% endif %}{% endif %}</td>
+      <td>{{ m.sub_state(r) }}</td>
+      <td class="n">{% set due = dues.get(s.customer_id, 0) %}{% if due > 0 %}<span class="badge warn">{{ due|money }}</span>{% else %}{{ due|money }}{% endif %}</td>
+    </tr>{% else %}<tr><td colspan="6" class="muted">{{ _('No subscriptions yet.') if not q and not status else _('Nothing matches.') }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <p class="muted" data-filter-empty hidden>{{ _('Nothing matches.') }}</p>
+</div>
+<dialog class="sheet" id="cust-sheet" aria-labelledby="sheet-title"><div data-sheet-body></div></dialog>
+{% endblock %}

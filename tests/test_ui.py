@@ -144,7 +144,7 @@ def test_menu_shows_only_what_each_role_can_use(fresh_db, place):
     customer = login(fresh_db, "customer", "customer123")
     assert "/admin/users" in menu_links(text(admin.get("/dashboard")))
     assert "/admin/users" not in menu_links(text(staff.get("/dashboard")))
-    assert menu_links(text(customer.get("/shop"))) == ["/shop", "/orders", "/calendar"]
+    assert menu_links(text(customer.get("/shop"))) == ["/shop", "/orders", "/milk", "/milk/bill", "/calendar"]
     page = text(staff.get("/records/milk"))
     assert '<summary class="on">Records' in page  # the open section is marked
     assert '<a href="/records/milk" class="on" aria-current="page">Milk production</a>' in page

@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% import "_milk.html" as m with context %}
+{% block title %}{{ _('Milk settings') }}{% endblock %}
+{% block content %}
+{# Settings for one subscription: change plan, delivery time and address, pauses, stop. The same card as the
+   admin's subscription page (_milk_sub_card.html); each form comes back here. #}
+<div class="row spread page-head"><h1>{{ _('Milk settings') }} · {{ r.sub.milk|dv }}</h1>
+  <div class="row no-print"><a class="btn ghost sm" href="{{ url_for('milk_my', sub=r.sub.id) }}">📅 {{ _('Calendar') }}</a>
+    <a class="btn ghost sm" href="{{ url_for('milk_bill') }}">🧾 {{ _('My bill') }}</a></div></div>
+<section class="card milk-sub" aria-labelledby="plan-title">
+  <div class="card-head"><h2 id="plan-title">{{ _('Your plan') }}</h2>{{ m.sub_state(r) }}</div>
+  {% set admin = false %}{% include "_milk_sub_card.html" %}
+</section>
+{% if more %}<p><a class="btn ghost" href="{{ url_for('milk_new') }}">＋ {{ _('Add another kind of milk') }}</a></p>{% endif %}
+{% endblock %}

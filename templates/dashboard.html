@@ -35,6 +35,8 @@
   {% else %}{# staff: their own tasks still to do, and those sent back #}
   <a class="tile" href="{{ url_for('tasks') }}"><span class="k">{{ _('My tasks') }}</span><span class="v">{{ stats.my_open }}</span><span class="s">{% if stats.rework %}<span class="badge bad">{{ _('{n} need rework', n=stats.rework) }}</span>{% elif overdue %}<span class="badge bad">{{ _('{n} overdue', n=overdue|length) }}</span>{% endif %}</span></a>
   {% endif %}
+  {# milk subscriptions: tomorrow's litres; the admin also sees requests and complaints waiting, and unpaid bills #}
+  <a class="tile" href="{{ url_for('farm_milk') }}"><span class="k">{{ _('Milk for tomorrow') }}</span><span class="v">{{ milk_card.litres|num }} L</span><span class="s">{% for milk, l in milk_card.by_milk %}{{ milk|dv }} {{ l|num }}{{ ' · ' if not loop.last }}{% endfor %}{% if user.role == 'admin' and (milk_card.requests or milk_card.complaints) %} <span class="badge bad">{{ _('{n} to answer', n=milk_card.requests + milk_card.complaints) }}</span>{% endif %}{% if user.role == 'admin' and milk_card.dues %} <span class="badge warn">{{ _('{amount} unpaid', amount=milk_card.dues|money) }}</span>{% endif %}</span></a>
   <a class="tile" href="{{ url_for('manage_orders', status='Pending') }}"><span class="k">{{ _('Pending orders') }}</span><span class="v">{{ stats.pending_orders }}</span><span class="s">{% if stats.deliveries_due %}<span class="badge warn">{{ _('Deliveries due: {n}', n=stats.deliveries_due) }}</span>{% endif %}</span></a>
 </nav>
 

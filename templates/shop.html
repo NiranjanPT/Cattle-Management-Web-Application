@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ _('Shop') }}{% endblock %}
 {% block content %}
 <div class="row spread"><h1>{{ _('Farm-fresh dairy shop') }}</h1><a class="btn ghost" href="{{ url_for('cart') }}">🛒 {{ _('Cart') }} ({{ cart_count }})</a></div>
+{% for r in milk_next %}<p class="milk-next"><a href="{{ url_for('milk_my', sub=r.sub.id, day=milk_date.isoformat()) }}">🥛 {{ _('Tomorrow: {qty} L', qty=r.qty|num) }} · {{ r.sub.milk|dv }} ›</a></p>{% endfor %}
 {% include "_delivery_note.html" %}
 <div class="tabs">
   <a href="{{ url_for('shop') }}" class="{{ 'on' if not cat }}">{{ _('All') }}</a>

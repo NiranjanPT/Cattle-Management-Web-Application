@@ -128,4 +128,16 @@ with app.app_context(), get_db().transaction():
              (cust, 230, "98220 00000", "Kothrud, Pune"))
     item(oid, "Malai paneer", 110, 1)
     item(oid, "Fresh curd (dahi)", 60, 2)
+
+    # milk subscriptions: prices with a history, and the customer gets 1 L of cow milk every morning. The app bills
+    # each past day as planned the first time a milk page is opened (settle_deliveries in app.py).
+    admin = q("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1", one=True)
+    for name, old, new in [("A2 Gir cow milk", 85, 90), ("Buffalo milk", 70, 75)]:
+        for price, since in [(old, d(90)), (new, d(10))]:
+            ex("INSERT INTO milk_prices (product_id, price_per_litre, effective_from, created_by) VALUES (%s,%s,%s,%s)",
+               (pid[name], price, since, admin["id"] if admin else None))
+    sid = ex("INSERT INTO milk_subscriptions (customer_id, product_id, slot, address, start_date)"
+             " VALUES (%s,%s,'Morning',%s,%s)", (cust, pid["A2 Gir cow milk"], "Kothrud, Pune - 411038", d(20)))
+    ex("INSERT INTO milk_subscription_terms (subscription_id, effective_from, qty, frequency, anchor)"
+       " VALUES (%s,%s,1,'daily',%s)", (sid, d(20), d(20)))
     print("Demo data added. Logins: admin/admin123, staff/staff123, customer/customer123")

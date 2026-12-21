@@ -1,0 +1,34 @@
+{# Pieces the milk subscription pages share. Import with context: {% import "_milk.html" as m with context %} #}
+
+{# "1 L · Daily", "2 L · Mon, Wed, Fri" #}
+{% macro terms(t) -%}
+{%- if t -%}{{ t.qty|num }} L · {% if t.frequency == 'weekdays' %}{% for w in t.weekdays or [] %}{{ _(MILK.WEEKDAY_LABELS[w]) }}{{ ', ' if not loop.last }}{% endfor %}{% else %}{{ _(MILK.FREQUENCIES[t.frequency]) }}{% endif %}{%- endif -%}
+{%- endmacro %}
+
+{% macro badge(st) -%}
+<span class="badge {{ 'ok' if st in ('Accepted', 'Delivered', 'Active') else 'warn' if st in ('Pending', 'Open', 'Paused', 'Under review') else 'bad' if st in ('Declined', 'Rejected', 'Not delivered', 'Stopped') }}">{{ _(st) }}</span>
+{%- endmacro %}
+
+{# litres, how often and the weekdays, for a new subscription or a change #}
+{% macro terms_fields(t=none) -%}
+<label>{{ _('Litres each delivery') }} <input type="number" name="qty" min="0.5" max="50" step="0.5" inputmode="decimal" value="{{ (t.qty|num) if t else '1' }}" required></label>
+<label>{{ _('How often') }} <select name="frequency">{% for k, l in MILK.FREQUENCIES.items() %}<option value="{{ k }}" {{ 'selected' if t and t.frequency == k }}>{{ _(l) }}</option>{% endfor %}</select></label>
+<fieldset class="full weekdays"><legend>{{ _('Weekdays (only for chosen weekdays)') }}</legend>
+{%- for w in MILK.WEEKDAY_LABELS %}<label class="check"><input type="checkbox" name="weekdays" value="{{ loop.index0 }}" {{ 'checked' if t and t.weekdays and loop.index0 in t.weekdays }}> {{ _(w) }}</label>{% endfor -%}
+</fieldset>
+{%- endmacro %}
+
+{% macro slot_field(value='Morning') -%}
+<label>{{ _('Delivery time') }} <select name="slot">{% for sl in MILK.SLOTS %}<option value="{{ sl }}" {{ 'selected' if value == sl }}>{{ _(sl) }}</option>{% endfor %}</select></label>
+{%- endmacro %}
+
+{# what a subscription is doing today: running, paused (until when), stopping or stopped, or starting later #}
+{% macro sub_state(r) -%}
+{%- set s = r.sub -%}
+{%- set away = (r.away or [])|selectattr('from_date', 'le', today)|list -%}
+{%- if s.end_date and s.end_date < today %}{{ badge('Stopped') }}
+{%- elif away %}{{ badge('Paused') }} <span class="small muted">{{ _('until {date}', date=away[0].to_date|fdate('%d %b')) if away[0].to_date else _('until resumed') }}</span>
+{%- elif s.start_date > today %}<span class="badge warn">{{ _('Starts {date}', date=s.start_date|fdate('%d %b')) }}</span>
+{%- else %}{{ badge('Active') }}{% if s.end_date %} <span class="small muted">{{ _('last day {date}', date=s.end_date|fdate('%d %b')) }}</span>{% endif %}
+{%- endif -%}
+{%- endmacro %}

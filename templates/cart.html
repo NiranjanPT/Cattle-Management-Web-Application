@@ -23,7 +23,8 @@
   <label class="full">{{ _('Delivery address') }} * <textarea name="address" autocomplete="street-address" required>{{ form.address if form else ([user.address, ' - '.join([user.city or '', user.pincode or '']|select)]|select|join('
 ')) }}</textarea></label>
   <label class="full">{{ _('Notes (delivery time, etc.)') }} <textarea name="notes">{{ form.notes if form else '' }}</textarea></label>
-  <div class="full actions"><button name="action" value="checkout">{{ _('Place order') }} · {{ total|money }}</button> <span class="small muted">{{ _('Pay on delivery. Phone and address are required.') }}</span></div>
+  {% if subscriber %}<label class="full check"><input type="checkbox" name="bill_with_milk" value="1" {{ 'checked' if (form.bill_with_milk if form else true) }}> {{ _('Deliver with my milk and add to my monthly bill') }}</label>{% endif %}
+  <div class="full actions"><button name="action" value="checkout">{{ _('Place order') }} · {{ total|money }}</button> <span class="small muted">{{ _('Pay on delivery, or with your monthly milk bill if ticked above. Phone and address are required.') if subscriber else _('Pay on delivery. Phone and address are required.') }}</span></div>
 </div></div>
 </form>
 {% else %}<div class="card"><p>{{ _('Your cart is empty.') }}</p><a class="btn" href="{{ url_for('shop') }}">{{ _('Browse products') }}</a></div>{% endif %}

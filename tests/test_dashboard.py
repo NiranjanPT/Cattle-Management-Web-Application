@@ -26,7 +26,7 @@ def test_empty_farm_shows_short_lines(fresh_db):
     html = page(login(fresh_db, "admin", "admin123"))
     assert {k: v for k, (_, v) in tiles(html).items()} == {
         "Active cattle": "0", "Pregnant": "0", "Milking": "0", "Dry": "0", "Milk today": "0 L", "Waiting for review": "0",
-        "Pending orders": "0"}
+        "Milk for tomorrow": "0 L", "Pending orders": "0"}
     for line in ["No heat watch, pregnancy check or drying off due today.", "Nothing scheduled for the next 7 days.",
                  "No calvings or vaccines due soon.", "No events recorded yet."]:
         assert line in html, line
@@ -89,6 +89,7 @@ def test_tiles_show_counts_and_open_their_lists(fresh_db, farm):
         "Dry": ("/cattle?stage=dry", "1"),
         "Milk today": (f"/records/milk?from={T}&to={T}", "10 L"),
         "My tasks": ("/tasks", "2"),  # staff: their own tasks still to do
+        "Milk for tomorrow": ("/farm/milk", "0 L"),  # milk subscriptions: tests/test_milk.py
         "Pending orders": ("/admin/orders?status=Pending", "1"),
     }
     with fresh_db.app.test_request_context():

@@ -25,6 +25,7 @@ from werkzeug.utils import secure_filename
 import i18n
 import panchang
 from services import breeding, bulk_io
+from services import milk as msub
 from services import nakshatra as nak
 from services import tasks as taskflow
 
@@ -33,9 +34,14 @@ UPLOAD_DIR = os.path.join(BASE_DIR, "static", "uploads")
 TIMEZONE = "Asia/Kolkata"  # order times and "this month" are counted in farm time
 
 
+def farm_now():
+    """The time at the farm (India time), with its zone. The milk cutoff (8:30 PM) is checked against this."""
+    return datetime.now(ZoneInfo(TIMEZONE))
+
+
 def farm_today():
     """Today's date at the farm (India time). The server may run in UTC, a day behind until 5:30 AM IST."""
-    return datetime.now(ZoneInfo(TIMEZONE)).date()
+    return farm_now().date()
 
 load_dotenv(os.path.join(BASE_DIR, ".env"))  # real environment variables win over .env
 
@@ -258,10 +264,12 @@ def inject():
     user = current_user()
     # for the menu: the tasks waiting for this user (the admin: to review or to assign; staff: their own sent
     # back, or due today or overdue), and orders nobody has dealt with yet (a green count)
-    tasks_due = new_orders = 0
+    tasks_due = new_orders = milk_requests = milk_complaints = 0
     if user and user["role"] == "admin":
         tasks_due = q("SELECT COUNT(*) AS n FROM tasks WHERE status IN (%s, %s)",
                       (taskflow.SUBMITTED, taskflow.UNASSIGNED), one=True)["n"]
+        # milk: requests for more milk waiting for an answer, and "not received" complaints to look at
+        milk_requests, milk_complaints = milk_waiting(farm_today())
     elif user and user["role"] == "staff":
         tasks_due = q("SELECT COUNT(*) AS n FROM tasks WHERE assigned_to=%s AND (status=%s"
                       " OR (status=%s AND due_date<=%s))",
@@ -269,6 +277,7 @@ def inject():
     if user and user["role"] in FARM:
         new_orders = q("SELECT COUNT(*) AS n FROM orders WHERE status='Pending'", one=True)["n"]
     return {"user": user, "csrf_token": session.get("csrf", ""), "tasks_due": tasks_due, "new_orders": new_orders,
+            "milk_requests": milk_requests, "milk_complaints": milk_complaints,
             "home_delivery": home_delivery(),
             "cart_count": sum(cart.values()) if cart else 0, "today": farm_today(), "lang": lang()}
 
@@ -319,6 +328,10 @@ def _parent(ep, args, user):
         "shop": site_home if customer else ("dashboard", {}), "cart": ("shop", {}), "my_orders": ("shop", {}),
         "order_detail": ("my_orders", {}) if customer else ("manage_orders", {}),
         "register": ("login", {}), **{p: site_home for p in SITE_PAGES},
+        "milk_bill": ("milk_my", {}), "milk_settings": ("milk_my", {}), "milk_new": ("milk_my", {}),
+        "farm_milk": ("dashboard", {}), "farm_milk_customers": ("farm_milk", {}), "farm_milk_bills": ("farm_milk", {}),
+        "farm_milk_settings": ("farm_milk", {}), "milk_sub_new": ("farm_milk_customers", {}),
+        "milk_bill_admin": ("farm_milk_bills", {}),
     }
     if ep in parents:
         return parents[ep]
@@ -334,7 +347,10 @@ def _page_label(ep, args):
     return tr({"index": "Home", "website": "Home", "dashboard": "Dashboard", "cattle_list": "Cattle", "tasks": "Tasks",
                "products": "Products and stock", "manage_orders": "Customer orders", "users": "Users",
                "calendar": "Calendar", "shop": "Shop", "my_orders": "My orders", "login": "Log in",
-               "import_page": "Import from a file", **SITE_PAGES}.get(ep, ep))
+               "import_page": "Import from a file", "milk_my": "My milk", "milk_bill": "My bill",
+               "milk_settings": "Milk settings", "milk_new": "Start a milk subscription",
+               "farm_milk": "Milk", "farm_milk_customers": "Customers", "farm_milk_bills": "Bills",
+               "farm_milk_settings": "Settings", "milk_sub_new": "New subscription", **SITE_PAGES}.get(ep, ep))
 
 
 @app.context_processor
@@ -742,8 +758,15 @@ def user_password(uid):
 def user_delete(uid):
     u = q("SELECT * FROM users WHERE id=%s", (uid,), one=True) or abort(404)
     orders = q("SELECT COUNT(*) AS n FROM orders WHERE user_id=%s", (uid,), one=True)["n"]
+    milk_history = q("SELECT EXISTS (SELECT 1 FROM milk_subscriptions WHERE customer_id=%s)"
+                     " OR EXISTS (SELECT 1 FROM milk_payments WHERE customer_id=%s) AS x", (uid, uid), one=True)["x"]
     if uid == current_user()["id"]:
         flash(tr("You cannot remove your own account."), "error")
+    elif milk_history:
+        # subscriptions, deliveries and payments make up the customer's bills, so they are kept
+        flash(tr("{name} has milk subscription and billing records, so the account is kept. "
+                 "Untick 'Account active' to stop them logging in.", name=data_text(u["full_name"])), "error")
+        return redirect(url_for("user_form", uid=uid))
     elif orders:
         # orders keep the customer's name and address, so the sales history stays complete
         flash(tr("{name} has {n} orders, so the account is kept for the order history. "
@@ -1800,7 +1823,12 @@ def shop():
     sql = "SELECT * FROM products WHERE active=1" + (" AND category=%s" if cat else "") + " ORDER BY category, name"
     products = q(sql, (cat,) if cat else ())
     cats = [r["category"] for r in q("SELECT DISTINCT category FROM products WHERE active=1 ORDER BY category")]
-    return render_template("shop.html", products=products, cats=cats, cat=cat)
+    milk_next, d = [], msub.request_date(farm_now())  # a customer with milk: "Tomorrow: 1 L", linking to that day
+    if current_user()["role"] == "customer":
+        milk_next = _plan_rows(_subs("s.customer_id=%s AND s.start_date<=%s AND (s.end_date IS NULL OR s.end_date>=%s)",
+                                     (current_user()["id"], d, d), order="s.start_date, p.name"), d)
+    return render_template("shop.html", products=products, cats=cats, cat=cat, milk_next=milk_next,
+                           milk_date=d)
 
 
 def _cart_lines():
@@ -1860,17 +1888,19 @@ def cart():
             return redirect(url_for("shop"))
         f = request.form
         phone, address = f.get("phone", "").strip(), f.get("address", "").strip()
+        subscriber = is_milk_subscriber(current_user()["id"])
+        on_bill = 1 if subscriber and f.get("bill_with_milk") else 0
         if not _valid_phone(phone) or not address:
             flash(tr("Please enter a phone number (at least 10 digits) and a delivery address."), "error")
-            return render_template("cart.html", lines=lines, total=total, form=f)
+            return render_template("cart.html", lines=lines, total=total, form=f, subscriber=subscriber)
         with get_db().transaction():
             # lock the products, then check stock, so two customers can't both buy the last one
             stock = {r["id"]: r["stock"] for r in q("SELECT id, stock FROM products WHERE id = ANY(%s) FOR UPDATE",
                                                    ([l["p"]["id"] for l in lines],))}
             short = [l["p"]["name"] for l in lines if l["qty"] > stock[l["p"]["id"]]]
             if not short:
-                oid = ex("INSERT INTO orders (user_id, total, phone, address, notes) VALUES (%s,%s,%s,%s,%s)",
-                         (current_user()["id"], total, phone, address, f.get("notes")))
+                oid = ex("INSERT INTO orders (user_id, total, phone, address, notes, bill_with_milk)"
+                         " VALUES (%s,%s,%s,%s,%s,%s)", (current_user()["id"], total, phone, address, f.get("notes"), on_bill))
                 for l in lines:
                     ex("INSERT INTO order_items (order_id, product_id, name, price, qty) VALUES (%s,%s,%s,%s,%s)",
                        (oid, l["p"]["id"], l["p"]["name"], l["p"]["price"], l["qty"]))
@@ -1880,9 +1910,11 @@ def cart():
             return redirect(url_for("cart"))
         session["cart"] = {}
         flash(tr("Order #{id} placed. We will confirm it soon.", id=oid), "ok")
+        if on_bill:
+            flash(tr("It comes with your milk and is added to your monthly milk bill."), "ok")
         return redirect(url_for("order_detail", oid=oid))
     lines, total = _cart_lines()
-    return render_template("cart.html", lines=lines, total=total)
+    return render_template("cart.html", lines=lines, total=total, subscriber=is_milk_subscriber(current_user()["id"]))
 
 
 @app.route("/orders")
@@ -2024,6 +2056,1333 @@ def product_form(pid=None):
     return render_template("product_form.html", p=p, cats=PRODUCT_CATEGORIES)
 
 
+# ---------------------------------------------------------------- milk subscriptions
+# Regular customers get milk on their delivery days and pay a monthly bill. The rules (delivery days, the 8:30 PM
+# cutoff, what a request does) are in services/milk.py; here are the data and the pages.
+#   customers: My milk (a month calendar: change, pause or report any day; Settings: plan, address, stop), My bill
+#   farm staff: the delivery list and marking deliveries (never prices, bills, requests or complaints)
+#   the admin: also prices, requests, complaints, subscriptions, monthly bills and payments
+# Every planned delivery is billed unless staff mark it otherwise: settle_deliveries() writes the past days.
+
+MILK_LOCK = 20261219  # pg_advisory_xact_lock key: one settling or marking of deliveries at a time
+
+_SUB_SQL = ("SELECT s.*, u.full_name, u.username, u.phone, u.city, u.pincode, p.name AS milk"
+            " FROM milk_subscriptions s JOIN users u ON u.id=s.customer_id JOIN products p ON p.id=s.product_id")
+# the delivery round: morning first, then by area, then by name
+_ROUND_ORDER = "s.slot='Evening', lower(u.city) NULLS LAST, u.pincode NULLS LAST, lower(u.full_name), p.name"
+
+app.jinja_env.globals.update(MILK=msub)
+
+
+def milk_products(active_only=True):
+    """The kinds of milk a subscription can be for: products in the Milk category (Cow A2, Buffalo...)."""
+    return q("SELECT id, name, unit, active FROM products WHERE category='Milk'"
+             + (" AND active=1" if active_only else "") + " ORDER BY name")
+
+
+def _price_history(product_ids):
+    """{product id: [(effective_from, price per litre), oldest first]}: what msub.price_on reads."""
+    out = {pid: [] for pid in product_ids}
+    if out:
+        for r in q("SELECT product_id, effective_from, price_per_litre FROM milk_prices WHERE product_id = ANY(%s)"
+                   " ORDER BY effective_from", (list(out),)):
+            out[r["product_id"]].append((r["effective_from"], r["price_per_litre"]))
+    return out
+
+
+def _subs(where="TRUE", args=(), order="lower(u.full_name), p.name"):
+    """Subscriptions with their customer's name, phone and area, and the milk's name."""
+    return q(f"{_SUB_SQL} WHERE {where} ORDER BY {order}", args)
+
+
+def _sub_details(ids):
+    """({id: [terms, oldest first]}, {id: [pauses]}) for these subscriptions."""
+    terms, pauses = {i: [] for i in ids}, {i: [] for i in ids}
+    if ids:
+        for t in q("SELECT * FROM milk_subscription_terms WHERE subscription_id = ANY(%s) ORDER BY effective_from", (ids,)):
+            terms[t["subscription_id"]].append(t)
+        for p in q("SELECT * FROM milk_pauses WHERE subscription_id = ANY(%s) ORDER BY from_date", (ids,)):
+            pauses[p["subscription_id"]].append(p)
+    return terms, pauses
+
+
+def _plan_rows(subs, d):
+    """What each of these subscriptions gets on day d (services/milk.py plan_day), with its request for that day and
+    whether it starts or changes that day: [{"sub", "qty", "regular", "reason", "terms", "open", "request", ...}]."""
+    ids = [s["id"] for s in subs]
+    terms, pauses = _sub_details(ids)
+    reqs = {r["subscription_id"]: r for r in q("SELECT * FROM milk_day_requests WHERE date=%s AND subscription_id"
+                                               " = ANY(%s)", (d, ids))} if ids else {}
+    out = []
+    for s in subs:
+        p = msub.plan_day(s, terms[s["id"]], pauses[s["id"]], reqs.get(s["id"]), d)
+        t = p["terms"]
+        out.append({**p, "sub": s, "request": reqs.get(s["id"]), "new": s["start_date"] == d,
+                    "changed": bool(t) and t["effective_from"] == d and d != s["start_date"],
+                    "all_terms": terms[s["id"]], "pauses": pauses[s["id"]]})
+    return out
+
+
+def milk_plan(d, where="TRUE", args=()):
+    """Every subscription running on day d with what it gets that day, in delivery-round order."""
+    return _plan_rows(_subs(f"s.start_date<=%s AND (s.end_date IS NULL OR s.end_date>=%s) AND {where}",
+                            (d, d, *args), order=_ROUND_ORDER), d)
+
+
+def is_milk_subscriber(uid):
+    """Whether the customer has a subscription that is running or about to start (for the cart's bill choice)."""
+    return bool(q("SELECT 1 FROM milk_subscriptions WHERE customer_id=%s AND (end_date IS NULL OR end_date>=%s)",
+                  (uid, farm_today())))
+
+
+def milk_waiting(today):
+    """(requests waiting for the owner, complaints waiting for the owner): the counts in the admin's menu."""
+    r = q("SELECT (SELECT COUNT(*) FROM milk_day_requests WHERE status='Pending' AND date>=%s) AS requests,"
+          " (SELECT COUNT(*) FROM milk_complaints WHERE status='Open') AS complaints", (today,), one=True)
+    return r["requests"], r["complaints"]
+
+
+def _price_deliveries(where, args):
+    """Set rate and amount on the deliveries matching `where` (on d2, the delivery, and s, its subscription) from the
+    price valid on each delivery's day. No price yet: both stay empty until one is added. Not delivered: 0."""
+    get_db().execute(
+        "UPDATE milk_deliveries d SET rate=x.rate, amount=CASE WHEN d.qty=0 THEN 0 ELSE round(d.qty * x.rate, 2) END"
+        " FROM (SELECT d2.id, (SELECT mp.price_per_litre FROM milk_prices mp WHERE mp.product_id=s.product_id"
+        "  AND mp.effective_from<=d2.date ORDER BY mp.effective_from DESC LIMIT 1) AS rate"
+        f"  FROM milk_deliveries d2 JOIN milk_subscriptions s ON s.id=d2.subscription_id WHERE {where}) x"
+        " WHERE d.id=x.id", args)
+
+
+def _decline_pending(through):
+    """Requests still pending for days up to `through` are declined: nobody answered them by delivery time."""
+    get_db().execute("UPDATE milk_day_requests SET status='Declined', owner_remark=COALESCE(owner_remark, %s),"
+                     " decided_at=now() WHERE status='Pending' AND date<=%s", (msub.NOT_ANSWERED, through))
+
+
+_TO_SETTLE = ("SELECT id FROM milk_subscriptions WHERE start_date<=%(last)s"
+              " AND COALESCE(settled_through, start_date - 1) < LEAST(%(last)s, COALESCE(end_date, %(last)s))")
+
+
+def settle_deliveries(today=None):
+    """Billing by default. Every day before today on which a subscription had milk planned, and that nobody marked,
+    gets a delivery at the planned quantity (source Auto). What staff marked or a complaint set is never touched.
+    Each subscription remembers the last day settled, so a run only looks at new days; a pending request from
+    those days is declined first. Returns how many deliveries were added."""
+    today = today or farm_today()
+    last = today - timedelta(days=1)
+    if not q(_TO_SETTLE, {"last": last}) and not q("SELECT 1 FROM milk_day_requests WHERE status='Pending'"
+                                                    " AND date<%s LIMIT 1", (today,)):
+        return 0  # the usual case: nothing new since the last run
+    rows = []
+    with get_db().transaction():
+        get_db().execute("SELECT pg_advisory_xact_lock(%s)", (MILK_LOCK,))
+        _decline_pending(last)
+        ids = [r["id"] for r in q(_TO_SETTLE, {"last": last})]  # again, now that we hold the lock
+        if not ids:
+            return 0
+        subs = _subs("s.id = ANY(%s)", (ids,))
+        terms, pauses = _sub_details(ids)
+        reqs = {(r["subscription_id"], r["date"]): r for r in q(
+            "SELECT * FROM milk_day_requests WHERE subscription_id = ANY(%s) AND date<=%s", (ids, last))}
+        for s in subs:
+            first = (s["settled_through"] or s["start_date"] - timedelta(days=1)) + timedelta(days=1)
+            for d in msub.days(first, min(last, s["end_date"] or last)):
+                p = msub.plan_day(s, terms[s["id"]], pauses[s["id"]], reqs.get((s["id"], d)), d)
+                if p["qty"] > 0:
+                    rows.append((s["id"], d, p["qty"]))
+        if rows:
+            with get_db().cursor() as cur:
+                cur.executemany("INSERT INTO milk_deliveries (subscription_id, date, qty, status, source)"
+                                " VALUES (%s, %s, %s, 'Delivered', 'Auto') ON CONFLICT (subscription_id, date) DO NOTHING",
+                                rows)
+            _price_deliveries("d2.source='Auto' AND d2.rate IS NULL AND d2.subscription_id = ANY(%s)", (ids,))
+        get_db().execute("UPDATE milk_subscriptions SET settled_through=%s WHERE id = ANY(%s)", (last, ids))
+    return len(rows)
+
+
+def _bill_summary(first, last, uid=None):
+    """Each customer with milk or billed orders or payments: opening balance (everything before `first`), this
+    period's milk (and its litres), products and payments, and the balance due. Unpaid months carry forward."""
+    rows = q(
+        "WITH charges AS ("
+        " SELECT s.customer_id AS uid, d.date AS day, COALESCE(d.amount, 0) AS milk, 0::numeric AS products"
+        "  FROM milk_deliveries d JOIN milk_subscriptions s ON s.id=d.subscription_id"
+        " UNION ALL SELECT o.user_id, COALESCE(o.expected_delivery, o.created_at::date), 0, o.total FROM orders o"
+        "  WHERE o.bill_with_milk=1 AND o.status='Delivered'),"
+        " people AS (SELECT uid FROM charges UNION SELECT customer_id FROM milk_payments"
+        "  UNION SELECT customer_id FROM milk_subscriptions)"
+        " SELECT u.id, u.full_name, u.username, u.phone, u.city, u.pincode,"
+        "  COALESCE((SELECT SUM(c.milk + c.products) FROM charges c WHERE c.uid=u.id AND c.day<%(first)s), 0)"
+        "  - COALESCE((SELECT SUM(p.amount) FROM milk_payments p WHERE p.customer_id=u.id AND p.date<%(first)s), 0)"
+        "   AS opening,"
+        "  COALESCE((SELECT SUM(c.milk) FROM charges c WHERE c.uid=u.id AND c.day BETWEEN %(first)s AND %(last)s), 0)"
+        "   AS milk,"
+        "  COALESCE((SELECT SUM(c.products) FROM charges c WHERE c.uid=u.id AND c.day BETWEEN %(first)s AND %(last)s),"
+        "   0) AS products,"
+        "  COALESCE((SELECT SUM(p.amount) FROM milk_payments p WHERE p.customer_id=u.id"
+        "   AND p.date BETWEEN %(first)s AND %(last)s), 0) AS paid,"
+        "  COALESCE((SELECT SUM(d.qty) FROM milk_deliveries d JOIN milk_subscriptions s ON s.id=d.subscription_id"
+        "   WHERE s.customer_id=u.id AND d.date BETWEEN %(first)s AND %(last)s), 0) AS litres"
+        " FROM users u WHERE u.id IN (SELECT uid FROM people)" + (" AND u.id=%(uid)s" if uid else "")
+        + " ORDER BY lower(u.full_name)", {"first": first, "last": last, "uid": uid})
+    return [{**r, **msub.bill_totals(r["opening"], r["milk"], r["products"], r["paid"])} for r in rows]
+
+
+def _bill_days(uid, first, last, sid=None):
+    """The milk on a customer's bill from first to last (one subscription's with `sid`): each recorded delivery
+    with its rate, amount and any complaint. The bill and the My milk calendar both read these rows."""
+    return q("SELECT d.*, p.name AS milk, c.id AS complaint_id, c.status AS complaint,"
+             " c.owner_remark AS complaint_remark, c.reported_qty FROM milk_deliveries d"
+             " JOIN milk_subscriptions s ON s.id=d.subscription_id JOIN products p ON p.id=s.product_id"
+             " LEFT JOIN milk_complaints c ON c.subscription_id=d.subscription_id AND c.date=d.date"
+             " WHERE s.customer_id=%s AND d.date BETWEEN %s AND %s" + (" AND s.id=%s" if sid else "")
+             + " ORDER BY d.date, p.name", (uid, first, last, sid) if sid else (uid, first, last))
+
+
+def customer_bill(uid, first, last):
+    """One customer's bill for a month: every delivery day, the shop orders on the bill, payments and totals."""
+    settle_deliveries()
+    summary = (_bill_summary(first, last, uid) or [msub.bill_totals(0, 0, 0, 0)])[0]
+    deliveries = _bill_days(uid, first, last)
+    orders = q("SELECT o.*, COALESCE(o.expected_delivery, o.created_at::date) AS day FROM orders o"
+               " WHERE o.user_id=%s AND o.bill_with_milk=1 AND o.status='Delivered'"
+               " AND COALESCE(o.expected_delivery, o.created_at::date) BETWEEN %s AND %s ORDER BY day, o.id",
+               (uid, first, last))
+    items = {}
+    for i in q("SELECT * FROM order_items WHERE order_id = ANY(%s) ORDER BY id", ([o["id"] for o in orders],)) \
+            if orders else []:
+        items.setdefault(i["order_id"], []).append(i)
+    payments = q("SELECT * FROM milk_payments WHERE customer_id=%s AND date BETWEEN %s AND %s ORDER BY date, id",
+                 (uid, first, last))
+    return {"days": deliveries, "orders": [{**o, "lines": items.get(o["id"], [])} for o in orders],
+            "payments": payments, "totals": summary, "litres": sum((d["qty"] for d in deliveries), Decimal(0)),
+            "missing_price": any(d["amount"] is None for d in deliveries)}
+
+
+def _sub_or_404(sid):
+    """The subscription, if this user may change it: a customer their own, the admin any."""
+    user = current_user()
+    where, args = ("s.id=%s", (sid,)) if user["role"] == "admin" else ("s.id=%s AND s.customer_id=%s", (sid, user["id"]))
+    return (_subs(where, args) or [None])[0] or abort(404)
+
+
+def _earliest(now=None):
+    """The first day a change can take effect: for a customer, tomorrow until 8:30 PM and the day after once the
+    cutoff has passed; the owner can change from today (days before today are already billed)."""
+    now = now or farm_now()
+    return now.date() if current_user()["role"] == "admin" else msub.earliest_start(now)
+
+
+def _milk_back(sub):
+    default = url_for("farm_milk_customers", open=sub["id"]) if current_user()["role"] == "admin" else url_for("milk_my")
+    return redirect(_safe_back(default))
+
+
+def _terms_from(f):
+    """(litres, frequency, weekdays, problem) from a subscription form."""
+    qty = msub.parse_qty(f.get("qty", ""), allow_zero=False)
+    freq = f.get("frequency") if f.get("frequency") in msub.FREQUENCIES else None
+    wd = sorted({int(x) for x in f.getlist("weekdays") if x.isdigit() and int(x) < 7})
+    problem = None
+    if qty is None:
+        problem = tr("Litres must be in steps of half a litre, like 0.5, 1 or 1.5.")
+    elif not freq:
+        problem = tr("Choose how often the milk comes.")
+    elif freq == "weekdays" and not wd:
+        problem = tr("Choose at least one weekday.")
+    return qty, freq, (wd if freq == "weekdays" else None), problem
+
+
+def _lock_sub(sid):
+    return q("SELECT * FROM milk_subscriptions WHERE id=%s FOR UPDATE", (sid,), one=True)
+
+
+def create_subscription(customer_id, f, earliest):
+    """A new subscription from a form. Returns (subscription id, problem)."""
+    products = {p["id"]: p for p in milk_products()}
+    pid, start = f.get("product_id", type=int), parse_date(f.get("start_date"))
+    slot = f.get("slot") if f.get("slot") in msub.SLOTS else None
+    address = (f.get("address") or "").strip()
+    qty, freq, wd, problem = _terms_from(f)
+    if pid not in products:
+        problem = tr("Choose the milk.")
+    elif problem:
+        pass
+    elif start is None or start < earliest:
+        problem = tr("The start date must be {date} or later.", date=fdate(earliest))
+    elif not slot:
+        problem = tr("Choose morning or evening delivery.")
+    elif not address:
+        problem = tr("Please enter the delivery address.")
+    if problem:
+        return None, problem
+    with get_db().transaction():
+        q("SELECT id FROM users WHERE id=%s FOR UPDATE", (customer_id,))  # one new subscription at a time
+        if q("SELECT 1 FROM milk_subscriptions WHERE customer_id=%s AND product_id=%s"
+             " AND (status<>'Stopped' OR end_date>=%s)", (customer_id, pid, start)):
+            return None, tr("There is already a subscription for {milk}: change that one instead.",
+                            milk=data_text(products[pid]["name"]))
+        sid = ex("INSERT INTO milk_subscriptions (customer_id, product_id, slot, address, start_date, created_by)"
+                 " VALUES (%s,%s,%s,%s,%s,%s)", (customer_id, pid, slot, address, start, current_user()["id"]))
+        ex("INSERT INTO milk_subscription_terms (subscription_id, effective_from, qty, frequency, weekdays, anchor)"
+           " VALUES (%s,%s,%s,%s,%s,%s)", (sid, start, qty, freq, wd, start))
+    return sid, None
+
+
+# ---- customers: My milk and My bill
+
+def _reportable(uid, today):
+    """The days a customer can report as not received: today and the 3 days before, on which a subscription of
+    theirs had milk recorded or planned. [{"sub", "date", "qty"}], newest first."""
+    first, last = msub.complaint_window(today)
+    subs = _subs("s.customer_id=%s AND s.start_date<=%s AND (s.end_date IS NULL OR s.end_date>=%s)", (uid, last, first))
+    if not subs:
+        return []
+    ids = [s["id"] for s in subs]
+    recorded = {(r["subscription_id"], r["date"]): r for r in q(
+        "SELECT * FROM milk_deliveries WHERE subscription_id = ANY(%s) AND date BETWEEN %s AND %s", (ids, first, last))}
+    reqs = {(r["subscription_id"], r["date"]): r for r in q(
+        "SELECT * FROM milk_day_requests WHERE subscription_id = ANY(%s) AND date BETWEEN %s AND %s", (ids, first, last))}
+    terms, pauses = _sub_details(ids)
+    out = []
+    for d in reversed(msub.days(first, last)):
+        for s in subs:
+            rec = recorded.get((s["id"], d))
+            qty = rec["qty"] if rec else msub.plan_day(s, terms[s["id"]], pauses[s["id"]], reqs.get((s["id"], d)), d)["qty"]
+            if qty > 0:
+                out.append({"sub": s, "date": d, "qty": qty})
+    return out
+
+
+def _jnum(v):
+    """A Decimal for the calendar's JSON (litres in half steps and rupees are exact as floats); None stays None."""
+    return None if v is None else float(v)
+
+
+def calendar_month(sub, first, last, now):
+    """One subscription's month for the My milk calendar: each day's litres, state, price and amount, whether the
+    customer can still change it (and why not), its request, pauses and "not received" report. Days before today
+    come from _bill_days, the rows the bill shows; later days from msub.plan_day at the price valid that day, so
+    the calendar and the bill agree. Dates as YYYY-MM-DD, words already translated."""
+    today, sid = now.date(), sub["id"]
+    terms, pauses = (x[sid] for x in _sub_details([sid]))
+    span = (sid, first, last)
+    reqs = {r["date"]: r for r in q("SELECT * FROM milk_day_requests WHERE subscription_id=%s"
+                                    " AND date BETWEEN %s AND %s", span)}
+    complaints = {c["date"]: c for c in q("SELECT * FROM milk_complaints WHERE subscription_id=%s"
+                                          " AND date BETWEEN %s AND %s", span)}
+    recorded = {r["date"]: r for r in _bill_days(sub["customer_id"], first, last, sid)}
+    prices = _price_history([sub["product_id"]])[sub["product_id"]]
+    win_first, win_last = msub.complaint_window(today)
+    days = []
+    for d in msub.days(first, last):
+        p = msub.plan_day(sub, terms, pauses, reqs.get(d), d)
+        rec, comp, req = recorded.get(d), complaints.get(d), reqs.get(d)
+        if rec:
+            qty, rate, amt = rec["qty"], rec["rate"], rec["amount"]
+        elif d < today:
+            qty, rate, amt = Decimal(0), None, None  # nothing recorded, nothing billed
+        else:
+            rate = msub.price_on(prices, d)
+            qty = p["qty"]
+            amt = msub.amount(qty, rate)
+        state = msub.day_state(p, rec, comp, d, today)
+        locked = msub.locked_reason(now, d)
+        if locked is None and p["reason"] in ("not_started", "stopped"):
+            locked = msub.REASONS[p["reason"]]
+        word, icon = msub.STATES[state]
+        days.append({
+            "date": d.isoformat(), "day": d.day, "weekday": d.weekday(), "title": fdate(d, "%a %d %b"),
+            "today": d == today, "qty": _jnum(qty), "regular": _jnum(p["regular"]), "reason": p["reason"],
+            "reason_label": tr(msub.REASONS[p["reason"]]), "state": state, "label": tr(word), "icon": icon,
+            "rate": _jnum(rate), "amount": _jnum(amt), "amount_text": money(amt) if amt is not None else None,
+            "editable": locked is None, "locked": tr(locked) if locked else None,
+            "request": {"kind": req["kind"], "kind_label": tr(msub.KINDS[req["kind"]]), "qty": _jnum(req["qty"]),
+                        "status": req["status"], "status_label": tr(req["status"]),
+                        "remark": data_text(req["owner_remark"]) if req["owner_remark"] else None} if req else None,
+            "pauses": [{"id": pz["id"], "from": pz["from_date"].isoformat(),
+                        "to": pz["to_date"].isoformat() if pz["to_date"] else None,
+                        "text": f"{fdate(pz['from_date'], '%d %b')} – "
+                                + (fdate(pz["to_date"], "%d %b %Y") if pz["to_date"] else tr("until resumed"))}
+                       for pz in pauses if pz["from_date"] <= d and (pz["to_date"] is None or d <= pz["to_date"])],
+            "reportable": win_first <= d <= win_last and qty > 0 and (comp is None or comp["status"] == "Open"),
+            "complaint": {"id": comp["id"], "status": comp["status"],
+                          "label": tr("Under review" if comp["status"] == "Open" else
+                                      "Complaint accepted" if comp["status"] == "Accepted" else "Complaint rejected"),
+                          "qty": _jnum(comp["reported_qty"]),
+                          "remark": data_text(comp["owner_remark"]) if comp["owner_remark"] else None} if comp else None,
+        })
+    prev, nxt = _month_links(first)
+    end = sub["end_date"]
+    return {"month": first.strftime("%Y-%m"), "title": fdate(first, "%b %Y"), "lead": first.weekday(),
+            "prev": prev.strftime("%Y-%m") if prev >= sub["start_date"].replace(day=1) else None,
+            "next": nxt.strftime("%Y-%m") if nxt <= today + timedelta(days=msub.AHEAD_DAYS)
+            and (end is None or nxt <= end) else None,
+            "month_total": _jnum(sum((r["amount"] or 0 for r in recorded.values()), Decimal(0))), "days": days}
+
+
+def _subscribe_form(user, now):
+    """What the subscribe form needs: the kinds of milk the customer doesn't have yet, each with its price on the
+    first possible start day and its price history (the page picks the price valid on the chosen start day)."""
+    today = now.date()
+    taken = {s["product_id"] for s in _subs("s.customer_id=%s AND (s.end_date IS NULL OR s.end_date>=%s)",
+                                            (user["id"], today))}
+    products = [p for p in milk_products() if p["id"] not in taken]
+    history, earliest = _price_history([p["id"] for p in products]), msub.earliest_start(now)
+    return {"products": [{**p, "price": msub.price_on(history[p["id"]], earliest),
+                          "history": [[d.isoformat(), str(v)] for d, v in history[p["id"]]]} for p in products],
+            "earliest": earliest}
+
+
+@app.route("/milk")
+@login_required("customer")
+def milk_my():
+    """The customer's milk: a one-line summary and a month calendar (drawn by static/app.js from month.json) where
+    each coming day can be changed, paused or resumed and the last days reported. No subscription: the form."""
+    user, now = current_user(), farm_now()
+    today = now.date()
+    settle_deliveries(today)  # also closes requests nobody answered
+    subs = _subs("s.customer_id=%s AND (s.end_date IS NULL OR s.end_date>=%s)", (user["id"], today),
+                 order="s.start_date, p.name")
+    if not subs:
+        return render_template("milk_my.html", sub=None, form=_subscribe_form(user, now))
+    sub = next((s for s in subs if s["id"] == request.args.get("sub", type=int)), subs[0])
+    day = parse_date(request.args.get("day"))
+    month, _ = msub.month_of(request.args.get("month") or (day.strftime("%Y-%m") if day else ""), today)
+    terms, pauses = (x[sub["id"]] for x in _sub_details([sub["id"]]))
+    on = max(today, sub["start_date"])
+    this_first, this_last = msub.month_of("", today)
+    return render_template(
+        "milk_my.html", sub=sub, subs=subs, month=month, day=day, now_terms=msub.terms_on(terms, on),
+        price=msub.price_on(_price_history([sub["product_id"]])[sub["product_id"]], on),
+        away=[p for p in pauses if p["from_date"] <= today and (p["to_date"] is None or p["to_date"] >= today)],
+        so_far=sum((r["amount"] or 0 for r in _bill_days(user["id"], this_first, this_last, sub["id"])), Decimal(0)),
+        earliest=msub.earliest_start(now), win_first=msub.complaint_window(today)[0])
+
+
+@app.route("/milk/<int:sid>/month.json")
+@login_required("customer", "admin")  # the admin: a customer's calendar on the Milk page's Customers tab
+def milk_month(sid):
+    sub, now = _sub_or_404(sid), farm_now()
+    settle_deliveries(now.date())
+    first, last = msub.month_of(request.args.get("month"), now.date())
+    return calendar_month(sub, first, last, now)
+
+
+@app.route("/milk/<int:sid>/settings")
+@login_required("customer")
+def milk_settings(sid):
+    """Change plan, delivery time and address, pauses and stop: the forms the admin's subscription page has too."""
+    sub, now = _sub_or_404(sid), farm_now()
+    today = now.date()
+    row = _plan_rows([sub], today + timedelta(days=1))[0]
+    row["now_terms"] = msub.terms_on(row["all_terms"], max(today, sub["start_date"]))
+    row["coming"] = [t for t in row["all_terms"] if t["effective_from"] > max(today, sub["start_date"])]
+    row["away"] = [p for p in row["pauses"] if p["to_date"] is None or p["to_date"] >= today]
+    return render_template("milk_settings.html", r=row, earliest=msub.earliest_start(now),
+                           more=bool(_subscribe_form(current_user(), now)["products"]))
+
+
+@app.route("/milk/new", methods=["GET", "POST"])
+@login_required("customer")
+def milk_new():
+    user, now = current_user(), farm_now()
+    if request.method == "GET":
+        return render_template("milk_subscribe.html", form=_subscribe_form(user, now))
+    f = request.form
+    products = {p["id"]: p for p in milk_products()}
+    pid, start = f.get("product_id", type=int), parse_date(f.get("start_date"))
+    problem = None
+    if pid in products and start and msub.price_on(_price_history([pid])[pid], start) is None:
+        problem = tr("Price not set yet for {milk}. Please choose another milk or ask the farm.",
+                     milk=data_text(products[pid]["name"]))
+    sid = None
+    if not problem:
+        sid, problem = create_subscription(user["id"], f, msub.earliest_start(now))
+    if problem:
+        flash(problem, "error")
+        return redirect(_safe_back(url_for("milk_my")))
+    flash(tr("Subscription saved. Your milk starts on {date}.", date=fdate(start)), "ok")
+    return redirect(url_for("milk_my", sub=sid))
+
+
+def _set_day(sub, d, action, qty_text):
+    """A customer's milk for day d: less or skip (accepted at once), more or on a non-delivery day (the owner
+    decides), or back to the regular quantity. The caller has checked that d can still be changed."""
+    sid = sub["id"]
+    with get_db().transaction():
+        _lock_sub(sid)
+        row = _plan_rows([sub], d)[0]
+        if not row["open"]:
+            flash(tr("There is no delivery on {date}: the subscription is paused, stopped or not started yet.",
+                     date=fdate(d)), "error")
+            return
+        wanted = Decimal(0) if action == "skip" else row["regular"] if action == "regular" else \
+            msub.parse_qty(qty_text)
+        if wanted is None:
+            flash(tr("Litres must be in steps of half a litre, like 0.5, 1 or 1.5."), "error")
+            return
+        kind = msub.classify(row["regular"], wanted)
+        if kind is None:
+            get_db().execute("DELETE FROM milk_day_requests WHERE subscription_id=%s AND date=%s", (sid, d))
+            flash(tr("{date}: your regular milk.", date=fdate(d)) if row["regular"] else
+                  tr("No milk on {date}.", date=fdate(d)), "ok")
+        else:
+            get_db().execute(
+                "INSERT INTO milk_day_requests (subscription_id, date, kind, qty, status) VALUES (%s,%s,%s,%s,%s)"
+                " ON CONFLICT (subscription_id, date) DO UPDATE SET kind=EXCLUDED.kind, qty=EXCLUDED.qty,"
+                " status=EXCLUDED.status, owner_remark=NULL, decided_by=NULL, decided_at=NULL, created_at=now()",
+                (sid, d, kind[0], wanted, kind[1]))
+            flash(tr("No milk on {date}.", date=fdate(d)) if wanted == 0 else
+                  tr("Done: {qty} L on {date}.", qty=num(wanted), date=fdate(d)) if kind[1] == "Accepted" else
+                  tr("Asked for {qty} L on {date}. The farm will accept or decline it; until then your regular milk "
+                     "applies.", qty=num(wanted), date=fdate(d)), "ok")
+
+
+def _resume_pause(sid, p, resume_from):
+    """The milk comes again from resume_from: a pause starting then or later is removed, one started earlier ends
+    the day before. Then the subscription is Active again unless a pause with no end is left."""
+    if p["from_date"] >= resume_from:
+        ex("DELETE FROM milk_pauses WHERE id=%s", (p["id"],))
+    elif p["to_date"] is None or p["to_date"] >= resume_from:
+        ex("UPDATE milk_pauses SET to_date=%s WHERE id=%s", (resume_from - timedelta(days=1), p["id"]))
+    if not q("SELECT 1 FROM milk_pauses WHERE subscription_id=%s AND to_date IS NULL", (sid,)):
+        ex("UPDATE milk_subscriptions SET status='Active' WHERE id=%s AND status='Paused'", (sid,))
+
+
+@app.route("/milk/<int:sid>/day", methods=["POST"])
+@login_required("customer")
+def milk_day(sid):
+    """A day on the calendar: set its litres (0 = skip), back to regular, or resume a pause from that day. Days
+    after tomorrow any time; tomorrow until 8:30 PM; today and earlier never (services/milk.py locked_reason)."""
+    sub, now, f = _sub_or_404(sid), farm_now(), request.form
+    d = parse_date(f.get("date"))
+    back = redirect(_safe_back(url_for("milk_my", sub=sid, month=d.strftime("%Y-%m") if d else None)))
+    reason = msub.locked_reason(now, d) if d else "Choose a day."
+    if reason:
+        flash(tr(reason), "error")
+        return back
+    if f.get("action") == "resume":
+        with get_db().transaction():
+            _lock_sub(sid)
+            covering = q("SELECT * FROM milk_pauses WHERE subscription_id=%s AND from_date<=%s"
+                         " AND (to_date IS NULL OR to_date>=%s) FOR UPDATE", (sid, d, d))
+            for p in covering:
+                _resume_pause(sid, p, d)
+        if covering:
+            flash(tr("Milk again from {date}.", date=fdate(d)), "ok")
+        return back
+    _set_day(sub, d, f.get("action"), f.get("qty", ""))
+    return back
+
+
+@app.route("/milk/<int:sid>/tomorrow", methods=["POST"])
+@login_required("customer")
+def milk_tomorrow(sid):
+    """Change tomorrow's milk (the calendar's /day for tomorrow). Only until 8:30 PM, farm time."""
+    sub, now = _sub_or_404(sid), farm_now()
+    if not msub.requests_open(now):
+        flash(tr("Changes for tomorrow closed at {time}. You can change the day after tomorrow from midnight.",
+                 time=tr(msub.CUTOFF_TEXT)), "error")
+    else:
+        _set_day(sub, msub.request_date(now), request.form.get("action"), request.form.get("qty", ""))
+    return redirect(url_for("milk_my"))
+
+
+@app.route("/milk/complaint", methods=["POST"])
+@login_required("customer")
+def milk_complaint():
+    """ "Milk not received": the customer reports a day of the last 3 as not received, or received less."""
+    f, today = request.form, farm_today()
+    sid, _, day = f.get("day", "").partition(":")  # "12:2026-12-18": subscription and day, from the form's list
+    sub = _sub_or_404(int(sid) if sid.isdigit() else 0)
+    d = parse_date(day)
+    first, last = msub.complaint_window(today)
+    back = redirect(_safe_back(url_for("milk_my")))
+    if d is None or not first <= d <= last:
+        flash(tr("You can report a day from {first} to today.", first=fdate(first)), "error")
+        return back
+    billed = next((r["qty"] for r in _reportable(current_user()["id"], today)
+                   if r["sub"]["id"] == sub["id"] and r["date"] == d), None)
+    got = msub.parse_qty(f.get("qty", "0") or "0")
+    if billed is None:
+        flash(tr("No milk was due on {date}, so there is nothing to report.", date=fdate(d)), "error")
+        return back
+    if got is None or got >= billed:
+        flash(tr("Enter the litres you did receive: less than the {qty} L on your bill (0 if none came).",
+                 qty=num(billed)), "error")
+        return back
+    note = (f.get("note") or "").strip()[:500] or None
+    with get_db().transaction():
+        old = q("SELECT * FROM milk_complaints WHERE subscription_id=%s AND date=%s FOR UPDATE", (sub["id"], d), one=True)
+        if old and old["status"] != "Open":
+            flash(tr("The farm has already answered your report for {date}.", date=fdate(d)), "error")
+            return back
+        get_db().execute("INSERT INTO milk_complaints (subscription_id, date, reported_qty, note) VALUES (%s,%s,%s,%s)"
+                         " ON CONFLICT (subscription_id, date) DO UPDATE SET reported_qty=EXCLUDED.reported_qty,"
+                         " note=EXCLUDED.note, created_at=now()", (sub["id"], d, got, note))
+    flash(tr("Thank you. The farm will look at {date}; until then the day stays on your bill, marked Under review.",
+             date=fdate(d)), "ok")
+    return back
+
+
+@app.route("/milk/complaint/<int:cid>/delete", methods=["POST"])
+@login_required("customer")
+def milk_complaint_delete(cid):
+    c = q("SELECT c.* FROM milk_complaints c JOIN milk_subscriptions s ON s.id=c.subscription_id"
+          " WHERE c.id=%s AND s.customer_id=%s", (cid, current_user()["id"]), one=True) or abort(404)
+    if c["status"] == "Open":
+        ex("DELETE FROM milk_complaints WHERE id=%s AND status='Open'", (cid,))
+        flash(tr("Report withdrawn."), "ok")
+    return redirect(_safe_back(url_for("milk_my")))
+
+
+# ---- changing a subscription: the customer (their own, from tomorrow or the day after) or the admin (any, from today)
+
+@app.route("/milk/<int:sid>/change", methods=["POST"])
+@login_required("customer", "admin")
+def milk_change(sid):
+    """New litres or frequency from a chosen date; the days before keep the old terms."""
+    sub, f = _sub_or_404(sid), request.form
+    qty, freq, wd, problem = _terms_from(f)
+    start, earliest = parse_date(f.get("from_date")), max(_earliest(), sub["start_date"])
+    if not problem and (start is None or start < earliest):
+        problem = tr("The change can start on {date} or later.", date=fdate(earliest))
+    if not problem and sub["end_date"] is not None and start > sub["end_date"]:
+        problem = tr("This subscription stops before that date.")
+    if problem:
+        flash(problem, "error")
+        return _milk_back(sub)
+    with get_db().transaction():
+        _lock_sub(sid)
+        terms = q("SELECT * FROM milk_subscription_terms WHERE subscription_id=%s ORDER BY effective_from", (sid,))
+        anchor = msub.anchor_for(msub.terms_on(terms, start - timedelta(days=1)), freq, start)
+        # a later change already planned is replaced by this one
+        get_db().execute("DELETE FROM milk_subscription_terms WHERE subscription_id=%s AND effective_from>%s", (sid, start))
+        # day changes from then on were made against the old litres and days: a "less" on a day that is no
+        # longer a delivery day would become free milk, so they go (today's milk is already on its way)
+        cleared = get_db().execute("DELETE FROM milk_day_requests WHERE subscription_id=%s AND date>=%s",
+                                   (sid, max(start, farm_today() + timedelta(days=1)))).rowcount
+        get_db().execute("INSERT INTO milk_subscription_terms (subscription_id, effective_from, qty, frequency, weekdays,"
+                         " anchor) VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (subscription_id, effective_from) DO UPDATE"
+                         " SET qty=EXCLUDED.qty, frequency=EXCLUDED.frequency, weekdays=EXCLUDED.weekdays,"
+                         " anchor=EXCLUDED.anchor", (sid, start, qty, freq, wd, anchor))
+    flash(tr("From {date}: {qty} L, {how}.", date=fdate(start), qty=num(qty), how=tr(msub.FREQUENCIES[freq])), "ok")
+    if cleared:
+        flash(tr("Day-by-day changes from {date} were cleared: set them again on the calendar if you still need them.",
+                 date=fdate(start)), "ok")
+    return _milk_back(sub)
+
+
+@app.route("/milk/<int:sid>/details", methods=["POST"])
+@login_required("customer", "admin")
+def milk_details(sid):
+    """Delivery slot and address: they change at once."""
+    sub, f = _sub_or_404(sid), request.form
+    slot, address = f.get("slot"), (f.get("address") or "").strip()
+    if slot not in msub.SLOTS or not address:
+        flash(tr("Choose morning or evening and enter the delivery address."), "error")
+    else:
+        ex("UPDATE milk_subscriptions SET slot=%s, address=%s WHERE id=%s", (slot, address, sid))
+        flash(tr("Delivery details saved."), "ok")
+    return _milk_back(sub)
+
+
+@app.route("/milk/<int:sid>/pause", methods=["POST"])
+@login_required("customer", "admin")
+def milk_pause(sid):
+    """Away from–to: no milk on those days. The admin may leave the end open (paused until resumed)."""
+    sub, f = _sub_or_404(sid), request.form
+    start, end, earliest = parse_date(f.get("from_date")), parse_date(f.get("to_date")), _earliest()
+    admin = current_user()["role"] == "admin"
+    if start is None or start < earliest:
+        flash(tr("The pause can start on {date} or later.", date=fdate(earliest)), "error")
+    elif end is None and not admin:
+        flash(tr("Choose the last day you are away."), "error")
+    elif end is not None and end < start:
+        flash(tr("The last day cannot be before the first."), "error")
+    else:
+        with get_db().transaction():
+            _lock_sub(sid)
+            ex("INSERT INTO milk_pauses (subscription_id, from_date, to_date, created_by) VALUES (%s,%s,%s,%s)",
+               (sid, start, end, current_user()["id"]))
+            # a change or a request for more on a paused day means nothing now: off the owner's list
+            get_db().execute("DELETE FROM milk_day_requests WHERE subscription_id=%s AND date>=%s"
+                             " AND (%s::date IS NULL OR date<=%s)", (sid, start, end, end))
+            if end is None:
+                ex("UPDATE milk_subscriptions SET status='Paused' WHERE id=%s AND status='Active'", (sid,))
+        flash(tr("Paused from {start} to {end}.", start=fdate(start), end=fdate(end)) if end else
+              tr("Paused from {start} until resumed.", start=fdate(start)), "ok")
+    return _milk_back(sub)
+
+
+@app.route("/milk/<int:sid>/pause/<int:pid>/end", methods=["POST"])
+@login_required("customer", "admin")
+def milk_pause_end(sid, pid):
+    """Remove a pause that has not started, or end one early: the milk comes again from the earliest day allowed,
+    or from a later from_date if one is given."""
+    sub = _sub_or_404(sid)
+    earliest = max(_earliest(), parse_date(request.form.get("from_date")) or date.min)
+    with get_db().transaction():
+        _lock_sub(sid)
+        p = q("SELECT * FROM milk_pauses WHERE id=%s AND subscription_id=%s FOR UPDATE", (pid, sid), one=True) or abort(404)
+        _resume_pause(sid, p, earliest)
+    flash(tr("Milk again from {date}.", date=fdate(max(earliest, p["from_date"]))), "ok")
+    return _milk_back(sub)
+
+
+@app.route("/milk/<int:sid>/stop", methods=["POST"])
+@login_required("customer", "admin")
+def milk_stop(sid):
+    """Stop the subscription: no milk from the chosen date. Its deliveries and bills stay."""
+    sub, earliest = _sub_or_404(sid), _earliest()
+    start = parse_date(request.form.get("from_date"))
+    if start is None or start < earliest:
+        flash(tr("The milk can stop from {date} or later.", date=fdate(earliest)), "error")
+        return _milk_back(sub)
+    end = max(start, sub["start_date"]) - timedelta(days=1)  # stopping before it starts: it never starts
+    with get_db().transaction():
+        _lock_sub(sid)
+        ex("UPDATE milk_subscriptions SET status='Stopped', end_date=LEAST(COALESCE(end_date, %s), %s) WHERE id=%s",
+           (end, end, sid))
+        get_db().execute("DELETE FROM milk_day_requests WHERE subscription_id=%s AND date>%s", (sid, end))
+    flash(tr("The milk stops from {date}.", date=fdate(max(start, sub["start_date"]))), "ok")
+    return _milk_back(sub)
+
+
+@app.route("/milk/bill")
+@login_required("customer")
+def milk_bill():
+    first, last = msub.month_of(request.args.get("month"), farm_today())
+    return _bill_page(current_user(), first, last)
+
+
+@app.route("/milk/bill.xlsx")
+@login_required("customer")
+def milk_bill_export():
+    first, last = msub.month_of(request.args.get("month"), farm_today())
+    return _bill_xlsx(current_user(), first, last)
+
+
+def _month_links(first):
+    prev = (first - timedelta(days=1)).replace(day=1)
+    nxt = (first + timedelta(days=32)).replace(day=1)
+    return prev, nxt
+
+
+def _bill_page(customer, first, last, admin=False):
+    today = farm_today()
+    win_first, win_last = msub.complaint_window(today)
+    prev, nxt = _month_links(first)
+    return render_template("milk_bill.html", customer=customer, bill=customer_bill(customer["id"], first, last),
+                           first=first, last=last, prev=prev, nxt=nxt if nxt <= today else None, admin=admin,
+                           win_first=win_first, win_last=win_last, pay_modes=msub.PAY_MODES)
+
+
+def _bill_xlsx(customer, first, last):
+    bill = customer_bill(customer["id"], first, last)
+    header = [tr(h) for h in ("Date", "Item", "Litres / qty", "Rate", "Amount", "Status")]
+    rows = [[d["date"], data_text(d["milk"]), d["qty"], d["rate"], d["amount"],
+             tr(d["status"]) + (f" · {tr('Under review')}" if d["complaint"] == "Open" else "")] for d in bill["days"]]
+    for o in bill["orders"]:
+        for i in o["lines"]:
+            rows.append([o["day"], f"#{o['id']} {data_text(i['name'])}", i["qty"], i["price"],
+                         (i["price"] * i["qty"]).quantize(msub.CENT), tr("Delivered")])
+    t = bill["totals"]
+    rows += [[], [tr("Previous balance"), None, None, None, t["opening"]], [tr("Milk this month"), None, bill["litres"],
+             None, t["milk"]], [tr("Products this month"), None, None, None, t["products"]],
+             [tr("Paid this month"), None, None, None, -t["paid"]], [tr("Balance due"), None, None, None, t["due"]]]
+    name = re.sub(r"[^A-Za-z0-9-]+", "-", customer["username"]).strip("-") or "customer"
+    return _spreadsheet(bulk_io.workbook(tr("Milk bill") + f" {first:%Y-%m}", header, rows),
+                        f"milk-bill-{name}-{first:%Y-%m}.xlsx")
+
+
+# ---- the farm: delivery list and marking deliveries (admin and staff; no prices on these pages)
+
+def _delivery_orders(d):
+    """Shop orders to bring with the milk on day d (confirmed, on the monthly bill): {customer id: [order]}."""
+    orders = q("SELECT o.*, u.full_name FROM orders o JOIN users u ON u.id=o.user_id WHERE o.bill_with_milk=1"
+               " AND o.status='Confirmed' AND o.expected_delivery=%s ORDER BY o.id", (d,))
+    items = {}
+    for i in q("SELECT * FROM order_items WHERE order_id = ANY(%s) ORDER BY id", ([o["id"] for o in orders],)) \
+            if orders else []:
+        items.setdefault(i["order_id"], []).append(i)
+    out = {}
+    for o in orders:
+        out.setdefault(o["user_id"], []).append({**o, "lines": items.get(o["id"], [])})
+    return out
+
+
+def _delivery_sheet(d):
+    """The delivery list for day d: who gets milk, who doesn't (and why), totals by milk and slot, and orders."""
+    rows = milk_plan(d)
+    going = [r for r in rows if r["qty"] > 0]
+    not_going = [r for r in rows if r["qty"] == 0 and r["reason"] in ("Skip", "paused")]
+    totals = {}
+    for r in going:
+        key = (r["sub"]["milk"], r["sub"]["slot"])
+        totals[key] = totals.get(key, Decimal(0)) + r["qty"]
+    by_milk = {}
+    for (milk, _), litres in totals.items():
+        by_milk[milk] = by_milk.get(milk, Decimal(0)) + litres
+    return going, not_going, totals, by_milk, _delivery_orders(d)
+
+
+def _change_text(r):
+    """What is different about a row of the delivery list, or "" for the regular milk."""
+    parts = [] if r["reason"] in ("regular",) else [tr(msub.REASONS[r["reason"]])]
+    if r["new"]:
+        parts.append(tr("New customer"))
+    elif r["changed"]:
+        parts.append(tr("New quantity from today"))
+    return " · ".join(parts)
+
+
+@app.route("/milk/delivery")
+@login_required(*FARM)
+def milk_delivery():
+    """The old delivery list: now the Milk page's Today tab."""
+    return redirect(url_for("farm_milk", date=request.args.get("date") or None))
+
+
+@app.route("/milk/delivery.xlsx")
+@login_required(*FARM)
+def milk_delivery_export():
+    d = parse_date(request.args.get("date")) or farm_today() + timedelta(days=1)
+    going, not_going, totals, by_milk, orders = _delivery_sheet(d)
+    header = [tr(h) for h in ("Slot", "Customer", "Phone", "Address", "City", "Pincode", "Milk", "Litres", "Change",
+                              "Also bring")]
+
+    def bring(uid):
+        return "; ".join(f"{data_text(i['name'])} × {num(i['qty'])}" for o in orders.get(uid, []) for i in o["lines"])
+    rows = [[tr(r["sub"]["slot"]), r["sub"]["full_name"], r["sub"]["phone"], r["sub"]["address"], r["sub"]["city"],
+             r["sub"]["pincode"], data_text(r["sub"]["milk"]), r["qty"], _change_text(r), bring(r["sub"]["customer_id"])]
+            for r in going]
+    rows += [[tr(r["sub"]["slot"]), r["sub"]["full_name"], r["sub"]["phone"], r["sub"]["address"], r["sub"]["city"],
+              r["sub"]["pincode"], data_text(r["sub"]["milk"]), 0, _change_text(r), ""] for r in not_going]
+    rows += [[]] + [[tr(slot), tr("Total"), None, None, None, None, data_text(milk), litres, None, None]
+                    for (milk, slot), litres in sorted(totals.items(), key=lambda x: (x[0][1] == "Evening", x[0][0]))]
+    return _spreadsheet(bulk_io.workbook(tr("Delivery list") + f" {d}", header, rows), f"milk-delivery-{d}.xlsx")
+
+
+def _mark_rows(d):
+    """Mark deliveries: each subscription with milk planned on day d, or a delivery already recorded, with what is
+    recorded (or else planned) and whether an accepted complaint has fixed the day."""
+    plan = milk_plan(d)
+    ids = [r["sub"]["id"] for r in plan]
+    rec = {r["subscription_id"]: r for r in q("SELECT d.*, u.full_name AS marked_by FROM milk_deliveries d"
+                                              " LEFT JOIN users u ON u.id=d.delivered_by WHERE d.date=%s"
+                                              " AND d.subscription_id = ANY(%s)", (d, ids))} if ids else {}
+    fixed = {r["subscription_id"] for r in q("SELECT subscription_id FROM milk_complaints WHERE date=%s"
+                                             " AND status='Accepted'", (d,))}
+    out = []
+    for p in plan:
+        sid, r = p["sub"]["id"], rec.get(p["sub"]["id"])
+        if p["qty"] > 0 or r:
+            out.append({**p, "rec": r, "locked": sid in fixed, "qty_now": r["qty"] if r else p["qty"],
+                        "status_now": r["status"] if r else "Delivered"})
+    return out
+
+
+@app.route("/milk/deliveries", methods=["GET", "POST"])
+@login_required(*FARM)
+def milk_mark():
+    """Mark many deliveries of one day at once (the old Mark deliveries form; the Milk page marks one row at a time
+    with farm_milk_mark). Exceptions only: a day nobody marks is billed as planned. GET: the Today tab."""
+    user, today = current_user(), farm_today()
+    d = parse_date(request.values.get("date"))
+    if request.method == "GET":
+        return redirect(url_for("farm_milk", date=d.isoformat()) if d else url_for("farm_milk", show="today"))
+    d = d or today
+    if d > today:
+        flash(tr("Deliveries can be marked for today or earlier."), "error")
+        return redirect(url_for("farm_milk", show="today"))
+    f, changed, bad = request.form, [], []
+    with get_db().transaction():
+        get_db().execute("SELECT pg_advisory_xact_lock(%s)", (MILK_LOCK,))
+        _decline_pending(d)  # the milk has gone out: unanswered requests for that day count as declined
+        for r in _mark_rows(d):
+            sid = r["sub"]["id"]
+            if f"status_{sid}" not in f or (r["locked"] and user["role"] != "admin"):
+                continue
+            status = "Not delivered" if f.get(f"status_{sid}") == "Not delivered" else "Delivered"
+            qty = Decimal(0) if status == "Not delivered" else msub.parse_qty(f.get(f"qty_{sid}", ""))
+            if qty is None:
+                bad.append(r["sub"]["full_name"])
+                continue
+            if _mark_one(r, d, qty, status, user):
+                changed.append(sid)
+        if changed:
+            _price_deliveries("d2.date=%s AND d2.subscription_id = ANY(%s)", (d, changed))
+        done = [int(x) for x in f.getlist("order_done") if x.isdigit()]
+        if done:
+            ex("UPDATE orders SET status='Delivered' WHERE id = ANY(%s) AND status='Confirmed' AND bill_with_milk=1",
+               (done,))
+    if bad:
+        flash(tr("Not saved for {names}: litres must be in steps of half a litre.", names=", ".join(bad)), "error")
+    flash(tr("Saved {n} changes for {date}. Deliveries not marked are billed as planned.", n=len(changed),
+             date=fdate(d)), "ok")
+    return redirect(url_for("farm_milk", date=d.isoformat()))
+
+
+# ---- the admin: prices, requests, complaints, subscriptions, bills and payments
+
+@app.route("/admin/milk/prices", methods=["GET", "POST"])
+@login_required("admin")
+def milk_prices():
+    """Save a price per litre from a date (the Settings tab's form). Each day is billed at the price valid that day,
+    so a date in the past bills the deliveries from then again. GET: the Settings tab."""
+    if request.method == "GET":
+        return redirect(url_for("farm_milk_settings"))
+    products, today, f = milk_products(active_only=False), farm_today(), request.form
+    pid, price, start = f.get("product_id", type=int), msub.parse_money(f.get("price", "")), parse_date(f.get("effective_from"))
+    if pid not in {p["id"] for p in products}:
+        flash(tr("Choose the milk."), "error")
+    elif price is None:
+        flash(tr("Enter the price per litre, like 90 or 92.50."), "error")
+    elif start is None:
+        flash(tr("Choose the date the price applies from."), "error")
+    else:
+        with get_db().transaction():
+            get_db().execute("SELECT pg_advisory_xact_lock(%s)", (MILK_LOCK,))
+            get_db().execute("INSERT INTO milk_prices (product_id, price_per_litre, effective_from, created_by)"
+                             " VALUES (%s,%s,%s,%s) ON CONFLICT (product_id, effective_from) DO UPDATE"
+                             " SET price_per_litre=EXCLUDED.price_per_litre, created_by=EXCLUDED.created_by,"
+                             " created_at=now()", (pid, price, start, current_user()["id"]))
+            _price_deliveries("s.product_id=%s AND d2.date>=%s", (pid, start))
+        flash(tr("Price saved: {price} per litre from {date}.", price=money(price), date=fdate(start)), "ok")
+        if start < today:
+            flash(tr("Deliveries from {date} have been billed again at the new price.", date=fdate(start)), "ok")
+    return redirect(url_for("farm_milk_settings"))
+
+
+@app.route("/admin/milk/prices/<int:mid>/delete", methods=["POST"])
+@login_required("admin")
+def milk_price_delete(mid):
+    with get_db().transaction():
+        get_db().execute("SELECT pg_advisory_xact_lock(%s)", (MILK_LOCK,))
+        p = q("SELECT * FROM milk_prices WHERE id=%s", (mid,), one=True) or abort(404)
+        ex("DELETE FROM milk_prices WHERE id=%s", (mid,))
+        _price_deliveries("s.product_id=%s AND d2.date>=%s", (p["product_id"], p["effective_from"]))
+    flash(tr("Price removed. Deliveries from {date} use the price before it.", date=fdate(p["effective_from"])), "ok")
+    return redirect(url_for("farm_milk_settings"))
+
+
+@app.route("/admin/milk/requests")
+@login_required("admin")
+def milk_requests():
+    """The old requests page: requests are answered on the Milk page's Today tab now."""
+    return redirect(url_for("farm_milk"))
+
+
+@app.route("/admin/milk/requests/<int:rid>/decide", methods=["POST"])
+@login_required("admin")
+def milk_request_decide(rid):
+    action, remark = request.form.get("action"), (request.form.get("remark") or "").strip()[:500] or None
+    if action not in ("accept", "decline"):
+        abort(400)
+    with get_db().transaction():
+        r = q("SELECT * FROM milk_day_requests WHERE id=%s FOR UPDATE", (rid,), one=True) or abort(404)
+        if r["status"] != "Pending" or r["date"] < farm_today():
+            return _reply(tr("This request has already been answered."), ok=False, status=409)
+        ex("UPDATE milk_day_requests SET status=%s, owner_remark=%s, decided_by=%s, decided_at=now() WHERE id=%s",
+           ("Accepted" if action == "accept" else "Declined", remark, current_user()["id"], rid))
+    return _reply(tr("Accepted: {qty} L on {date}.", qty=num(r["qty"]), date=fdate(r["date"])) if action == "accept"
+                  else tr("Declined: the regular milk applies on {date}.", date=fdate(r["date"])))
+
+
+@app.route("/admin/milk/complaints")
+@login_required("admin")
+def milk_complaints():
+    """The old complaints page: complaints are answered on the Milk page's Today tab now."""
+    return redirect(url_for("farm_milk"))
+
+
+@app.route("/admin/milk/complaints/<int:cid>/decide", methods=["POST"])
+@login_required("admin")
+def milk_complaint_decide(cid):
+    """Accept: the day is billed at the litres the customer received (0: not billed). Reject: it stays as recorded."""
+    action, remark = request.form.get("action"), (request.form.get("remark") or "").strip()[:500] or None
+    if action not in ("accept", "reject"):
+        abort(400)
+    with get_db().transaction():
+        get_db().execute("SELECT pg_advisory_xact_lock(%s)", (MILK_LOCK,))
+        c = q("SELECT * FROM milk_complaints WHERE id=%s FOR UPDATE", (cid,), one=True) or abort(404)
+        if c["status"] != "Open":
+            return _reply(tr("This report has already been answered."), ok=False, status=409)
+        if action == "accept":
+            got = c["reported_qty"]
+            get_db().execute(
+                "INSERT INTO milk_deliveries (subscription_id, date, qty, status, source, delivered_by)"
+                " VALUES (%s,%s,%s,%s,'Complaint',%s) ON CONFLICT (subscription_id, date) DO UPDATE SET qty=EXCLUDED.qty,"
+                " status=EXCLUDED.status, source='Complaint', delivered_by=EXCLUDED.delivered_by, marked_at=now(),"
+                " rate=NULL, amount=NULL",
+                (c["subscription_id"], c["date"], got, "Delivered" if got else "Not delivered", current_user()["id"]))
+            _price_deliveries("d2.subscription_id=%s AND d2.date=%s", (c["subscription_id"], c["date"]))
+        ex("UPDATE milk_complaints SET status=%s, owner_remark=%s, decided_by=%s, decided_at=now() WHERE id=%s",
+           ("Accepted" if action == "accept" else "Rejected", remark, current_user()["id"], cid))
+    return _reply(tr("Report accepted: {date} is now billed at {qty} L.", date=fdate(c["date"]), qty=num(c["reported_qty"]))
+                  if action == "accept" else
+                  tr("Report rejected: {date} stays on the bill as recorded.", date=fdate(c["date"])))
+
+
+@app.route("/admin/milk/subscriptions")
+@login_required("admin")
+def milk_subscriptions():
+    """The old subscriptions list: the Milk page's Customers tab."""
+    status = request.args.get("status") if request.args.get("status") in msub.SUB_STATUSES else None
+    return redirect(url_for("farm_milk_customers", status=status))
+
+
+@app.route("/admin/milk/subscriptions/new", methods=["GET", "POST"])
+@login_required("admin")
+def milk_sub_new():
+    customers = q("SELECT id, full_name, username, address, city, pincode FROM users WHERE role='customer' AND active=1"
+                  " ORDER BY lower(full_name)")
+    if request.method == "POST":
+        f, cid = request.form.copy(), request.form.get("customer_id", type=int)
+        chosen = next((c for c in customers if c["id"] == cid), None)
+        if chosen is None:
+            flash(tr("Choose the customer."), "error")
+        else:
+            if not (f.get("address") or "").strip():  # blank: the address on the customer's account
+                f["address"] = "\n".join(x for x in (chosen["address"], " - ".join(
+                    y for y in (chosen["city"], chosen["pincode"]) if y)) if x)
+            sid, problem = create_subscription(cid, f, farm_today())
+            if problem:
+                flash(problem, "error")
+            else:
+                flash(tr("Subscription saved."), "ok")
+                return redirect(url_for("farm_milk_customers", open=sid))
+    return render_template("milk_subscription_form.html", customers=customers, products=milk_products(),
+                           form=request.form, pre_customer=request.args.get("customer", type=int))
+
+
+@app.route("/admin/milk/subscriptions/<int:sid>")
+@login_required("admin")
+def milk_sub_detail(sid):
+    """The old page of one subscription: the Customers tab with its sheet open."""
+    return redirect(url_for("farm_milk_customers", open=_sub_or_404(sid)["id"]))
+
+
+@app.route("/admin/milk/bills")
+@login_required("admin")
+def milk_bills():
+    """The old monthly bills page: the Milk page's Bills tab."""
+    return redirect(url_for("farm_milk_bills", month=request.args.get("month") or None))
+
+
+@app.route("/admin/milk/bills.xlsx")
+@login_required("admin")
+def milk_bills_export():
+    first, last = msub.month_of(request.args.get("month"), farm_today())
+    settle_deliveries()
+    header = [tr(h) for h in ("Customer", "Phone", "City", "Previous balance", "Milk", "Products", "Paid", "Balance due")]
+    rows = [[r["full_name"], r["phone"], r["city"], r["opening"], r["milk"], r["products"], r["paid"], r["due"]]
+            for r in _bill_summary(first, last)]
+    return _spreadsheet(bulk_io.workbook(tr("Monthly bills") + f" {first:%Y-%m}", header, rows),
+                        f"milk-bills-{first:%Y-%m}.xlsx")
+
+
+def _customer_or_404(uid):
+    return q("SELECT * FROM users WHERE id=%s AND role='customer'", (uid,), one=True) or abort(404)
+
+
+@app.route("/admin/milk/bills/<int:uid>")
+@login_required("admin")
+def milk_bill_admin(uid):
+    first, last = msub.month_of(request.args.get("month"), farm_today())
+    return _bill_page(_customer_or_404(uid), first, last, admin=True)
+
+
+@app.route("/admin/milk/bills/<int:uid>.xlsx")
+@login_required("admin")
+def milk_bill_admin_export(uid):
+    first, last = msub.month_of(request.args.get("month"), farm_today())
+    return _bill_xlsx(_customer_or_404(uid), first, last)
+
+
+@app.route("/admin/milk/payments", methods=["POST"])
+@login_required("admin")
+def milk_payment_add():
+    """A payment received. The Bills tab and a customer's sheet send it inline and get the row's new paid and
+    balance back (for the month in `month`, this month if none)."""
+    f = request.form
+    uid, d, amount = f.get("customer_id", type=int), parse_date(f.get("date")), msub.parse_money(f.get("amount", ""))
+    mode = f.get("mode") if f.get("mode") in msub.PAY_MODES else None
+    problem = None
+    if not uid or not q("SELECT 1 FROM users WHERE id=%s AND role='customer'", (uid,)):
+        problem = tr("Choose the customer.")
+    elif d is None or d > farm_today():
+        problem = tr("Choose the date the money was received (today or earlier).")
+    elif amount is None:
+        problem = tr("Enter the amount received, like 1500 or 1499.50.")
+    elif not mode:
+        problem = tr("Choose how it was paid.")
+    if problem:
+        return _reply(problem, ok=False, back=url_for("farm_milk_bills"))
+    ex("INSERT INTO milk_payments (customer_id, date, amount, mode, note, recorded_by) VALUES (%s,%s,%s,%s,%s,%s)",
+       (uid, d, amount, mode, (f.get("note") or "").strip()[:500] or None, current_user()["id"]))
+    first, last = msub.month_of(f.get("month"), farm_today())
+    rows = _bill_summary(first, last)
+    row = next((r for r in rows if r["id"] == uid), msub.bill_totals(0, 0, 0, 0))
+    total = msub.bill_totals(*(sum((r[k] for r in rows), Decimal(0)) for k in ("opening", "milk", "products", "paid")))
+    return _reply(tr("Payment of {amount} recorded.", amount=money(amount)), back=url_for("farm_milk_bills"),
+                  cells={"paid": money(row["paid"]), "due": money(row["due"])},
+                  page_cells={"total-paid": money(total["paid"]), "total-due": money(total["due"])})
+
+
+@app.route("/admin/milk/payments/<int:pid>/delete", methods=["POST"])
+@login_required("admin")
+def milk_payment_delete(pid):
+    ex("DELETE FROM milk_payments WHERE id=%s", (pid,))
+    flash(tr("Payment removed."), "ok")
+    return redirect(_safe_back(url_for("farm_milk_bills")))
+
+
+# ---- the farm's Milk page: one menu item, four tabs. Today (admin and staff: tomorrow's totals, what is waiting for
+# the owner, the delivery list and its exceptions); Customers, Bills and Settings (the admin). The old pages'
+# addresses redirect here; their POST endpoints stay and answer the inline buttons with JSON (_reply).
+
+FARM_SHOWS = ("morning", "evening", "today")
+
+
+def _wants_json():
+    return request.accept_mimetypes.best == "application/json"
+
+
+def _reply(message, ok=True, back=None, status=None, **data):
+    """The answer to a milk action: JSON for the Milk page's inline buttons (with the menu's new count for the
+    admin), or a flash and a redirect for a plain form."""
+    if _wants_json():
+        body = {"ok": ok, "message": message, **data}
+        if current_user()["role"] == "admin":
+            body["waiting"] = sum(milk_waiting(farm_today()))
+        return body, 200 if ok else (status or 400)
+    flash(message, "ok" if ok else "error")
+    return redirect(_safe_back(back or url_for("farm_milk")))
+
+
+def _mark_one(r, d, qty, status, user):
+    """Record one delivery as given (a row of _mark_rows(d); the caller holds MILK_LOCK and prices it afterwards).
+    0 litres is Not delivered. Returns whether anything changed."""
+    status = "Not delivered" if qty == 0 else status
+    if (qty, status) == (r["qty_now"], r["status_now"]):
+        return False  # as recorded or planned: nothing to save
+    get_db().execute(
+        "INSERT INTO milk_deliveries (subscription_id, date, qty, status, source, delivered_by)"
+        " VALUES (%s,%s,%s,%s,'Staff',%s) ON CONFLICT (subscription_id, date) DO UPDATE SET qty=EXCLUDED.qty,"
+        " status=EXCLUDED.status, source='Staff', delivered_by=EXCLUDED.delivered_by, marked_at=now(),"
+        " rate=NULL, amount=NULL", (r["sub"]["id"], d, qty, status, user["id"]))
+    return True
+
+
+def _open_requests(today):
+    """Requests for more milk (or milk on a day without delivery) waiting for the owner, with that day's plan row."""
+    pending = q("SELECT * FROM milk_day_requests WHERE status='Pending' AND date>=%s ORDER BY date, id", (today,))
+    out = []
+    for d in sorted({r["date"] for r in pending}):
+        by_sid = {p["sub"]["id"]: p for p in milk_plan(d)}
+        out += [{**r, "p": by_sid[r["subscription_id"]]} for r in pending
+                if r["date"] == d and r["subscription_id"] in by_sid]
+    return out
+
+
+def _open_complaints():
+    """"Milk not received" reports waiting for the owner, beside what was recorded and planned for that day."""
+    rows = q("SELECT c.*, s.customer_id, u.full_name, u.phone, p.name AS milk, d.qty AS rec_qty, d.status AS rec_status,"
+             " d.source AS rec_source, mu.full_name AS marked_by FROM milk_complaints c"
+             " JOIN milk_subscriptions s ON s.id=c.subscription_id JOIN users u ON u.id=s.customer_id"
+             " JOIN products p ON p.id=s.product_id"
+             " LEFT JOIN milk_deliveries d ON d.subscription_id=c.subscription_id AND d.date=c.date"
+             " LEFT JOIN users mu ON mu.id=d.delivered_by WHERE c.status='Open' ORDER BY c.date DESC, c.id DESC")
+    planned = {}
+    for d in {r["date"] for r in rows}:
+        for p in milk_plan(d):
+            planned[(p["sub"]["id"], d)] = p["qty"]
+    return [{**r, "planned": planned.get((r["subscription_id"], r["date"]))} for r in rows]
+
+
+@app.route("/farm/milk")
+@login_required(*FARM)
+def farm_milk():
+    """Today: tomorrow's litres in one line, what is waiting for the owner, and a delivery list (tomorrow morning,
+    tomorrow evening, or today, where staff note what was not delivered; ?date= for another day)."""
+    user, today = current_user(), farm_today()
+    tomorrow = today + timedelta(days=1)
+    settle_deliveries(today)  # also declines requests nobody answered in time
+    show = request.args.get("show") if request.args.get("show") in FARM_SHOWS else None
+    d = parse_date(request.args.get("date")) if not show else None
+    if d is None:
+        show = show or "morning"
+        d = today if show == "today" else tomorrow
+    elif d == today:
+        show = "today"
+    slot = {"morning": "Morning", "evening": "Evening"}.get(show)
+    t_going, t_not, _, t_by_milk, _ = _delivery_sheet(tomorrow)
+    top = {"litres": sum(t_by_milk.values(), Decimal(0)), "by_milk": sorted(t_by_milk.items()),
+           "customers": len({r["sub"]["customer_id"] for r in t_going}), "paused": len(t_not)}
+    going, not_going, totals, by_milk, orders = _delivery_sheet(d)
+    markable = d <= today
+    rows = _mark_rows(d) if markable else going
+    if slot:
+        rows = [r for r in rows if r["sub"]["slot"] == slot]
+        not_going = [r for r in not_going if r["sub"]["slot"] == slot]
+    with_milk = {r["sub"]["customer_id"] for r in rows}
+    admin = user["role"] == "admin"
+    return render_template(
+        "milk_farm_today.html", tab="today", d=d, show=show, tomorrow=tomorrow, top=top, rows=rows,
+        not_going=not_going, totals=totals, by_milk=by_milk, orders=orders, markable=markable,
+        other_orders=[o for uid, os in orders.items() if uid not in with_milk for o in os],
+        requests=_open_requests(today) if admin else [], complaints=_open_complaints() if admin else [],
+        change_text=_change_text)
+
+
+@app.route("/farm/milk/deliveries/<int:sid>", methods=["POST"])
+@login_required(*FARM)
+def farm_milk_mark(sid):
+    """One row of the delivery list, today or earlier: Not delivered, the litres given, or back as planned."""
+    user, today, f = current_user(), farm_today(), request.form
+    d = parse_date(f.get("date"))
+    back = url_for("farm_milk", show="today") if d == today else url_for("farm_milk", date=d.isoformat() if d else None)
+    if d is None or d > today:
+        return _reply(tr("Deliveries can be marked for today or earlier."), ok=False, back=back)
+    with get_db().transaction():
+        get_db().execute("SELECT pg_advisory_xact_lock(%s)", (MILK_LOCK,))
+        _decline_pending(d)  # the milk has gone out: unanswered requests for that day count as declined
+        r = next((x for x in _mark_rows(d) if x["sub"]["id"] == sid), None)
+        if r is None:
+            return _reply(tr("No milk was planned for this customer on {date}.", date=fdate(d)), ok=False, back=back,
+                          status=404)
+        if r["locked"] and user["role"] != "admin":
+            return _reply(tr("A report the farm accepted has fixed this day: only the owner can change it."),
+                          ok=False, back=back, status=403)
+        if f.get("action") == "undo":
+            qty, status = r["qty"], "Delivered"
+        elif f.get("status") == "Not delivered":
+            qty, status = Decimal(0), "Not delivered"
+        else:
+            qty, status = msub.parse_qty(f.get("qty", "")), "Delivered"
+            if qty is None:
+                return _reply(tr("Litres must be in steps of half a litre, like 0.5, 1 or 1.5."), ok=False, back=back)
+        if _mark_one(r, d, qty, status, user):
+            _price_deliveries("d2.date=%s AND d2.subscription_id=%s", (d, sid))
+    name = data_text(r["sub"]["full_name"])
+    if qty == 0:
+        msg, note = tr("{name}: not delivered on {date}.", name=name, date=fdate(d)), tr("Not delivered")
+    elif qty != r["qty"]:
+        msg, note = tr("{name}: {qty} L on {date}.", name=name, qty=num(qty), date=fdate(d)), \
+            tr("Gave {qty} L", qty=num(qty))
+    else:
+        msg, note = tr("{name}: delivered as planned on {date}.", name=name, date=fdate(d)), ""
+    return _reply(msg, back=back, cells={"note": note}, exception=bool(note))
+
+
+@app.route("/farm/milk/orders/<int:oid>/delivered", methods=["POST"])
+@login_required(*FARM)
+def farm_milk_order_done(oid):
+    """A shop order on the milk bill, brought with the milk: Delivered, so it goes on the customer's bill."""
+    o = q("SELECT * FROM orders WHERE id=%s AND bill_with_milk=1", (oid,), one=True) or abort(404)
+    back = url_for("farm_milk", show="today")
+    if o["status"] != "Confirmed" or o["expected_delivery"] is None or o["expected_delivery"] > farm_today():
+        return _reply(tr("Order #{id} can't be marked delivered now.", id=oid), ok=False, back=back, status=409)
+    ex("UPDATE orders SET status='Delivered' WHERE id=%s AND status='Confirmed'", (oid,))
+    return _reply(tr("Order #{id} delivered: it goes on the milk bill.", id=oid), back=back)
+
+
+@app.route("/farm/milk/customers")
+@login_required("admin")
+def farm_milk_customers():
+    """Every subscription with its litres, frequency, state and the customer's balance; ?q= searches, ?open= opens
+    one customer's sheet."""
+    today = farm_today()
+    settle_deliveries(today)
+    status = request.args.get("status") if request.args.get("status") in msub.SUB_STATUSES else ""
+    text = (request.args.get("q") or "").strip()[:100]
+    where, args = "TRUE", []
+    if status:
+        where += " AND s.status=%s"
+        args.append(status)
+    if text:
+        where += (" AND (u.full_name ILIKE %s OR u.username ILIKE %s OR COALESCE(u.phone, '') ILIKE %s"
+                  " OR COALESCE(u.city, '') ILIKE %s OR COALESCE(u.pincode, '') ILIKE %s OR s.address ILIKE %s)")
+        args += [f"%{text}%"] * 6
+    rows = _plan_rows(_subs(where, args, order="s.status='Stopped', lower(u.full_name), p.name"), today)
+    for r in rows:
+        r["now_terms"] = msub.terms_on(r["all_terms"], max(today, r["sub"]["start_date"]))
+        r["away"] = [p for p in r["pauses"] if p["to_date"] is None or p["to_date"] >= today]
+    first, last = msub.month_of(None, today)
+    dues = {b["id"]: b["due"] for b in _bill_summary(first, last)}
+    sid = request.args.get("open", type=int)
+    panel = _panel_context(sid) if sid else {}  # ?open=: the sheet on the page itself (the script moves it aside)
+    return render_template("milk_farm_customers.html", tab="customers", rows=rows, dues=dues, status=status,
+                           q=text, panel=bool(panel), **panel)
+
+
+def _panel_context(sid):
+    """What a customer's sheet shows: the subscription's plan row, this month's bill line and the forms' context."""
+    sub, today = _sub_or_404(sid), farm_today()
+    row = _plan_rows([sub], today + timedelta(days=1))[0]
+    row["now_terms"] = msub.terms_on(row["all_terms"], max(today, sub["start_date"]))
+    row["coming"] = [t for t in row["all_terms"] if t["effective_from"] > max(today, sub["start_date"])]
+    row["away"] = [p for p in row["pauses"] if p["to_date"] is None or p["to_date"] >= today]
+    first, last = msub.month_of(None, today)
+    bill = (_bill_summary(first, last, sub["customer_id"]) or [msub.bill_totals(0, 0, 0, 0)])[0]
+    return {"r": row, "earliest": today, "bill": bill, "month": first.strftime("%Y-%m"), "pay_modes": msub.PAY_MODES,
+            "back_url": url_for("farm_milk_customers", open=sid)}
+
+
+@app.route("/farm/milk/customers/<int:sid>/panel")
+@login_required("admin")
+def farm_milk_panel(sid):
+    """One customer's sheet on the Customers tab, as an HTML piece the page loads into its side sheet: the plan, the
+    month calendar, the forms to change, pause or stop it, and a payment."""
+    return render_template("_milk_farm_panel.html", **_panel_context(sid))
+
+
+@app.route("/farm/milk/bills")
+@login_required("admin")
+def farm_milk_bills():
+    """Every customer's bill for a month: litres, this month's charges, paid, balance; payments inline."""
+    today = farm_today()
+    first, last = msub.month_of(request.args.get("month"), today)
+    settle_deliveries(today)
+    rows = _bill_summary(first, last)
+    total = msub.bill_totals(*(sum((r[k] for r in rows), Decimal(0)) for k in ("opening", "milk", "products", "paid")))
+    prev, nxt = _month_links(first)
+    return render_template("milk_farm_bills.html", tab="bills", rows=rows, total=total,
+                           litres=sum((r["litres"] for r in rows), Decimal(0)), first=first, prev=prev,
+                           nxt=nxt if nxt <= today else None, pay_modes=msub.PAY_MODES)
+
+
+@app.route("/farm/milk/settings")
+@login_required("admin")
+def farm_milk_settings():
+    """The price per litre of each milk today, each in a box to change from a date; the history below."""
+    products, today = milk_products(active_only=False), farm_today()
+    history = q("SELECT mp.*, u.full_name AS by_name FROM milk_prices mp LEFT JOIN users u ON u.id=mp.created_by"
+                " ORDER BY mp.effective_from DESC, mp.id DESC")
+    prices = _price_history([p["id"] for p in products])
+    current = {p["id"]: msub.price_on(prices[p["id"]], today) for p in products}
+    return render_template("milk_farm_settings.html", tab="settings", products=products, history=history,
+                           current=current, names={p["id"]: p["name"] for p in products})
+
+
+def milk_dashboard(today, admin):
+    """The dashboard's milk tile: tomorrow's litres by milk; for the admin also requests, complaints and dues."""
+    by_milk = {}
+    for r in milk_plan(today + timedelta(days=1)):
+        if r["qty"] > 0:
+            by_milk[r["sub"]["milk"]] = by_milk.get(r["sub"]["milk"], Decimal(0)) + r["qty"]
+    card = {"litres": sum(by_milk.values(), Decimal(0)), "by_milk": sorted(by_milk.items())}
+    if admin:
+        settle_deliveries(today)
+        first, last = msub.month_of(None, today)
+        card["requests"], card["complaints"] = milk_waiting(today)
+        card["dues"] = sum((r["due"] for r in _bill_summary(first, last) if r["due"] > 0), Decimal(0))
+    return card
+
+
 # ---------------------------------------------------------------- Hindu calendar
 
 @app.route("/calendar")
@@ -2144,7 +3503,7 @@ def dashboard():
     # Nakshatra cattle: the wheel of active animals, each segment opening the register filtered to it
     nk_counts = nakshatra_counts()
     nk_missing = q("SELECT COUNT(*) n FROM cattle WHERE status='Active' AND nakshatra IS NULL", one=True)["n"]
-    return render_template("dashboard.html", stats=stats, counts=_stage_counts(""), upcoming=upcoming, recent=recent,
+    return render_template("dashboard.html", stats=stats, milk_card=milk_dashboard(t, user["role"] == "admin"), counts=_stage_counts(""), upcoming=upcoming, recent=recent,
                            milk=milk, milk_max=max([x["l"] for x in milk] + [1]), pt=panchang.day_info(t),
                            task_rows=task_rows, breeding_rows=breeding_reminders(t),
                            wheel=nakshatra_wheel(nk_counts, lambda k: url_for("cattle_list", nakshatra=k)),

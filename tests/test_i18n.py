@@ -29,9 +29,10 @@ def _template_texts():
 
 
 def _code_texts():
-    """Texts passed to tr() in app.py, services/bulk_io.py and services/nakshatra.py, and bulk_io's messages, msg()."""
+    """Texts passed to tr() in app.py and services/ (bulk_io, nakshatra, milk), and bulk_io's messages, msg()."""
     found = set()
-    for name in ("app.py", os.path.join("services", "bulk_io.py"), os.path.join("services", "nakshatra.py")):
+    for name in ("app.py", os.path.join("services", "bulk_io.py"), os.path.join("services", "nakshatra.py"),
+                 os.path.join("services", "milk.py")):
         s = open(os.path.join(ROOT, name), encoding="utf-8").read()
         found |= {"".join(re.findall(r'"([^"]*)"', m)) for m in re.findall(r'\b(?:tr|msg)\(((?:"[^"]*"\s*)+)', s)}
     return found
@@ -51,6 +52,11 @@ def _data_texts(app):
     out |= {*app.breeding.TITLES.values(), *app.breeding.STATUS_LABELS.values(), *app.breeding.DRY_LABELS,
             app.breeding.REINSEMINATE, *app.breeding.STAGES.values(), *app.PURITY, *app.A2_STATUSES,
             *app.taskflow.STATUS_LABELS.values(), *app.taskflow.ACTIONS.values()}
+    milk = app.msub  # milk subscriptions: frequencies, slots, statuses... are stored in English, shown translated
+    out |= {*milk.FREQUENCIES.values(), *milk.WEEKDAY_LABELS, *milk.SLOTS, *milk.SUB_STATUSES, *milk.KINDS,
+            *milk.KINDS.values(), *milk.REQUEST_STATUSES, *milk.DELIVERY_STATUSES, *milk.SOURCES.values(),
+            *milk.COMPLAINT_STATUSES, *milk.PAY_MODES, *milk.REASONS.values(), milk.NOT_ANSWERED, milk.CUTOFF_TEXT,
+            *(word for word, _ in milk.STATES.values()), *milk.LOCKED.values(), "Under review"}
     out |= {*panchang.TITHIS, *panchang.WEEKDAYS, *panchang.RASHIS}
     out |= {n[i] for n in panchang.NAKSHATRAS for i in (2, 3, 4)}
     out |= {a[3] for a in panchang.AGNIVAS.values()}

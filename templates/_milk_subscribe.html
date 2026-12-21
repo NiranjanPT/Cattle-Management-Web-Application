@@ -1,0 +1,36 @@
+{# The subscribe form: kinds of milk with today's price, litres with − / +, how often, first day, time and address,
+   and a live estimate (static/app.js). Needs form = app._subscribe_form(...): products (each with price on the
+   first possible day and its price history) and earliest. A milk with no price on the chosen day can't be chosen;
+   the server refuses it too. Text the script fills in comes from the data-t-* attributes, already translated. #}
+{% set ns = namespace(first=none) %}
+{% for p in form.products %}{% if ns.first is none and p.price is not none %}{% set ns.first = p %}{% endif %}{% endfor %}
+<form method="post" action="{{ url_for('milk_new') }}" class="stack milk-new" data-subscribe
+      data-per-month="{{ MILK.PER_MONTH|tojson|forceescape }}"
+      data-t-daily="{{ _('{qty} L × {price} = {amount} per day, about {month} per month') }}"
+      data-t-other="{{ _('{qty} L × {price} = {amount} per delivery, about {month} per month') }}"
+      data-t-price="{{ _('{price} / litre') }}" data-t-noprice="{{ _('Price not set yet') }}"
+      data-t-choose="{{ _('Choose a milk that has a price on the first delivery day.') }}">
+  <input type="hidden" name="csrf" value="{{ csrf_token }}">
+  <input type="hidden" name="back" value="{{ request.path }}">
+  <fieldset class="full milk-types"><legend>{{ _('Milk') }}</legend>
+    {% for p in form.products %}
+    <label class="check milk-type"><input type="radio" name="product_id" value="{{ p.id }}" required
+        data-prices="{{ p.history|tojson|forceescape }}" {{ 'disabled' if p.price is none }} {{ 'checked' if ns.first and p.id == ns.first.id }}>
+      <span><b>{{ p.name|dv }}</b> – <span data-price-text>{{ _('{price} / litre', price=p.price|money) if p.price is not none else _('Price not set yet') }}</span></span></label>
+    {% endfor %}
+  </fieldset>
+  <div class="stepper-field"><label for="new-qty">{{ _('Litres per day') }}</label>
+    <div class="stepper" data-stepper><button type="button" class="ghost" data-step="-1" aria-label="{{ _('Half a litre less') }}">−</button>
+      <input type="number" id="new-qty" name="qty" min="0.5" max="50" step="0.5" inputmode="decimal" value="1" required>
+      <button type="button" class="ghost" data-step="1" aria-label="{{ _('Half a litre more') }}">+</button></div></div>
+  <label>{{ _('How often') }} <select name="frequency">{% for k, l in MILK.FREQUENCIES.items() %}<option value="{{ k }}">{{ _(l) }}</option>{% endfor %}</select></label>
+  <fieldset class="full weekdays" data-weekdays><legend>{{ _('Weekdays (only for chosen weekdays)') }}</legend>
+    {%- for w in MILK.WEEKDAY_LABELS %}<label class="check"><input type="checkbox" name="weekdays" value="{{ loop.index0 }}"> {{ _(w) }}</label>{% endfor -%}
+  </fieldset>
+  <label>{{ _('First delivery day') }} <input type="date" name="start_date" min="{{ form.earliest }}" value="{{ form.earliest }}" required></label>
+  {{ m.slot_field() }}
+  <label class="full">{{ _('Delivery address') }} <textarea name="address" required>{{ [user.address, ' - '.join([user.city or '', user.pincode or '']|select)]|select|join('
+') }}</textarea></label>
+  <p class="full milk-estimate" data-estimate aria-live="polite">{% if ns.first %}{{ _('{qty} L × {price} = {amount} per day, about {month} per month', qty='1', price=ns.first.price|money, amount=ns.first.price|money, month=(ns.first.price * 30)|money) }}{% else %}{{ _('Prices are not set yet. Please ask the farm.') }}{% endif %}</p>
+  <div class="full actions"><button {{ 'disabled' if not ns.first }}>{{ _('Start subscription') }}</button></div>
+</form>

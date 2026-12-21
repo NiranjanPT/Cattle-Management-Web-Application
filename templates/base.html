@@ -19,7 +19,7 @@
 {% macro navlink(url, label, on, extra='') -%}
   <a href="{{ url }}" class="{{ 'on' if on }}"{% if on %} aria-current="page"{% endif %}>{{ label }}{{ extra }}</a>
 {%- endmacro %}
-<body class="{% block body_class %}{% endblock %}">
+<body class="{% block body_class %}{% endblock %}" data-t-net="{{ _('Not saved: check your connection, or log in again, and try once more.') }}">
 <a class="skip" href="#content">{{ _('Skip to content') }}</a>
 <header class="top{{ ' long' if user and user.role in ('admin', 'staff') }}" id="top"><div class="top-inner">
   <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='brand/logo-mark.svg') }}" alt="" width="40" height="40"><span>{{ _(BRAND) }}</span></a>
@@ -41,6 +41,11 @@
     {# green count: orders customers have placed that nobody has dealt with yet (status Pending) #}
     {% set new_badge %}{% if new_orders %} <span class="badge new" title="{{ _('New orders: {n}', n=new_orders) }}"><span aria-hidden="true">{{ new_orders }}</span><span class="sr-only">{{ _('New orders: {n}', n=new_orders) }}</span></span>{% endif %}{% endset %}
     {{ navlink(url_for('manage_orders'), _('Customer orders'), ep in ('manage_orders', 'order_detail'), new_badge) }}
+    {# milk subscriptions: one page with tabs (staff: Today only). The admin's red count: extra-milk requests and
+       "not received" reports waiting for an answer #}
+    {% set milk_wait = milk_requests + milk_complaints %}
+    {% set milk_badge %}{% if milk_wait %} <span class="badge bad" data-milk-badge title="{{ _('waiting for an answer') }}"><span aria-hidden="true">{{ milk_wait }}</span><span class="sr-only">{{ _('Waiting for an answer: {n}', n=milk_wait) }}</span></span>{% endif %}{% endset %}
+    {{ navlink(url_for('farm_milk'), _('Milk'), ep.startswith('farm_milk') or ep in ('milk_sub_new', 'milk_bill_admin'), milk_badge) }}
     {# tasks waiting for this user: the admin's to review or to assign; staff's sent back, due today or overdue #}
     {% set due_title = _('waiting for review or to assign') if user.role == 'admin' else _('sent back, due today or overdue') %}
     {% set due %}{% if tasks_due %} <span class="badge bad" title="{{ due_title }}">{{ tasks_due }}</span>{% endif %}{% endset %}
@@ -50,6 +55,8 @@
   {% elif user %}
     {{ navlink(url_for('shop'), _('Shop'), ep in ('shop', 'cart')) }}
     {{ navlink(url_for('my_orders'), _('My orders'), ep in ('my_orders', 'order_detail')) }}
+    {{ navlink(url_for('milk_my'), _('My milk'), ep == 'milk_my') }}
+    {{ navlink(url_for('milk_bill'), _('My bill'), ep == 'milk_bill') }}
     {{ navlink(url_for('calendar'), _('Calendar'), ep in ('calendar', 'nakshatras')) }}
   {% else %}
     {{ navlink(url_for('index'), _('Home'), ep in ('index', 'website')) }}

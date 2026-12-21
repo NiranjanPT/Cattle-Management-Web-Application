@@ -127,7 +127,7 @@ a.tile:hover { border-color: var(--accent); color: var(--text); }
 /* the dashboard's counts: one short line of seven on a desktop, four on a tablet, two on a phone */
 .tiles.counts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 @media (min-width: 700px) { .tiles.counts { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (min-width: 1100px) { .tiles.counts { grid-template-columns: repeat(7, minmax(0, 1fr)); } }
+@media (min-width: 1100px) { .tiles.counts { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
 .tiles.counts .tile { padding: 6px 12px; }
 .tiles.counts .k { font-size: 13.5px; }
 .tiles.counts .v { font-size: 22px; }
@@ -427,6 +427,9 @@ body.home > header.top { flex: none; }
   .tabpanel[hidden] { display: block !important; }
   .table-wrap.scroll { max-height: none; overflow: visible; }
   .stack > .actions.full { position: static; }
+  .print-only { display: block !important; }
+  .card { box-shadow: none; break-inside: avoid; }
+  tr.changed td { background: #f3f3f3 !important; }
 }
 
 /* ---------------------------------------------------------------- bulk import */
@@ -498,3 +501,183 @@ body.home > header.top { flex: none; }
 .nak-dash { display: grid; grid-template-columns: minmax(0, 560px) minmax(0, 1fr); gap: 12px 32px; align-items: center; }
 @media (max-width: 900px) { .nak-dash { grid-template-columns: minmax(0, 1fr); } }
 .dash-page .nak-dash-big { font-size: 20px; font-weight: 650; color: var(--accent-dark); }
+
+/* ---------------------------------------------------------------- milk subscriptions */
+.print-only { display: none; }
+.bill-brand { font-size: 18px; margin-bottom: 8px; }
+.milk-now { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+.milk-terms p { margin: 2px 0; }
+.milk-pause { gap: 8px; margin: 6px 0; }
+.milk-forms details { border-top: 1px solid var(--border); padding: 6px 0; }
+.milk-forms summary { cursor: pointer; font-weight: 600; color: var(--accent); padding: 4px 0; }
+.milk-forms form { margin-top: 8px; }
+fieldset.weekdays, fieldset.orders-done { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 12px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+fieldset.orders-done { flex-direction: column; margin: 12px 0; }
+.month-nav { gap: 8px; margin-bottom: 12px; align-items: flex-end; }
+.bill-totals { max-width: 460px; margin-top: 12px; }
+.bill-totals th { text-align: left; font-weight: 500; }
+.bill-totals tr.due th, .bill-totals tr.due td { border-top: 2px solid var(--text); font-size: 20px; }
+tr.muted-row td { color: var(--muted); }
+tr.changed td { background: var(--warn-soft); }
+.milk-totals { max-width: 560px; }
+.view-day { white-space: nowrap; }
+
+/* My milk: the summary line, the month calendar (seven columns even on the narrowest phone), its key and the day
+   dialog. Each state has a colour and an icon (the word is in the cell's label and in the key). */
+.milk-strip p.milk-line { margin: 2px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.milk-strip .milk-line .btn { margin-left: auto; }
+.milk-next { margin: 0 0 12px; }
+.milk-next a { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 14px; border-radius: 99px;
+  background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; text-decoration: none; }
+.mcal-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.mcal-nav h2 { margin: 0; font-size: 22px; text-align: center; flex: 1; }
+.mcal-nav button { min-width: 48px; font-size: 26px; }
+.mcal-nav button[hidden] { display: inline-flex; visibility: hidden; }  /* keeps the month name centred */
+.mcal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.mcal-head span { text-align: center; color: var(--muted); font-size: 16px; padding: 2px 0; }
+.mc { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 0; min-width: 0;
+  min-height: 66px; padding: 4px 1px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); font-size: 16px; line-height: 1.2; font-weight: 400; }
+button.mc:hover { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
+.mc.blank { border: none; background: transparent; }
+.mc .mc-d { font-weight: 650; }
+.mc .mc-q { white-space: nowrap; }
+.mc .mc-i { font-size: 16px; min-height: 19px; }
+.mc .mc-w { display: none; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+@media (min-width: 640px) { .mc { min-height: 92px; } .mc .mc-w { display: block; } .mcal { gap: 6px; } }
+.mc.today { outline: 3px solid var(--accent); outline-offset: 1px; }
+.st-none { background: transparent; color: var(--muted); border-style: dashed; }
+.st-changed { background: #e4eefb; border-color: #2f5f9e; color: #1d4a85; }
+.st-paused, .st-not_delivered { background: #ededed; border-color: #c9c9c9; color: #4d4d4d; }
+.st-waiting { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+.st-declined { border-color: var(--danger); }
+.st-declined .mc-i, .st-not_delivered .mc-i { color: var(--danger); }
+.st-delivered { background: var(--good-soft); border-color: #b8d6bb; }
+.st-delivered .mc-i { color: var(--good); font-weight: 700; }
+.st-review { border: 2px dashed var(--warn); }
+.st-review .mc-i { color: var(--warn); }
+.mcal-legend { list-style: none; padding: 0; margin: 12px 0 4px; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.mcal-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.mc-chip { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface); }
+@media (max-width: 700px) {  /* the calendar uses the page's side margins so each day stays a thumb-sized button */
+  .mcal-card { margin-left: -10px; margin-right: -10px; padding: 12px 6px; }
+  .mcal { gap: 2px; }
+}
+/* litres with − / + */
+.stepper-field { display: flex; flex-direction: column; gap: 4px; }
+.stepper-field label { color: var(--muted); }
+.stepper { display: inline-flex; align-items: center; gap: 8px; }
+.stepper button { min-width: 48px; min-height: 48px; padding: 0; font-size: 26px; line-height: 1; }
+.stepper input { width: 90px; text-align: center; font-size: 20px; }
+.milk-types { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 12px; }
+.milk-type input:disabled + span { color: var(--muted); }
+.milk-estimate { font-size: 18px; font-weight: 600; color: var(--accent-dark); background: var(--accent-soft);
+  border-radius: 8px; padding: 10px 14px; margin: 0; }
+/* the day dialog: a centred box, a sheet from the bottom on phones */
+dialog.mday { width: min(440px, calc(100vw - 24px)); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px);
+  overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; color: var(--text); }
+dialog.mday::backdrop { background: rgb(35 31 32 / .5); }
+.mday-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mday-head h2 { margin: 0; font-size: 22px; }
+.mday p { margin: 6px 0; }
+.mday-info { font-weight: 600; }
+.mday-note { background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 8px 12px; }
+.mday-amount { font-size: 18px; font-weight: 600; color: var(--accent-dark); }
+.mday-sec { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.mday-sec h3 { margin: 0; font-size: 18px; }
+.mday-sec .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.mday-range { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.mday [hidden] { display: none; }
+@media (max-width: 700px) {
+  dialog.mday { width: 100vw; max-width: none; margin: auto 0 0; border-radius: 16px 16px 0 0; }
+}
+
+/* ---------------------------------------------------------------- the farm's Milk page (Today, Customers, Bills, Settings) */
+.milk-tabs { margin-bottom: 14px; }
+.tabs.chips { margin: 4px 0 8px; }
+.tabs.chips a { border-radius: 99px; }
+@media (max-width: 700px) {  /* the tab pills scroll sideways rather than wrap onto three lines */
+  .milk-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .milk-tabs a { flex: none; }
+}
+.milk-top { font-size: 18px; padding: 12px 16px; }
+.other-day { margin: 0 0 8px; gap: 8px; align-items: flex-end; }
+.farm-totals { margin: 4px 0 10px; }
+.farm-tools { gap: 8px 16px; margin-bottom: 10px; align-items: flex-end; }
+.farm-tools .filters { margin: 0; gap: 8px; align-items: flex-end; }
+ul.plain { list-style: none; padding: 0; margin: 6px 0; }
+ul.plain li { padding: 4px 0; }
+.done { color: var(--good); font-weight: 600; }
+/* needs your answer */
+.answer-box { border-color: var(--warn); }
+.answer-box h2 { margin-top: 0; }
+.answer-list { list-style: none; padding: 0; margin: 0; }
+.answer-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--border); }
+.answer-list li:first-child { border-top: none; }
+.answer-what { flex: 1 1 320px; }
+.answer-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.answer-form input[type=text] { width: 200px; min-height: var(--tap); }
+/* the delivery list: an exception is marked in the row */
+tr.exception td { background: #ededed; }
+.mark-note { display: block; font-weight: 600; color: var(--danger); }
+.mark-note:empty { display: none; }
+.mark-box summary { list-style: none; cursor: pointer; }
+.mark-box summary::-webkit-details-marker { display: none; }
+.mark-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.mark-form .gave { display: inline-flex; align-items: center; gap: 6px; }
+.mark-form input[type=number] { width: 80px; }
+.farm-list td { vertical-align: top; }
+.farm-day [hidden], .farm-list [hidden], .sheet [hidden], .answer-box [hidden] { display: none; }  /* buttons are inline-flex */
+/* phones: each row of a farm table is a small card on two or more lines, never wider than the screen */
+@media (max-width: 700px) {
+  .farm-list thead { display: none; }
+  .farm-list, .farm-list tbody, .farm-list tfoot { display: block; }
+  .farm-list tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .farm-list td, .farm-list th { display: block; padding: 0; border: none; text-align: left; }
+  .farm-list .nr { display: none; }
+  .farm-list .fm-who { flex: 1 1 60%; order: 0; }
+  .farm-list td.n.litres, .farm-list td[data-cell="due"] { order: 1; margin-left: auto; text-align: right; font-size: 18px; }
+  .farm-list td:not(.fm-who):not(.litres):not([data-cell="due"]) { order: 2; }
+  .delivery-list .where, .delivery-list .bring, .delivery-list .mark-cell, .bills .acts { flex: 1 1 100%; }
+  .bills [data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 400; }
+  .farm-list.bills tfoot tr { border-top: 2px solid var(--text); border-bottom: none; }
+  .farm-list.bills tfoot th { border-top: none; }
+  .farm-list tfoot tr { font-weight: 650; }
+  .farm-list tr.exception { background: #ededed; border-radius: 8px; padding-left: 8px; padding-right: 8px; }
+  .farm-list tr.exception td { background: transparent; }
+  .answer-form input[type=text] { width: 100%; }
+}
+/* a customer's sheet: beside the table on a wide screen, the whole screen on a phone */
+dialog.sheet { margin: 0 0 0 auto; height: 100vh; height: 100dvh; max-height: none; width: min(520px, 100vw); max-width: none;
+  border: none; border-left: 1px solid var(--border); border-radius: 0; padding: 16px 20px; overflow: auto; color: var(--text); }
+dialog.sheet::backdrop { background: rgb(35 31 32 / .45); }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sheet-head h2 { margin: 0; font-size: 22px; }
+.sheet .milk-line, .sheet-inline .milk-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0; }
+.farm-cal { margin: 12px 0; }
+.farm-cal .mcal-nav h3 { margin: 0; text-align: center; flex: 1; }
+.cal-day-line { min-height: 1.5em; font-weight: 600; margin: 8px 0 0; }
+@media (max-width: 700px) { dialog.sheet { width: 100%; max-width: 100%; margin: 0; border-left: none; padding: 12px; } }
+/* Bills: a payment in the row */
+.pay-box summary { list-style: none; cursor: pointer; }
+.pay-box summary::-webkit-details-marker { display: none; }
+.pay-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 8px; }
+.pay-form input[type=number] { width: 130px; }
+@media (min-width: 701px) {  /* wide screens: the open form floats under its button instead of stretching the row */
+  .pay-box { position: relative; }
+  .pay-box[open] .pay-form { position: absolute; right: 0; z-index: 5; width: 320px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; box-shadow: 0 6px 24px rgb(0 0 0 / .15); }
+  .pay-box[open] .pay-form label { flex: 1 1 130px; }
+}
+@media (min-width: 701px) { .bills tfoot th { border-top: 2px solid var(--text); } }
+/* Settings: one card per milk with a big price box */
+.price-card h3 { margin: 0 0 4px; font-size: 22px; }
+.price-form { gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+input.big-input { font-size: 28px; font-weight: 650; width: 180px; min-height: 56px; }
+.price-history summary { cursor: pointer; font-weight: 600; color: var(--accent); min-height: var(--tap); display: flex; align-items: center; }
+/* the message after an inline button: bottom of the screen, gone after a few seconds */
+.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 40; max-width: min(560px, calc(100vw - 24px));
+  background: var(--text); color: #fff; padding: 12px 18px; border-radius: 10px; font-size: 17px; box-shadow: 0 4px 18px rgb(0 0 0 / .2); }
+.toast.bad { background: var(--danger); }
+@media print { .toast, dialog.sheet { display: none; } }

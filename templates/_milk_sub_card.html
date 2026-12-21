@@ -1,0 +1,49 @@
+{# One subscription with its terms, coming changes and pauses, and the forms to change it.
+   Needs: r (a row of _plan_rows with now_terms, coming, away), earliest (first day a change can start), admin,
+   back_url (optional),
+   and the macros imported as m. Used on My milk (customers) and on the admin's subscription page. #}
+{% set s = r.sub %}{% set back_to = back_url or request.full_path %}{# back_url: where the forms return (the admin's sheet) #}
+<div class="milk-terms">
+  <p class="milk-now">{{ m.terms(r.now_terms) }} · {{ _(s.slot) }}</p>
+  <p class="small">{{ s.address }}</p>
+  {% if s.start_date > today %}<p class="small">{{ _('First delivery day: {date}.', date=s.start_date|fdate('%a %d %b %Y')) }}</p>{% endif %}
+  {% for t in r.coming %}<p class="small"><span class="badge">{{ _('From {date}', date=t.effective_from|fdate('%d %b')) }}</span> {{ m.terms(t) }}</p>{% endfor %}
+  {% if s.end_date and s.end_date >= today %}<p class="small"><span class="badge bad">{{ _('Last delivery day: {date}.', date=s.end_date|fdate('%a %d %b %Y')) }}</span></p>{% endif %}
+  {% for p in r.away %}<div class="row milk-pause"><span class="badge warn">{{ _('Paused') }}</span>
+    <span>{{ p.from_date|fdate('%d %b') }} – {{ p.to_date|fdate('%d %b %Y') if p.to_date else _('until resumed') }}</span>
+    {% if (p.to_date is none or p.to_date >= earliest) %}<form method="post" action="{{ url_for('milk_pause_end', sid=s.id, pid=p.id, back=back_to) }}" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="ghost sm">{{ _('Remove pause') if p.from_date >= earliest else _('Resume from {date}', date=earliest|fdate('%d %b')) }}</button></form>{% endif %}</div>{% endfor %}
+</div>
+{% if not s.end_date or s.end_date >= earliest %}
+<div class="milk-forms no-print">
+<details><summary>{{ _('Change litres or how often') }}</summary>
+  <form method="post" action="{{ url_for('milk_change', sid=s.id, back=back_to) }}" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    {{ m.terms_fields(r.now_terms) }}
+    {% set from_min = [earliest, s.start_date]|max %}
+    <label>{{ _('From') }} <input type="date" name="from_date" min="{{ from_min }}" value="{{ from_min }}" required></label>
+    <div class="full actions"><button>{{ _('Save change') }}</button> <span class="small muted">{{ _('Days before stay as they were.') }}</span></div>
+  </form></details>
+<details><summary>{{ _('Delivery time and address') }}</summary>
+  <form method="post" action="{{ url_for('milk_details', sid=s.id, back=back_to) }}" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    {{ m.slot_field(s.slot) }}
+    <label class="full">{{ _('Delivery address') }} <textarea name="address" required>{{ s.address }}</textarea></label>
+    <div class="full actions"><button>{{ _('Save') }}</button></div>
+  </form></details>
+<details><summary>{{ _('Pause when away') }}</summary>
+  <form method="post" action="{{ url_for('milk_pause', sid=s.id, back=back_to) }}" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <label>{{ _('First day away') }} <input type="date" name="from_date" min="{{ earliest }}" value="{{ earliest }}" required></label>
+    <label>{{ _('Last day away') }} <input type="date" name="to_date" min="{{ earliest }}"{% if not admin %} required{% endif %}></label>
+    <div class="full actions"><button>{{ _('Pause') }}</button>{% if admin %} <span class="small muted">{{ _('Leave the last day blank to pause until resumed.') }}</span>{% endif %}</div>
+  </form></details>
+<details><summary>{{ _('Stop the milk') }}</summary>
+  <form method="post" action="{{ url_for('milk_stop', sid=s.id, back=back_to) }}" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    {% set stop_min = [earliest, s.start_date]|max %}
+    <label>{{ _('No milk from') }} <input type="date" name="from_date" min="{{ earliest }}" value="{{ stop_min }}" required></label>
+    <div class="full actions"><button class="danger">{{ _('Stop the milk') }}</button> <span class="small muted">{{ _('Your bills and payments are kept.') }}</span></div>
+  </form></details>
+</div>
+{% endif %}
