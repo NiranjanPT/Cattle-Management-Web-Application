@@ -23,11 +23,15 @@ DRY_COMPLETE_MONTHS = 7     # completely dry, stop milking (month 7 until calvin
 GESTATION_DAYS = {"Buffalo": 310}  # days from service to calving, by animal type ...
 DEFAULT_GESTATION_DAYS = 283       # ... and for every other type (about 9 months)
 MILKING_RECENT_DAYS = 7     # a cow is "milking" when she has milk recorded in the last 7 days (today included)
+CALF_MONTHS = 12            # a calf: born less than 12 months ago (or, without a birth date, of type Calf)
 
 # the quick filters of the cattle register, in the order shown (labels translated in i18n.MR).
 # The rules themselves are SQL, in app.py (_cattle_query); only active females who have calved can be
 # Milking or Dry, and a cow marked completely dry (dried_off_on) is not Milking until she calves again.
-STAGES = {"pregnant": "Pregnant", "milking": "Milking|cow","pregnant_milking": "Pregnant + Milking", "dry": "Dry"}
+# A heifer is an active female who is not a calf and has never calved; a calf is any active animal under CALF_MONTHS.
+# The stages overlap (a milking cow can be pregnant, so can a heifer) and males past calfhood are in none.
+STAGES = {"pregnant": "Pregnant", "milking": "Milking|cow", "pregnant_milking": "Pregnant + Milking", "dry": "Dry",
+          "heifer": "Heifers", "calf": "Calves"}
 
 # reminder kinds, and the text shown for each (translated in i18n.MR)
 HEAT, PREG_CHECK, DRY_START, DRY_FULL = "heat", "pregnancy", "dry_start", "dry_full"
@@ -47,6 +51,11 @@ def gestation_days(species):
 def milking_since(today):
     """The first day that counts as recent milk: MILKING_RECENT_DAYS days ending today."""
     return today - timedelta(days=MILKING_RECENT_DAYS - 1)
+
+
+def calf_since(today):
+    """Animals born on or after this day are calves."""
+    return add_months(today, -CALF_MONTHS)
 
 
 def add_months(d, n):

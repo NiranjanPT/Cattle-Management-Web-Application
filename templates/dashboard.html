@@ -19,6 +19,7 @@
       <a href="{{ url_for('cattle_export', status='') }}">{{ _('Cattle register') }}</a>
       {% for k, l in kinds %}<a href="{{ url_for('records_export', kind=k) }}">{{ _(l) }}</a>{% endfor %}
       {% if user.role == 'admin' %}<a href="{{ url_for('tasks_export', tab='all') }}">{{ _('Tasks') }}</a>{% endif %}</div></details>
+    {% if user.role == 'admin' %}<a class="btn sm ghost" href="{{ url_for('admin_analytics') }}" data-analytics-link>📈 {{ _('Analytics') }} ›</a>{% endif %}
   </div>
 </div>
 

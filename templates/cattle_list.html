@@ -5,7 +5,7 @@
   <a class="btn ghost" href="{{ url_for('import_page', kind='cattle') }}">⬆ {{ _('Import CSV') }}</a>
   <a class="btn ghost" href="{{ url_for('cattle_export', status=status, q=s or None, stage=stage, nakshatra=nk_arg) }}">⬇ {{ _('Export to Excel') }}</a>
   <a class="btn" href="{{ url_for('cattle_form') }}">+ {{ _('Add animal') }}</a></div></div>
-{# quick filters: a stage covers active females only, so its link leaves out ?status= (the default is Active) #}
+{# quick filters: a stage covers active animals only, so its link leaves out ?status= (the default is Active) #}
 <nav class="tabs no-print" aria-label="{{ _('Milk and pregnancy') }}">
   <a href="{{ url_for('cattle_list', status=status, q=s or None, nakshatra=nk_arg) }}" class="{{ 'on' if not stage }}"{% if not stage %} aria-current="page"{% endif %}>{{ _('All') }} ({{ everyone }})</a>
   {% for k, label in stages.items() %}<a href="{{ url_for('cattle_list', stage=k, q=s or None, nakshatra=nk_arg) }}" class="{{ 'on' if stage == k }}"{% if stage == k %} aria-current="page"{% endif %}>{{ _(label) }} ({{ counts[k] }})</a>{% endfor %}

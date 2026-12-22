@@ -1,0 +1,99 @@
+{% extends "base.html" %}{% block title %}{{ _('Analytics') }}{% endblock %}
+{% block body_class %}an-body{% endblock %}
+{% block head %}<script src="{{ url_for('static', filename='analytics.js') }}" defer></script>{% endblock %}
+{% macro tile(key, label) %}<a class="an-tile" data-kpi="{{ key }}" href="#"><span class="an-k">{{ label }}</span><span class="an-v an-skel" data-v></span><span class="an-s" data-s></span><span class="an-c" data-c></span><svg class="an-spark" data-spark viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true" focusable="false"></svg></a>{% endmacro %}
+{% block content %}
+{# The admin's Analytics: every number comes from one JSON request (/admin/analytics.json), drawn by
+   static/analytics.js. Texts the script needs are here, translated. Charts: Chart.js, loaded only on this page. #}
+{% set t = {
+  'error': _('The numbers could not be loaded. Check your connection and try again.'),
+  'charts_failed': _('Charts could not load. The numbers above are complete.'),
+  'no_sales': _('No sales yet'), 'no_milk': _('No milk recorded yet'), 'no_cattle': _('No cattle yet'),
+  'yesterday': _('yesterday: {x}'), 'prev': _('Before ({range}): {x}'), 'new': _('new'), 'no_change': _('no change'),
+  'milk': _('Milk'), 'shop': _('Shop'), 'produced': _('Produced'), 'sold': _('Sold'),
+  'surplus': _('Surplus (produced − sold)'),
+  'sales_sub': _('Milk {m} · Shop {s}'), 'billed': _('{x} billed'), 'customers_sub': _('+{n} new · −{s} stopped'),
+  'per_cow': _('{x} L per cow a day'), 'added': _('+{n} added in this period'),
+  'herd_sub': _('Milking {m} · Pregnant {p} · Dry {d} · Heifers {h} · Calves {c}'),
+  'stage_milking': _('Milking|cow'), 'stage_pregnant': _('Pregnant'), 'stage_dry': _('Dry'),
+  'stage_heifer': _('Heifers'), 'stage_calf': _('Calves'),
+  'att_calvings': _('Calvings due within 7 days'), 'att_heats': _('Heat watches due'),
+  'att_complaints': _('Open milk complaints'), 'att_preg_checks': _('Pregnancy checks due'),
+  'att_vaccines': _('Vaccinations due'), 'att_sick': _('Sick animals (last 14 days)'),
+  'att_unpaid': _('Bills unpaid over 30 days'),
+  'showing': _('Showing only: {name}'), 'unpriced': _('{n} deliveries have no milk price yet and count as ₹0.'),
+  'updated': _('Updated {time}'), 'custom_bad': _('Choose a start date and an end date.'),
+  'trend_label': _('Sales per period in rupees, milk and shop'),
+  'donut_label': _('Share of sales by product'), 'herd_label': _('Active cattle in each group'),
+  'gap_label': _('Litres of milk produced and sold'), 'chart': _('Chart {n} of {total}'),
+} %}
+<div class="an-page" id="an" data-url="{{ url_for('admin_analytics_json') }}" data-default="{{ default_period }}"
+     data-chartjs="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"
+     data-sri="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4">
+<script type="application/json" id="an-text">{{ t|tojson }}</script>
+
+<div class="an-bar">
+  <h1>{{ _('Analytics') }}</h1>
+  <div class="an-chips" role="group" aria-label="{{ _('Period') }}">
+    {% for k, l in [('today', 'Today'), ('7d', '7 days'), ('30d', '30 days'), ('month', 'This month'), ('fy', 'FY'), ('year', 'Year')] %}<button type="button" class="an-chip" data-period="{{ k }}" aria-pressed="false">{{ _(l) }}</button>{% endfor %}
+  </div>
+  <details class="an-custom">
+    <summary class="an-chip" data-period="custom">📅 <span data-range>{{ _('Dates') }}</span></summary>
+    <form class="an-custom-form" data-custom>
+      <label>{{ _('From') }} <input type="date" name="from" max="{{ today.isoformat() }}" required></label>
+      <label>{{ _('To') }} <input type="date" name="to" max="{{ today.isoformat() }}" required></label>
+      <button type="submit" class="sm">{{ _('Show') }}</button>
+    </form>
+  </details>
+  <span class="an-updated" data-updated aria-live="polite"></span>
+  <noscript><p class="flash error">{{ _('Analytics needs JavaScript to draw its numbers and charts.') }}</p></noscript>
+  <p class="flash error" data-error role="alert" hidden></p>
+</div>
+
+<nav class="an-tiles" aria-label="{{ _('Key figures') }}">
+  {{ tile('sales', _('Total sales')) }}
+  {{ tile('milk_sold', _('Milk sold')) }}
+  {{ tile('outstanding', _('Outstanding balance')) }}
+  {{ tile('customers', _('Milk customers')) }}
+  {{ tile('produced', _('Milk produced')) }}
+  {{ tile('herd', _('Herd')) }}
+</nav>
+
+<aside class="an-card an-side" aria-labelledby="an-att-title">
+  <h2 id="an-att-title">{{ _('Needs attention') }}</h2>
+  <ul class="an-att" data-attention><li class="an-skel an-skel-row"></li><li class="an-skel an-skel-row"></li><li class="an-skel an-skel-row"></li></ul>
+  <p class="an-clear" data-clear hidden>✓ {{ _('All clear: nothing needs attention.') }}</p>
+</aside>
+
+<div class="an-charts" data-charts>
+  <section class="an-card an-chart" aria-labelledby="an-trend-title">
+    <div class="an-head"><h2 id="an-trend-title">{{ _('Sales trend') }}</h2><button type="button" class="an-clear-filter sm ghost" data-clear-filter hidden>✕ <span data-showing></span></button></div>
+    <div class="an-canvas" data-wait><canvas data-chart="trend" role="img"></canvas><p class="an-empty" hidden>{{ _('No sales yet') }}</p></div>
+    <p class="an-note" data-unpriced hidden></p>
+  </section>
+  <section class="an-card an-chart" aria-labelledby="an-donut-title">
+    <div class="an-head"><h2 id="an-donut-title">{{ _('Sales by product') }}</h2></div>
+    <div class="an-donut">
+      <div class="an-canvas" data-wait><canvas data-chart="donut" role="img"></canvas><p class="an-empty" hidden>{{ _('No sales yet') }}</p></div>
+      <ul class="an-legend" data-legend aria-label="{{ _('Choose a product to filter the sales trend and top customers') }}"></ul>
+    </div>
+  </section>
+  <section class="an-card an-chart" aria-labelledby="an-herd-title">
+    <div class="an-head"><h2 id="an-herd-title">{{ _('Herd by stage') }}</h2>
+      <span class="an-toggle" role="group" aria-label="{{ _('Show the herd') }}"><button type="button" class="sm ghost" data-herd="stage" aria-pressed="true">{{ _('By stage') }}</button><button type="button" class="sm ghost" data-herd="breed" aria-pressed="false">{{ _('By breed') }}</button></span></div>
+    <div class="an-canvas" data-wait><canvas data-chart="herd" role="img"></canvas><p class="an-empty" hidden>{{ _('No cattle yet') }}</p></div>
+    <p class="an-note">{{ _('An animal can be in more than one group.') }}</p>
+  </section>
+  <section class="an-card an-chart" aria-labelledby="an-gap-title">
+    <div class="an-head"><h2 id="an-gap-title">{{ _('Milk produced vs sold') }}</h2></div>
+    <div class="an-canvas" data-wait><canvas data-chart="gap" role="img"></canvas><p class="an-empty" hidden>{{ _('No milk recorded yet') }}</p></div>
+  </section>
+</div>
+<div class="an-dots" data-dots aria-hidden="true"></div>
+
+<div class="an-tops">
+  <section class="an-top" aria-labelledby="an-topc-title"><h2 id="an-topc-title">{{ _('Top 5 customers') }}</h2><ol data-top="customers"></ol></section>
+  <section class="an-top" aria-labelledby="an-topw-title"><h2 id="an-topw-title">{{ _('Top 5 cows by milk') }}</h2><ol data-top="cows"></ol></section>
+</div>
+</div>
+{% endblock %}

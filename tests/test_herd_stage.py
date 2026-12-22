@@ -1,4 +1,4 @@
-"""Quick filters of the cattle register: All, Pregnant, Milking, Pregnant + Milking, Dry (?stage=)."""
+"""Quick filters of the cattle register: All, Pregnant, Milking, Pregnant + Milking, Dry, Heifers, Calves (?stage=)."""
 import io
 import re
 from datetime import date, timedelta
@@ -58,14 +58,22 @@ def herd(fresh_db):
         serve(cid, day(60))
         milk(cid, 0)
         milk(animal("BULL", sex="Male"), 0)
+        # a calf: born within breeding.CALF_MONTHS; a heifer is a female who is neither a calf nor has calved
+        ids["CALF-NEW"] = a.ex("INSERT INTO cattle (tag_no, name, species, breed, sex, dob)"
+                               " VALUES ('CALF-NEW', 'Nandini', 'Calf', 'Sahiwal', 'Female', %s)", (day(30),))
+        a.ex("INSERT INTO cattle (tag_no, name, species, breed, sex, dob)"
+             " VALUES ('TYPED-CALF', 'Tara', 'Calf', 'Sahiwal', 'Female', %s)", (day(800),))  # typed Calf, but 2 years old
     return ids
 
 
-ACTIVE = {"PREG-H", "PM", "CALF-PM", "MILK", "EDGE-6", "OLD-7", "DRYP", "CALVED-AGAIN", "HEIFER-MILK", "BULL"}
+ACTIVE = {"PREG-H", "PM", "CALF-PM", "MILK", "EDGE-6", "OLD-7", "DRYP", "CALVED-AGAIN", "HEIFER-MILK", "BULL",
+          "CALF-NEW", "TYPED-CALF"}
 EXPECTED = {"pregnant": {"PREG-H", "PM", "DRYP"},
             "milking": {"PM", "MILK", "EDGE-6", "CALVED-AGAIN"},
             "pregnant_milking": {"PM"},
-            "dry": {"OLD-7", "DRYP"}}
+            "dry": {"OLD-7", "DRYP"},
+            "heifer": {"PREG-H", "HEIFER-MILK", "TYPED-CALF"},
+            "calf": {"CALF-NEW"}}
 
 
 def page(b, url):
@@ -158,6 +166,7 @@ def test_marathi_chips(fresh_db, herd):
     html = page(b, "/cattle")
     assert ">गाभण (3)</a>" in html and ">दुभती (4)</a>" in html and ">गाभण + दुभती (1)</a>" in html
     assert ">आटलेली (2)</a>" in html and '<span class="badge ok">दुभती</span>' in html
+    assert ">कालवडी (3)</a>" in html and ">वासरे (1)</a>" in html
 
 
 def test_milking_cow_and_milking_task_differ():

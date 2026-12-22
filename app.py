@@ -1,5 +1,6 @@
 """VrushaA2 Dairy Tech: the company website and a cattle management web application (Flask + PostgreSQL)."""
 import atexit
+import copy
 import io
 import os
 import re
@@ -24,7 +25,7 @@ from werkzeug.utils import secure_filename
 
 import i18n
 import panchang
-from services import breeding, bulk_io
+from services import analytics, breeding, bulk_io
 from services import milk as msub
 from services import nakshatra as nak
 from services import tasks as taskflow
@@ -286,7 +287,7 @@ def inject():
 
 SITE_PAGES = {"site_about": "About us", "site_nakshatra": "Nakshatra cattle", "site_products": "Products",
               "site_order": "How to order", "site_contact": "Contact"}
-TOP_PAGES = {"index", "website", "login", "dashboard"}  # no Back button on these
+TOP_PAGES = {"index", "website", "login", "dashboard", "admin_analytics"}  # no Back button on these
 
 
 def _home_of(user):
@@ -344,7 +345,8 @@ def _page_label(ep, args):
     if ep == "cattle_profile":
         c = q("SELECT tag_no FROM cattle WHERE id=%s", (args["cid"],), one=True)
         return c["tag_no"] if c else tr("Animal")
-    return tr({"index": "Home", "website": "Home", "dashboard": "Dashboard", "cattle_list": "Cattle", "tasks": "Tasks",
+    return tr({"index": "Home", "website": "Home", "dashboard": "Dashboard", "admin_analytics": "Analytics",
+               "cattle_list": "Cattle", "tasks": "Tasks",
                "products": "Products and stock", "manage_orders": "Customer orders", "users": "Users",
                "calendar": "Calendar", "shop": "Shop", "my_orders": "My orders", "login": "Log in",
                "import_page": "Import from a file", "milk_my": "My milk", "milk_bill": "My bill",
@@ -838,7 +840,8 @@ def _cattle_filters():
 
 # the WHERE condition of each quick filter (breeding.STAGES), on the flags _cattle_query works out
 _STAGE_SQL = {"pregnant": "f.is_pregnant", "milking": "f.is_milking",
-              "pregnant_milking": "f.is_pregnant AND f.is_milking", "dry": "f.is_dry"}
+              "pregnant_milking": "f.is_pregnant AND f.is_milking", "dry": "f.is_dry",
+              "heifer": "f.is_heifer", "calf": "f.is_calf"}
 
 # Each animal's flags, all false unless she is an active female:
 #   is_pregnant: her latest breeding record is Confirmed and has no calving yet
@@ -846,8 +849,10 @@ _STAGE_SQL = {"pregnant": "f.is_pregnant", "milking": "f.is_milking",
 #                recorded since breeding.milking_since(today), and her latest record is not marked completely
 #                dry (a calving on that same record ends the dry period)
 #   is_dry:      she has calved and is not milking
+#   is_calf:     any active animal born since breeding.calf_since(today), or with no birth date and of type Calf
+#   is_heifer:   an active female who is not a calf and has never calved
 _CATTLE_SQL = (
-    "SELECT c.*, d.tag_no AS dam_tag, f.is_pregnant, f.is_milking, f.is_dry FROM cattle c"
+    "SELECT c.*, d.tag_no AS dam_tag, f.is_pregnant, f.is_milking, f.is_dry, f.is_heifer, f.is_calf FROM cattle c"
     " LEFT JOIN cattle d ON d.id=c.dam_id"
     " LEFT JOIN LATERAL (SELECT b.pregnancy, b.actual_calving, b.dried_off_on FROM breedings b"
     "  WHERE b.cattle_id=c.id ORDER BY b.date DESC, b.id DESC LIMIT 1) lb ON TRUE"
@@ -856,16 +861,18 @@ _CATTLE_SQL = (
     "  (EXISTS (SELECT 1 FROM breedings x WHERE x.cattle_id=c.id AND x.actual_calving IS NOT NULL)"
     "   OR EXISTS (SELECT 1 FROM cattle k WHERE k.dam_id=c.id)) AS calved,"
     "  (EXISTS (SELECT 1 FROM milk_records m WHERE m.cattle_id=c.id AND m.date>=%s)"
-    "   AND NOT COALESCE(lb.dried_off_on IS NOT NULL AND lb.actual_calving IS NULL, FALSE)) AS milked) h"
+    "   AND NOT COALESCE(lb.dried_off_on IS NOT NULL AND lb.actual_calving IS NULL, FALSE)) AS milked,"
+    "  COALESCE(c.dob >= %s OR (c.dob IS NULL AND c.species='Calf'), FALSE) AS young) h"
     " CROSS JOIN LATERAL (SELECT h.herd AND h.pregnant AS is_pregnant, h.herd AND h.calved AND h.milked AS is_milking,"
-    "  h.herd AND h.calved AND NOT h.milked AS is_dry) f"
+    "  h.herd AND h.calved AND NOT h.milked AS is_dry, c.status='Active' AND h.young AS is_calf,"
+    "  h.herd AND NOT h.young AND NOT h.calved AS is_heifer) f"
     " WHERE TRUE")
 
 
 def _cattle_query(status, s, stage=None, nakshatra=None):
     """The register with its filters (the page and its Excel export), with each mother's tag and the
     is_pregnant / is_milking / is_dry flags of the quick filters (India time)."""
-    sql, args = _CATTLE_SQL, [breeding.milking_since(farm_today())]
+    sql, args = _CATTLE_SQL, [breeding.milking_since(farm_today()), breeding.calf_since(farm_today())]
     if status:
         sql += " AND c.status=%s"
         args.append(status)
@@ -3508,6 +3515,83 @@ def dashboard():
                            task_rows=task_rows, breeding_rows=breeding_reminders(t),
                            wheel=nakshatra_wheel(nk_counts, lambda k: url_for("cattle_list", nakshatra=k)),
                            nk_with=len(nk_counts), nk_missing=nk_missing)
+
+
+# ---------------------------------------------------------------- analytics (the admin: sales and cattle, one screen)
+# The numbers are worked out in services/analytics.py, one JSON for the whole page; money from the bills' own
+# functions, so the totals match the Bills tab. Kept 60 seconds per period (analytics.cached).
+
+@app.route("/admin/analytics")
+@login_required("admin")
+def admin_analytics():
+    return render_template("analytics.html", default_period=analytics.DEFAULT_PERIOD)
+
+
+def _analytics_report(p, today):
+    settle_deliveries(today)  # as the Bills tab does: days nobody marked are billed first
+    due = lambda rows: sum((r["due"] for r in rows), Decimal(0))  # noqa: E731
+    sql, args = _cattle_query("Active", "")
+    return analytics.report(
+        q, p, cattle_sql=sql, cattle_args=args, today=today,
+        outstanding_now=due(_bill_summary(p["start"], p["end"])),
+        reminder_kinds=[r["kind"] for r in breeding_reminders(today)],
+        unpaid=analytics.unpaid_from_bills(_bill_summary(today - timedelta(days=analytics.UNPAID_DAYS), today)),
+        vacc_due_by=today + timedelta(days=VACC_DUE_SOON_DAYS), vacc_given_later=_VACC_GIVEN_LATER)
+
+
+def _analytics_links(data, p, today):
+    """The cached report in the visitor's language, with the address each tile, bar, row and name opens."""
+    data = copy.deepcopy(data)
+    start, end = p["start"], p["end"]
+    month = end.strftime("%Y-%m")
+    fmt = {"day": "%d %b", "week": "%d %b", "month": "%b %Y"}[p["bucket"]]
+    data["labels"] = [fdate(date.fromisoformat(b[0]), fmt) for b in data["buckets"]]
+    data["range_text"] = tr("{start} to {end}", start=fdate(start), end=fdate(end))
+    data["prev_text"] = tr("{start} to {end}", start=fdate(p["prev_start"]), end=fdate(p["prev_end"]))
+    bills = url_for("farm_milk_bills", month=month)
+    links = {"sales": bills, "milk_sold": bills, "outstanding": bills,
+             "customers": url_for("farm_milk_customers", status="Active"),
+             "produced": url_for("records", kind="milk", **{"from": start.isoformat(), "to": end.isoformat()}),
+             "herd": url_for("cattle_list")}
+    for k, href in links.items():
+        data["kpis"][k]["href"] = href
+    for sl in data["charts"]["slices"]:
+        sl["label"] = data_text(sl["label"]) if sl["kind"] == "milk" else tr(sl["label"])
+    for b in data["charts"]["herd"]["breeds"]:
+        b["breed"] = data_text(b["breed"])
+    data["charts"]["herd"]["links"] = {k: url_for("cattle_list", stage=k) for k in analytics.STAGE_KEYS}
+    for rows in [data["top"]["customers"], *data["top"]["by_slice"].values()]:
+        for c in rows:
+            c["href"] = (url_for("milk_bill_admin", uid=c["uid"], month=month) if c["milk"]
+                         else url_for("manage_orders", q=c["name"]))
+            c["name"] = data_text(c["name"])
+    for c in data["top"]["cows"]:
+        c["href"] = url_for("cattle_profile", cid=c["id"])
+        c["name"] = data_text(c["name"]) if c["name"] else ""
+    where = {"calvings": url_for("cattle_list", stage="pregnant"), "heats": url_for("dashboard") + "#breeding-title",
+             "complaints": url_for("farm_milk"), "preg_checks": url_for("dashboard") + "#breeding-title",
+             "vaccines": url_for("dashboard") + "#upcoming-title",
+             "sick": url_for("records", kind="health",
+                             **{"from": (today - timedelta(days=analytics.SICK_DAYS - 1)).isoformat()}),
+             "unpaid": url_for("farm_milk_bills")}
+    for a in data["attention"]:
+        a["href"] = where[a["key"]]
+        if "amount" in a:
+            a["amount_fmt"] = analytics.inr(a["amount"])
+    return data
+
+
+@app.route("/admin/analytics.json")
+@login_required("admin")
+def admin_analytics_json():
+    """Every number of the Analytics page for ?period= (a chip) or ?period=custom&from=&to=, in one answer."""
+    today, began = farm_today(), time.perf_counter()
+    p = analytics.period(request.args.get("period"), today, parse_date(request.args.get("from")),
+                         parse_date(request.args.get("to")))
+    data, hit = analytics.cached((p["key"], p["start"], p["end"], today), lambda: _analytics_report(p, today))
+    data = _analytics_links(data, p, today)
+    data.update(cached=hit, ms=round((time.perf_counter() - began) * 1000))
+    return data
 
 
 @app.errorhandler(403)

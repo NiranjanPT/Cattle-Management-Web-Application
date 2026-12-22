@@ -29,6 +29,7 @@
     {% set rec_on = ep in ('records', 'record_form') or (ep == 'import_page' and (page_kind or 'cattle') != 'cattle') %}
     {% set shop_on = ep in ('shop', 'cart', 'products', 'product_form') %}
     {{ navlink(url_for('dashboard'), _('Dashboard'), ep == 'dashboard') }}
+    {% if user.role == 'admin' %}{{ navlink(url_for('admin_analytics'), _('Analytics'), ep == 'admin_analytics') }}{% endif %}
     {{ navlink(url_for('cattle_list'), _('Cattle'), ep.startswith('cattle') or (ep == 'import_page' and not rec_on)) }}
     <details class="menu"><summary class="{{ 'on' if rec_on }}">{{ _('Records') }} <span aria-hidden="true">▾</span></summary><div class="menu-items">
       {% for k, l in [('health', 'Health'), ('vaccinations', 'Vaccinations'), ('feeding', 'Feeding'), ('breeding', 'Breeding'), ('milk', 'Milk production')] %}
