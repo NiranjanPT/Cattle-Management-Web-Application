@@ -4,7 +4,7 @@
 {% macro opts(values, current) %}{% for s in values %}<option value="{{ s }}" {{ 'selected' if current == s }}>{{ _(s) }}</option>{% endfor %}{% endmacro %}
 {% block content %}
 <h1>{{ _('Edit {tag}', tag=c.tag_no) if c else _('Add animal') }}</h1>
-<div class="card"><form method="post" enctype="multipart/form-data" class="stack" data-once>
+<div class="card"><form method="post" enctype="multipart/form-data" class="stack long" data-once>
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   <label>{{ _('Tag number') }} * <input name="tag_no" value="{{ v('tag_no') }}" required{{ fx.inv('tag_no') }}>{{ fx.err('tag_no') }}</label>
   <label>{{ _('Name') }} <input name="name" value="{{ v('name') }}"{{ fx.inv('name') }}>{{ fx.err('name') }}</label>
@@ -14,12 +14,12 @@
   <label>{{ _('Date of birth') }} <input type="date" name="dob" value="{{ v('dob') }}"{{ fx.inv('dob') }}>{{ fx.err('dob') }}</label>
   {# app.js picks the birth date's nakshatra (the moon at 6:00 AM IST) when the date changes; a choice made by hand stays #}
   {% set auto = nakshatra_calc and form.get('nakshatra') == nakshatra_calc %}
-  <label>{{ _('Nakshatra') }} <select name="nakshatra" data-nakshatra-url="{{ url_for('nakshatra_for') }}" data-calc="{{ nakshatra_calc }}" data-note="nak-auto" aria-describedby="nak-auto nak-hint"{{ fx.inv('nakshatra') }}>
+  <label>{{ _('Nakshatra') }} <select name="nakshatra" data-nakshatra-url="{{ url_for('nakshatra_for') }}" data-calc="{{ nakshatra_calc }}" data-note="nak-auto"{{ fx.inv('nakshatra', 'nak-auto nak-hint') }}>
     <option value="">{{ _('Not known') }}</option>
     {% for n in NAKSHATRAS %}<option value="{{ n.key }}" {{ 'selected' if form.get('nakshatra') == n.key }}>{{ n.mr if lang == 'mr' else n.en }}</option>{% endfor %}
   </select>
     <span id="nak-auto" class="small nak-auto" role="status"{% if not auto %} hidden{% endif %}>✓ {{ _('Calculated from birth date, change if needed.') }}</span>
-    <span id="nak-hint" class="small muted">{{ _('Left blank, it is worked out from the date of birth.') }}</span>{{ fx.err('nakshatra') }}</label>
+    {{ fx.hint(_('Left blank, it is worked out from the date of birth.'), 'nak-hint') }}{{ fx.err('nakshatra') }}</label>
   <label>{{ _('Colour / markings') }} <input name="color" value="{{ v('color') }}"{{ fx.inv('color') }}>{{ fx.err('color') }}</label>
   <label>{{ _('Weight (kg)') }} <input type="number" step="0.1" name="weight_kg" value="{{ v('weight_kg') }}"{{ fx.inv('weight_kg') }}>{{ fx.err('weight_kg') }}</label>
   <label>{{ _('Source') }} <select name="source"{{ fx.inv('source') }}>{{ opts(['Born on farm', 'Purchased', 'Donated'], form.get('source')) }}</select>{{ fx.err('source') }}</label>

@@ -20,7 +20,7 @@
 {% for u in users %}
 <tr><td>{{ u.full_name|dn }}</td><td>{{ u.username }}</td><td>{{ _(u.role|title) }}</td>
 <td>{% if u.city %}<a href="{{ url_for('users', role=role or None, city=u.city) }}" title="{{ _('Everyone in {city}', city=u.city|dn) }}">{{ u.city|dn }}</a>{% endif %}</td>
-<td class="nw">{{ u.pincode or '' }}</td><td>{{ u.phone or '' }}</td>
+<td class="nw">{{ u.pincode or '' }}</td><td class="nw">{{ u.phone or '' }}</td>
 <td>{{ u.email or '' }}</td><td>{% if u.active %}<span class="badge ok">{{ _('Active') }}</span>{% else %}<span class="badge bad">{{ _('Disabled') }}</span>{% endif %}</td>
 <td>{{ u.created_at|dt('%d %b %Y') }}</td>
 <td class="acts no-print"><a href="{{ url_for('user_form', uid=u.id) }}" aria-label="{{ _('Edit') }} {{ u.full_name|dn }}">{{ _('Edit') }}</a>

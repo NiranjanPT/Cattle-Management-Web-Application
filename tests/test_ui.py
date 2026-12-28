@@ -235,7 +235,8 @@ def test_every_field_is_labelled_and_every_image_has_alt_text(fresh_db, place):
          "rid": {k: r["id"] for k, r in rid.items() if r}}
     urls = [u for u in farm_pages(f) if "export" not in u and "template" not in u and "/admin/products/0" not in u]
     urls += ["/home", "/about", "/products", "/how-to-order", "/contact", "/shop", "/cart", "/orders", "/profile",
-             "/calendar", "/calendar/nakshatras", "/admin/users", "/admin/users/new", f"/admin/users/{place['staff']}/edit"]
+             "/calendar", "/calendar/nakshatras", "/admin/users", "/admin/users/new", f"/admin/users/{place['staff']}/edit",
+             "/tasks/new", f"/orders/{place['order']}"]
     problems = {}
     for url in urls:
         r = admin.get(url)
@@ -295,6 +296,75 @@ def test_a_wide_table_never_makes_the_page_scroll_sideways():
     a phone scrolls the whole page sideways (My bill, Customer orders, an order)."""
     assert "position: relative" in _css_rule(".table-wrap")
     assert "top: 0" in _css_rule(".sr-only") and "left: 0" in _css_rule(".sr-only")
+
+
+def _template(name):
+    return open(os.path.join(ROOT, "templates", name), encoding="utf-8").read()
+
+
+def test_only_the_animal_form_keeps_its_save_bar_in_view():
+    """Every other form's Save bar is a normal last row, so it never covers a field; the animal form's page keeps
+    room for the bar and for the menu, so a field reached with Tab or Shift+Tab is never under them."""
+    import glob
+    long_forms = [os.path.basename(p) for p in glob.glob(os.path.join(ROOT, "templates", "*.html"))
+                  if re.search(r'class="[^"]*\bstack\b[^"]*\blong\b', open(p, encoding="utf-8").read())]
+    assert long_forms == ["cattle_form.html"]
+    assert "sticky" not in _css_rule(".stack > .actions.full") and "sticky" in _css_rule(".stack.long > .actions.full")
+    assert "scroll-padding-bottom" in _css_rule("html:has(.stack.long)")
+    assert "scroll-padding-top" in _css_rule(".table-wrap.scroll")
+    css = open(os.path.join(ROOT, "static", "style.css"), encoding="utf-8").read()
+    assert re.search(r"@media print \{.*?\.stack\.long > \.actions\.full \{ position: static; \}", css, re.S)
+
+
+def test_forms_fill_their_card_and_long_texts_use_the_whole_row():
+    import glob
+    assert "max-width" not in _css_rule(".stack")
+    css = open(os.path.join(ROOT, "static", "style.css"), encoding="utf-8").read()
+    assert "@media (min-width: 900px) { .stack { --cols: 2; } }" in css
+    assert "@media (min-width: 1500px) { .stack:not(.two) { --cols: 3; } }" in css
+    for path in glob.glob(os.path.join(ROOT, "templates", "*.html")):
+        page = open(path, encoding="utf-8").read()
+        for form in re.findall(r'<(?:form|div)\b[^>]*class="[^"]*\bstack\b.*?</(?:form|div)>', page, re.S):
+            for label in re.findall(r"<label\b[^>]*>(?:(?!</label>).)*<textarea", form, re.S):
+                assert re.match(r'<label class="(?:full|\{\{ \'full\' if type == \'textarea\')', label), (path, label[:80])
+
+
+def test_a_hidden_part_of_a_form_is_hidden_but_never_one_with_a_problem():
+    """Labels and groups are flex boxes, which beat the browser's own [hidden] rule: Whole herd left the animals
+    list in view, and Daily milk the weekdays."""
+    assert "display: none" in _css_rule('.stack [hidden]:not(:has([aria-invalid="true"], .field-error))')
+
+
+def test_task_form_hints_are_under_their_boxes(fresh_db, place):
+    b = login(fresh_db, "admin", "admin123")
+    page = text(b.get("/tasks/new"))
+    for name, hint in [("item", "(vaccine, feed, treatment...)"), ("title", "(blank = made from what and item)"),
+                       ("cattle_id", "(hold Ctrl or ⌘ to pick several; none = not about particular animals)")]:
+        assert page.index(f'name="{name}"') < page.index(hint), name
+    assert re.search(r'<label class="full check"><input type="checkbox" name="all_animals"', page)
+    page = text(b.get("/records/health/new"))
+    assert page.index('name="cattle_id"') < page.index("(hold Ctrl or ⌘ to pick several for a group entry)")
+
+
+def test_a_task_with_many_animals_shows_how_many(fresh_db, place):
+    a = fresh_db
+    with a.app.app_context():
+        cows = [r["id"] for r in a.q("SELECT id FROM cattle ORDER BY tag_no LIMIT 5")]
+        for title, n in [("Three animals", 3), ("Five animals", 5)]:
+            tid = a.ex("INSERT INTO tasks (title, kind, due_date) VALUES (%s, 'other', %s)", (title, farm_today()))
+            for c in cows[:n]:
+                a.get_db().execute("INSERT INTO task_animals (task_id, cattle_id) VALUES (%s, %s)", (tid, c))
+    b = login(a, "admin", "admin123")
+
+    def cell(title):
+        return re.search(rf"<b>{title}</b>.*?</td>.*?(<td.*?</td>)", text(b.get("/tasks?tab=all")), re.S)[1]
+
+    three = cell("Three animals")
+    assert three.startswith('<td title="A-000, B-001, B-002">') and re.sub(r"<[^>]+>", "", three).strip() == "A-000, B-001, B-002"
+    assert cell("Five animals") == '<td title="A-000, B-001, B-002, B-003, B-004">5 animals</td>'
+    assert "B-004" in text(b.get(f"/tasks/{tid}"))  # the task's page still names them all
+    b.get("/lang/mr")
+    assert "5 जनावरे" in cell("Five animals")
 
 
 def test_breeding_reminder_buttons_wrap_inside_their_card():

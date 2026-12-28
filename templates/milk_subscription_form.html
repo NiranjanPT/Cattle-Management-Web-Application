@@ -5,7 +5,7 @@
 {% if not products %}<div class="card"><p>{{ _('Add your milk (Cow A2, Buffalo...) as products in the Milk category first.') }} <a href="{{ url_for('product_form') }}">{{ _('Add product') }}</a></p></div>
 {% elif not customers %}<div class="card"><p class="muted">{{ _('No customer accounts yet. Customers sign up on the website.') }}</p></div>
 {% else %}
-<form method="post" class="card stack">
+<form method="post" class="card stack two">
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   {% set chosen = (form.get('customer_id') or pre_customer or 0)|int %}
   <label>{{ _('Customer') }} <select name="customer_id" required><option value="">{{ _('Choose') }}</option>{% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if chosen == c.id }}>{{ c.full_name|dn }} ({{ c.username }}){% if c.city %}, {{ c.city|dn }}{% endif %}</option>{% endfor %}</select></label>

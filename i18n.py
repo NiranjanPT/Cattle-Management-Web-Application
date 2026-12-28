@@ -685,6 +685,7 @@ MR = {
     "{n} ready to import": "{n} आयातीसाठी तयार",
     "{n} with problems, will be skipped": "{n} मध्ये त्रुटी, वगळल्या जातील",
     "Columns not used": "न वापरलेले स्तंभ",
+    "Columns with nothing filled in": "काहीही न भरलेले स्तंभ",
     "Showing {shown} of {n} rows, including every row with a problem. All rows have been checked.": "{n} पैकी {shown} ओळी दाखवल्या आहेत, त्रुटी असलेल्या सर्व ओळींसह. सर्व ओळी तपासल्या आहेत.",
     "Nothing has been saved yet.": "अजून काहीही जतन केलेले नाही.",
     "Confirm import": "आयात निश्चित करा",

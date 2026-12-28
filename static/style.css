@@ -17,6 +17,11 @@
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+/* a field reached with Tab, or a # link, stops below the sticky menu (on phones the menu does not stick) and above
+   the Save bar of a long form */
+@media (min-width: 701px) { html { scroll-padding-top: 80px; } }
+@media (min-width: 1101px) { html { scroll-padding-top: 130px; } }
+html:has(.stack.long) { scroll-padding-bottom: 150px; }  /* the bar, and a whole Notes box: the browser scrolls only to its first line */
 body { margin: 0; font: 17px/1.6 "Mukta", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", sans-serif;
   background: var(--bg); color: var(--text); }
 a { color: var(--accent); }
@@ -73,6 +78,7 @@ nav.main a.on, .menu summary.on { box-shadow: inset 0 -3px 0 var(--accent); font
 main { max-width: var(--page); margin: 0 auto; padding: 18px 24px 60px; }
 h1 { font-size: 28px; line-height: 1.3; margin: 4px 0 16px; }
 h2 { font-size: 21px; line-height: 1.3; margin: 0 0 12px; }
+h1, h2, .crumbs [aria-current] { overflow-wrap: anywhere; }  /* a very long name wraps, it never widens the page */
 .page-head { margin-bottom: 14px; }
 .page-head h1 { margin: 0; }
 /* "← Back" and the breadcrumbs, above the title */
@@ -113,7 +119,7 @@ h2 { font-size: 21px; line-height: 1.3; margin: 0 0 12px; }
 .dash-page h2 { font-size: 17px; }
 .dash-page .card { padding: 12px 14px; }
 .dash-page .card-head { margin-bottom: 4px; }
-.dash-page th, .dash-page td, .dash-page table.compact td { padding: 4px 6px; }
+.dash-page th, .dash-page td, .dash-page table.compact td { padding-inline: 6px; }
 .dash-page .small, .dash-page .badge, .dash-page .view-all, .dash-page th, .dash-page .btn.sm, .dash-page button.sm,
 .dash-page .menu-note { font-size: 13.5px; }
 .dash-page p { margin: 4px 0; }
@@ -145,23 +151,34 @@ a.tile:hover { border-color: var(--accent); color: var(--text); }
 .page-head .quick { margin-bottom: 0; }
 
 /* ---------------------------------------------------------------- tables */
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+table { --row-gap: 0px; width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+table.compact:has(td button, td .btn) { --row-gap: 3px; }  /* a little air between a button and the lines of its row */
+/* Every cell starts at the top. The space above its first line is worked out from the tap size, so a line of text, a
+   link and a button in one row all sit at the same height, also when a link or a text wraps. A row with one line is
+   as tall as a tap target. (9px: browsers without the lh unit) */
+th, td { text-align: left; padding: 9px 10px; padding-block: calc((var(--tap) - 1lh) / 2 + var(--row-gap)); border-bottom: 1px solid var(--border); vertical-align: top; }
 th { font-size: 16px; color: var(--muted); font-weight: 600; background: var(--surface-2); }
 td.n, th.n { text-align: right; }
-table.compact td { padding: 6px 8px; }
+table.compact td { padding-inline: 8px; }
 /* position: relative keeps a hidden heading (.sr-only, .when-text) inside the box that scrolls, so a wide table never
    makes the whole page scroll sideways on a phone */
 .table-wrap { overflow-x: auto; position: relative; }
 /* lists scroll inside their card, with the heading row kept in view */
-.table-wrap.scroll { max-height: min(72vh, 1400px); overflow: auto; padding: 0; }
+.table-wrap.scroll { max-height: min(72vh, 1400px); overflow: auto; padding: 0; scroll-padding-top: 80px; }
 .table-wrap.scroll th { position: sticky; top: 0; z-index: 1; box-shadow: inset 0 -1px 0 var(--border); }
 td.acts, td.acts form { white-space: nowrap; }
 td.acts form { display: inline; }
-td a:not(.btn) { display: inline-flex; align-items: center; min-height: var(--tap); white-space: nowrap; }
-td.acts a:not(.btn) { padding: 0 6px; }
-td:has(> a:not(.btn)), td:has(> .btn), td:has(> form) { padding-top: 0; padding-bottom: 0; vertical-align: middle; }
-.nw, td:first-child { white-space: nowrap; }
+/* a link in a cell may wrap; it takes the room of its text only, while its tap area stays full size */
+td a:not(.btn) { display: inline-block; padding-block: calc((var(--tap) - 1lh) / 2); margin-block: calc((1lh - var(--tap)) / 2); }
+td.acts a:not(.btn) { padding-inline: 6px; }
+/* an animal's tag number stays in one piece (GIR-001), unless it is longer than 16 characters */
+td a[href^="/cattle/"], .tag-no { display: inline-block; width: max-content; max-width: 16ch; overflow-wrap: anywhere; }
+.events td a[href^="/cattle/"] { max-width: 11ch; }  /* three narrow cards side by side */
+td:has(> .btn), td:has(> form), td:has(> details) { padding-block: var(--row-gap); }
+td:has(> details) > .mark-note { padding-top: calc((var(--tap) - 1lh) / 2); }
+.nw { white-space: nowrap; }
+td.task-what { min-width: 220px; }  /* a wrapped title keeps a readable width; a narrow list scrolls sideways */
+@media screen and (min-width: 701px) and (max-width: 1100px) { td.task-what { min-width: 0; } }  /* tablets: Edit stays in view */
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin: -4px 0 16px; }
 .pager ul { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0; padding: 0; }
 .pager a, .pager .gap { display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); min-height: var(--tap);
@@ -171,34 +188,45 @@ td:has(> a:not(.btn)), td:has(> .btn), td:has(> form) { padding-top: 0; padding-
 .pager a.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 
 /* ---------------------------------------------------------------- forms */
-/* two columns on wide screens, one on phones; Save and Cancel stay in view at the bottom while the form scrolls */
-form.stack, .stack { display: grid; gap: 14px 20px; grid-template-columns: minmax(0, 1fr); max-width: 1100px; }
-@media (min-width: 900px) { form.stack, .stack { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Every form fills its card: one column on phones, two from 900 px, three from 1500 px. A narrow place (login, a side
+   sheet, half a card) has fewer by itself, as a column is never under 270 px. `two`: at most two columns, for a short
+   form. `full`: the whole row, for long texts. `long`: Save and Cancel stay in view while a long form scrolls. */
+.stack { --cols: 1; display: grid; gap: 14px 20px;
+  grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 270px), (100% - (var(--cols) - 1) * 20px) / var(--cols) - 1px), 1fr)); }
+@media (min-width: 900px) { .stack { --cols: 2; } }
+@media (min-width: 1500px) { .stack:not(.two) { --cols: 3; } }
 .stack .full { grid-column: 1 / -1; }
-.stack > .actions.full { position: sticky; bottom: 0; z-index: 2; background: var(--surface); border-top: 1px solid var(--border);
-  padding: 12px 0; margin-top: 4px; }
+.stack > p { margin: 0; }
+.stack > .actions.full { border-top: 1px solid var(--border); padding: 12px 0; margin-top: 4px; }
+.stack.long > .actions.full { position: sticky; bottom: 0; z-index: 2; background: var(--surface); }
+/* a part the script hides (labels and groups are flex boxes); never one that holds a problem to correct */
+.stack [hidden]:not(:has([aria-invalid="true"], .field-error)) { display: none; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 16px; color: var(--muted); }
 label.check { flex-direction: row; align-items: center; gap: 10px; color: var(--text); font-size: 17px; min-height: var(--tap); }
+.stack > label.check:not(.full) { align-self: end; min-height: 46px; }  /* level with the box beside it */
 input, select, textarea { font: inherit; padding: 8px 10px; border: 1px solid #b9ab9b; border-radius: 8px;
   background: var(--surface); color: var(--text); min-width: 0; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
 /* boxes, drop-downs and buttons share one height, so a row of them lines up */
-input:not([type=checkbox]):not([type=radio]):not([type=file]), select:not([multiple]) { height: 46px; }
+input:not([type=checkbox]):not([type=radio]), select:not([multiple]) { height: 46px; }
 input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
 form.row { align-items: flex-end; }  /* filter bars: labelled and unlabelled boxes share a bottom edge */
+form.row > .field-error { flex-basis: 100%; margin-top: 0; }  /* under the row, so the button stays beside its box */
+/* rows with boxes in them (orders, the cart) are centred */
+.orders-table td, .cart-table td { padding-block: 6px; vertical-align: middle; }
 /* Customer orders: one tidy line per order; the status drop-down carries the status colour */
-.orders-table td { padding-top: 6px; padding-bottom: 6px; vertical-align: middle; white-space: nowrap; }
+.orders-table td { white-space: nowrap; }
 .orders-table select { width: 140px; font-weight: 600; border-color: transparent; }
 .orders-table select option { background: var(--surface); color: var(--text); font-weight: 400; }
 select[data-status=Pending] { background: var(--warn-soft); color: var(--warn); }
 select[data-status=Confirmed] { background: var(--accent-soft); color: var(--accent-dark); }
 select[data-status=Delivered] { background: var(--good-soft); color: var(--good); }
 select[data-status=Cancelled] { background: var(--danger-soft); color: var(--danger); }
-.orders-table .delivery-date { align-items: center; }
+.orders-table .delivery-date { align-items: center; flex-wrap: nowrap; }
 .orders-table .when-text { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .delivery-date:not([hidden]) + .delivery-none { display: none; }
 .js .row-save.idle { visibility: hidden; }
-.delivery-date { display: flex; align-items: flex-end; gap: 8px 16px; }
+.delivery-date { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; }
 .delivery-date .check { white-space: nowrap; }
 .delivery-date[hidden], .delivery-when[hidden] { display: none; }
 .delivery-note { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 6px 12px; border-radius: 8px; font-weight: 600; }
@@ -266,6 +294,7 @@ ol.history li:last-child { border-bottom: none; }
 .tabbar.ready [role=tab][aria-selected=true] { border-bottom-color: var(--accent); color: var(--accent-dark); font-weight: 650; }
 .tabbar .count { min-width: 26px; padding: 0 7px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--border);
   font-size: 16px; text-align: center; }
+.tabpanel { scroll-margin-top: 70px; }  /* a # link to a tab shows the tab names too */
 .to-top { position: fixed; right: 20px; bottom: 20px; z-index: 15; display: inline-flex; align-items: center; min-height: var(--tap);
   padding: 0 16px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); text-decoration: none; font-weight: 600;
   box-shadow: 0 4px 14px rgba(35,31,32,.25); }
@@ -306,7 +335,7 @@ ol.history li:last-child { border-bottom: none; }
 .agni-times .agni { padding-left: 8px; border-left: 3px solid currentColor; margin: 2px 0; }
 .agni-times .agni b { font-weight: 650; margin-right: 4px; }
 .agni-times .when { display: block; }
-.agni .t { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.agni .t { font-variant-numeric: tabular-nums; }  /* a long time wraps inside its day */
 .cal .day.agninak { border-color: var(--warn); }
 /* tasks */
 .task-done td { color: var(--muted); }
@@ -407,14 +436,24 @@ body.home > header.top { flex: none; }
   .block h2 { font-size: 24px; }
   .contact img { width: 110px; height: 110px; }
 }
+/* the month as a list, one day a row: seven columns are too narrow for the Agni times (the printed month keeps seven) */
+@media screen and (max-width: 900px) {
+  .cal { grid-template-columns: minmax(0, 1fr); }
+  .cal .wd, .cal .blank { display: none; }
+  .cal .day { min-height: 0; }
+}
 @media (max-width: 700px) {
   header.top { position: static; }
   .top-inner, main, .wrap { padding-left: 16px; padding-right: 16px; }
   .brand span { font-size: 18px; }
   .grid { grid-template-columns: minmax(0, 1fr); }
-  .cal { grid-template-columns: minmax(0, 1fr); }
-  .cal .wd, .cal .blank { display: none; }
-  .cal .day { min-height: 0; }
+  /* the dashboard's events: the button gets its own line under the date, animal and event */
+  .events, .events tbody { display: block; }
+  .events tr { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); }
+  .events td { display: block; border: 0; }
+  .dash-page table.events td.what { flex: 1 1 0; width: auto; min-width: 0; overflow-wrap: anywhere; }
+  .events td.acts { flex: 1 1 100%; text-align: right; }
+  .events td.acts:empty { display: none; }
   .bar-labels span:nth-child(even), .bar:nth-child(even) .val { visibility: hidden; }
   .filters label, .filters input[type=search] { min-width: 0; flex: 1 1 100%; }
   .table-wrap.scroll { max-height: none; }
@@ -429,7 +468,9 @@ body.home > header.top { flex: none; }
   body { background: #fff; }
   .tabpanel[hidden] { display: block !important; }
   .table-wrap.scroll { max-height: none; overflow: visible; }
-  .stack > .actions.full { position: static; }
+  .stack.long > .actions.full { position: static; }
+  th, td { padding-block: 6px; }
+  td a:not(.btn) { padding-block: 0; margin-block: 0; }
   .print-only { display: block !important; }
   .card { box-shadow: none; break-inside: avoid; }
   tr.changed td { background: #f3f3f3 !important; }
@@ -440,8 +481,8 @@ body.home > header.top { flex: none; }
 .import-preview td { vertical-align: top; }
 .import-preview tr.row-ok td { background: var(--good-soft); }
 .import-preview tr.row-bad td { background: var(--danger-soft); }
-.import-preview tr.row-ok td:last-child { color: var(--good); font-weight: 600; }
-.import-preview tr.row-bad td:last-child { color: var(--danger); font-weight: 500; min-width: 260px; }
+.import-preview tr.row-ok td.problems { color: var(--good); font-weight: 600; }
+.import-preview tr.row-bad td.problems { color: var(--danger); font-weight: 500; min-width: 240px; }
 .import-result { font-size: 22px; }
 
 /* ---------------------------------------------------------------- nakshatra wheel (templates/_nakshatra_wheel.html) */
@@ -608,6 +649,7 @@ dialog.mday::backdrop { background: rgb(35 31 32 / .5); }
 .other-day { margin: 0 0 8px; gap: 8px; align-items: flex-end; }
 .farm-totals { margin: 4px 0 10px; }
 .farm-tools { gap: 8px 16px; margin-bottom: 10px; align-items: flex-end; }
+.farm-tools .month-nav { margin-bottom: 0; }
 .farm-tools .filters { margin: 0; gap: 8px; align-items: flex-end; }
 ul.plain { list-style: none; padding: 0; margin: 6px 0; }
 ul.plain li { padding: 4px 0; }
@@ -630,13 +672,13 @@ tr.exception td { background: #ededed; }
 .mark-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .mark-form .gave { display: inline-flex; align-items: center; gap: 6px; }
 .mark-form input[type=number] { width: 80px; }
-.farm-list td { vertical-align: top; }
+td.fm-who { overflow-wrap: anywhere; min-width: 8rem; }
 .farm-day [hidden], .farm-list [hidden], .sheet [hidden], .answer-box [hidden] { display: none; }  /* buttons are inline-flex */
 /* phones: each row of a farm table is a small card on two or more lines, never wider than the screen */
 @media (max-width: 700px) {
   .farm-list thead { display: none; }
   .farm-list, .farm-list tbody, .farm-list tfoot { display: block; }
-  .farm-list tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .farm-list tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
   .farm-list td, .farm-list th { display: block; padding: 0; border: none; text-align: left; }
   .farm-list .nr { display: none; }
   .farm-list .fm-who { flex: 1 1 60%; order: 0; }
@@ -677,7 +719,7 @@ dialog.sheet::backdrop { background: rgb(35 31 32 / .45); }
 /* Settings: one card per milk with a big price box */
 .price-card h3 { margin: 0 0 4px; font-size: 22px; }
 .price-form { gap: 12px; align-items: flex-end; flex-wrap: wrap; }
-input.big-input { font-size: 28px; font-weight: 650; width: 180px; min-height: 56px; }
+input.big-input { font-size: 22px; line-height: 1.2; font-weight: 650; width: 180px; }
 .price-history summary { cursor: pointer; font-weight: 600; color: var(--accent); min-height: var(--tap); display: flex; align-items: center; }
 /* the message after an inline button: bottom of the screen, gone after a few seconds */
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 40; max-width: min(560px, calc(100vw - 24px));
@@ -709,6 +751,11 @@ body.an-body main { padding-top: 10px; padding-bottom: 10px; }
   gap: 8px; padding: 12px; min-width: 300px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: 0 8px 24px rgba(35,31,32,.14); }
 .an-custom-form label { font-size: 14px; }
+@media (min-width: 700px) and (max-width: 1099px) {  /* tablets: it opens under the bar's right end, on screen */
+  .an-custom { position: static; }
+  .an-bar { position: relative; }
+  .an-custom-form { left: auto; right: 0; }
+}
 .an-custom-form input { height: 40px !important; }
 .an-updated { margin-left: auto; color: var(--muted); font-size: 13.5px; }
 .an-bar .flash { flex-basis: 100%; margin: 0; }

@@ -202,6 +202,10 @@ def test_customer_sets_up_their_own_subscription(fresh_db, farm, clock):
     assert one(a, "SELECT COUNT(*) n FROM milk_subscriptions WHERE customer_id=%s", (farm["bala"],))["n"] == 0
     admin.post("/admin/milk/prices", {"product_id": farm["buffalo"], "price": "75", "effective_from": "2026-12-01"})
     assert "Buffalo milk</b> – <span data-price-text>₹75.00 / litre" in text(bala.get("/milk"))
+    r = bala.post("/milk/new", {**form, "start_date": "2026-12-11", "frequency": "weekdays", "back": "/milk/new"})
+    assert r.headers["Location"] == "/milk/new?frequency=weekdays"  # no weekday chosen: the boxes are in view again
+    page = text(bala.get(r.headers["Location"]))
+    assert "Choose at least one weekday." in page and '<option value="weekdays" selected>' in page
     bala.post("/milk/new", {**form, "start_date": "2026-12-10"})  # today: too soon
     assert one(a, "SELECT COUNT(*) n FROM milk_subscriptions WHERE customer_id=%s", (farm["bala"],))["n"] == 0
     r = bala.post("/milk/new", {**form, "start_date": "2026-12-11"})

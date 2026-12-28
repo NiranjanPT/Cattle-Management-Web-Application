@@ -4,7 +4,7 @@
    the server refuses it too. Text the script fills in comes from the data-t-* attributes, already translated. #}
 {% set ns = namespace(first=none) %}
 {% for p in form.products %}{% if ns.first is none and p.price is not none %}{% set ns.first = p %}{% endif %}{% endfor %}
-<form method="post" action="{{ url_for('milk_new') }}" class="stack milk-new" data-subscribe
+<form method="post" action="{{ url_for('milk_new') }}" class="stack two milk-new" data-subscribe
       data-per-month="{{ MILK.PER_MONTH|tojson|forceescape }}"
       data-t-daily="{{ _('{qty} L × {price} = {amount} per day, about {month} per month') }}"
       data-t-other="{{ _('{qty} L × {price} = {amount} per delivery, about {month} per month') }}"
@@ -23,7 +23,7 @@
     <div class="stepper" data-stepper><button type="button" class="ghost" data-step="-1" aria-label="{{ _('Half a litre less') }}">−</button>
       <input type="number" id="new-qty" name="qty" min="0.5" max="50" step="0.5" inputmode="decimal" value="1" required>
       <button type="button" class="ghost" data-step="1" aria-label="{{ _('Half a litre more') }}">+</button></div></div>
-  <label>{{ _('How often') }} <select name="frequency">{% for k, l in MILK.FREQUENCIES.items() %}<option value="{{ k }}">{{ _(l) }}</option>{% endfor %}</select></label>
+  <label>{{ _('How often') }} <select name="frequency">{% for k, l in MILK.FREQUENCIES.items() %}<option value="{{ k }}" {{ 'selected' if request.args.get('frequency') == k }}>{{ _(l) }}</option>{% endfor %}</select></label>
   <fieldset class="full weekdays" data-weekdays><legend>{{ _('Weekdays (only for chosen weekdays)') }}</legend>
     {%- for w in MILK.WEEKDAY_LABELS %}<label class="check"><input type="checkbox" name="weekdays" value="{{ loop.index0 }}"> {{ _(w) }}</label>{% endfor -%}
   </fieldset>

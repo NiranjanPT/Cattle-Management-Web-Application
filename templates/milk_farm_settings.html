@@ -9,8 +9,8 @@
   <form method="post" action="{{ url_for('farm_milk_settings') }}" class="row" data-once>
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
     <label>{{ _("Customers can change tomorrow's milk until") }}
-      <input type="time" name="cutoff" value="{{ cutoff_value }}" min="12:00" max="23:30" step="300" required{{ fx.inv('cutoff') }}>{{ fx.err('cutoff') }}</label>
-    <button>{{ _('Save') }}</button>
+      <input type="time" name="cutoff" value="{{ cutoff_value }}" min="12:00" max="23:30" step="300" required{{ fx.inv('cutoff') }}></label>
+    <button>{{ _('Save') }}</button>{{ fx.err('cutoff') }}
   </form>
   <p class="small muted">{{ _('Now: {time}. Days after tomorrow can be changed any time.', time=cutoff_text()) }}</p>
 </section>

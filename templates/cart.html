@@ -5,7 +5,7 @@
 {% if lines %}
 <form method="post" data-once>
 <input type="hidden" name="csrf" value="{{ csrf_token }}">
-<div class="card table-wrap"><table>
+<div class="card table-wrap"><table class="cart-table">
 <tr><th>{{ _('Product') }}</th><th class="n">{{ _('Price') }}</th><th class="n">{{ _('Quantity') }}</th><th class="n">{{ _('Subtotal') }}</th><th></th></tr>
 {% for l in lines %}<tr><td>{{ l.p.name|dv }}</td><td class="n">{{ l.p.price|money }} / {{ l.p.unit|dv }}</td>
 <td class="n"><input type="number" name="qty_{{ l.p.id }}" value="{{ l.qty }}" min="0" style="width:80px" aria-label="{{ _('Quantity of {product}', product=l.p.name|dv) }}"></td>
@@ -17,14 +17,15 @@
 </table>
 <p><button class="ghost" name="action" value="update" formnovalidate>{{ _('Update quantities') }}</button> <span class="small muted">{{ _('Set a quantity to 0 to remove it.') }}</span></p></div>
 <div class="card"><h2>{{ _('Delivery details') }}</h2>
-<div class="stack" style="display:grid">
+<div class="stack two">
   <label>{{ _('Phone') }} * <input type="tel" name="phone" inputmode="tel" minlength="10" maxlength="20" autocomplete="tel"
     value="{{ (form.phone if form else user.phone) or '' }}" placeholder="98220 00000" required></label>
   <label class="full">{{ _('Delivery address') }} * <textarea name="address" autocomplete="street-address" required>{{ form.address if form else ([user.address, ' - '.join([user.city or '', user.pincode or '']|select)]|select|join('
 ')) }}</textarea></label>
   <label class="full">{{ _('Notes (delivery time, etc.)') }} <textarea name="notes">{{ form.notes if form else '' }}</textarea></label>
   {% if subscriber %}<label class="full check"><input type="checkbox" name="bill_with_milk" value="1" {{ 'checked' if (form.bill_with_milk if form else true) }}> {{ _('Deliver with my milk and add to my monthly bill') }}</label>{% endif %}
-  <div class="full actions"><button name="action" value="checkout">{{ _('Place order') }} · {{ total|money }}</button> <span class="small muted">{{ _('Pay on delivery, or with your monthly milk bill if ticked above. Phone and address are required.') if subscriber else _('Pay on delivery. Phone and address are required.') }}</span></div>
+  <p class="full small muted">{{ _('Pay on delivery, or with your monthly milk bill if ticked above. Phone and address are required.') if subscriber else _('Pay on delivery. Phone and address are required.') }}</p>
+  <div class="full actions"><button name="action" value="checkout">{{ _('Place order') }} · {{ total|money }}</button></div>
 </div></div>
 </form>
 {% else %}<div class="card"><p>{{ _('Your cart is empty.') }}</p><a class="btn" href="{{ url_for('shop') }}">{{ _('Browse products') }}</a></div>{% endif %}

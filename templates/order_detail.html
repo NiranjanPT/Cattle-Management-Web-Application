@@ -13,6 +13,6 @@
 <tr><th colspan="3" class="n">{{ _('Total (on the monthly milk bill)') if o.bill_with_milk else _('Total (pay on delivery)') }}</th><th class="n">{{ o.total|money }}</th></tr>
 </table></div>
 {% if user.role != 'customer' %}<form id="order-{{ o.id }}" method="post" action="{{ url_for('order_status', oid=o.id) }}" class="row card">
-<input type="hidden" name="csrf" value="{{ csrf_token }}"><label for="order-status">{{ _('Status') }}</label>
-<select name="status" id="order-status" data-delivery="delivery-{{ o.id }}">{% for s in statuses %}<option value="{{ s }}" {{ 'selected' if o.status == s }}>{{ _(s) }}</option>{% endfor %}</select>{% include "_order_date.html" %}<button>{{ _('Save') }}</button></form>{% endif %}
+<input type="hidden" name="csrf" value="{{ csrf_token }}"><label>{{ _('Status') }}
+<select name="status" id="order-status" data-delivery="delivery-{{ o.id }}">{% for s in statuses %}<option value="{{ s }}" {{ 'selected' if o.status == s }}>{{ _(s) }}</option>{% endfor %}</select></label>{% include "_order_date.html" %}<button>{{ _('Save') }}</button></form>{% endif %}
 {% endblock %}

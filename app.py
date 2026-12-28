@@ -1019,6 +1019,7 @@ def user_form(uid=None):
     u = q(f"SELECT users.*, {_USER_KEPT_SQL} FROM users WHERE id=%s", (uid,), one=True) if uid else None
     if uid and not u:
         abort(404)
+    errors, form = {}, dict(u) if u else {"active": 1}
     if request.method == "POST":
         f = request.form
         # admins add farm staff (customers sign up themselves); an existing account's role can be changed
@@ -1030,11 +1031,15 @@ def user_form(uid=None):
         clash = q("SELECT id FROM users WHERE username=%s AND id<>%s", (f["username"].strip(), uid or 0))
         address, city, pincode, problem = _address(f, required=False)
         if clash:
-            flash(tr("That username is taken."), "error")
-        elif not u and len(f.get("password", "")) < 6:
-            flash(tr("Password must be at least 6 characters."), "error")
-        elif problem:
-            flash(problem, "error")
+            errors["username"] = tr("That username is taken.")
+        if not u and len(f.get("password", "")) < 6:
+            errors["password"] = tr("Password must be at least 6 characters.")
+        if problem:
+            errors["pincode"] = problem
+        if errors:  # nothing saved: the form comes back with what was typed, but never the password
+            flash(tr("Please correct the fields marked below."), "error")
+            form = {**f.to_dict(), "role": role, "active": active}
+            form.pop("password", None)
         else:
             vals = (f["username"].strip(), f["full_name"], f.get("phone"), f.get("email"),
                     address, city, pincode, role, active)
@@ -1052,7 +1057,7 @@ def user_form(uid=None):
                    vals + (generate_password_hash(f["password"]),))
             flash(tr("User saved."), "ok")
             return redirect(url_for("users"))
-    return render_template("user_form.html", u=u)
+    return render_template("user_form.html", u=u, form=form, errors=errors)
 
 
 @app.route("/admin/users/<int:uid>/password", methods=["POST"])
@@ -1713,7 +1718,11 @@ def import_page():
             shown = sorted(bad_shown + [r for r in results if r.ok][:500 - len(bad_shown)], key=lambda r: r.line)
             payload = _import_signer.dumps({"kind": spec.kind, "file": file.filename, "header": header,
                                             "rows": rows, "nonce": secrets.token_hex(8)})
+            # the columns to show: those the file must have, and those with a value in any row (shown or not)
+            columns = [i for i, c in enumerate(spec.columns) if c.required or any(r.cells[i] for r in results)]
+            empty = [tr(c.label) for i, c in enumerate(spec.columns) if i not in columns]
             return render_template("import_preview.html", spec=spec, file=file.filename, results=shown,
+                                   columns=columns, empty=empty,
                                    total=len(results), good=good, bad=len(results) - good, ignored=ignored,
                                    payload=payload, say=say)
     return render_template("import.html", spec=spec, specs=IMPORT_SPECS, max_rows=bulk_io.MAX_ROWS)
@@ -3047,7 +3056,10 @@ def milk_new():
         sid, problem = create_subscription(user["id"], f, msub.earliest_start(now, milk_cutoff()))
     if problem:
         flash(problem, "error")
-        return redirect(_safe_back(url_for("milk_my")))
+        back = _safe_back(url_for("milk_my"))
+        if f.get("frequency") == "weekdays":  # the form opens with its weekday boxes in view, as the problem may be there
+            back += ("&" if "?" in back else "?") + "frequency=weekdays"
+        return redirect(back)
     flash(tr("Subscription saved. Your milk starts on {date}.", date=fdate(start)), "ok")
     return redirect(url_for("milk_my", sub=sid))
 

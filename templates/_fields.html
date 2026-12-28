@@ -3,8 +3,14 @@
 {% macro err(name) -%}
   {%- if errors and errors.get(name) %}<span class="field-error" id="err-{{ name }}" role="alert">{{ errors[name] }}</span>{% endif -%}
 {%- endmacro %}
-{% macro inv(name) -%}
-  {%- if errors and errors.get(name) %} aria-invalid="true" aria-describedby="err-{{ name }}"{% endif -%}
+{# `also`: ids of the field's own hints, read out with it (after the problem, if there is one) #}
+{% macro inv(name, also='') -%}
+  {%- if errors and errors.get(name) %} aria-invalid="true" aria-describedby="err-{{ name }}{{ ' ' ~ also if also }}"
+  {%- elif also %} aria-describedby="{{ also }}"{% endif -%}
+{%- endmacro %}
+{# a short help text: always under its box, so the boxes of a row line up. `text`: already translated #}
+{% macro hint(text, id='') -%}
+  <span class="small muted"{% if id %} id="{{ id }}"{% endif %}>{{ text }}</span>
 {%- endmacro %}
 {# a form's value: what was typed (after a problem) or what is saved; '' for none #}
 {% macro val(name) -%}

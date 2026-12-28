@@ -141,6 +141,74 @@ def payload(page):
 CATTLE_HEAD = ["Tag number", "Sex", "Date of birth", "Weight (kg)", "Mother (dam)", "Father (sire / semen)"]
 
 
+def test_import_check_shows_problems_first_and_leaves_out_empty_columns(fresh_db, farm):
+    b = login(fresh_db, "staff", "staff123")
+    rows = [CATTLE_HEAD, ["COL-1", "Female", "", "", "", ""], ["COL-2", "Female", "", "0", "", ""]]
+    page = preview(b, "cattle", rows)
+    heads = re.findall(r"<th>(.*?)</th>", page)
+    assert heads[:3] == ["Row", "Problems", "Tag number *"]
+    assert "Weight (kg)" in heads  # 0 is a value
+    assert "Date of birth" not in heads and "Mother (dam)" not in heads
+    left_out = re.search(r"Columns with nothing filled in: (.*?)</p>", page)[1]
+    assert "Date of birth" in left_out and "Mother (dam)" in left_out and "Weight (kg)" not in left_out
+    cells = [re.findall(r"<td[^>]*>(.*?)</td>", r, re.S) for r in re.findall(r'<tr class="row-(?:ok|bad)">.*?</tr>', page, re.S)]
+    assert all(len(c) == len(heads) for c in cells)
+    assert cells[1][heads.index("Weight (kg)")] == "0" and "must be more than 0" in cells[1][1]
+    # the file of skipped rows still has every column, and Problems last
+    done = text(b.post("/import/confirm", {"payload": payload(page)}))
+    skipped = b.post("/import/skipped", {"payload": payload(done)}).get_data().decode("utf-8-sig")
+    head = next(csv.reader(io.StringIO(skipped)))
+    assert head[0] == "Row" and head[-1] == "Problems" and "Date of birth" in head
+    # a required column is shown even when it is empty in every row
+    page = preview(b, "cattle", [["Tag number", "Sex"], ["", "Female"]])
+    assert "Tag number *" in re.findall(r"<th>(.*?)</th>", page)
+    b.get("/lang/mr")
+    assert "काहीही न भरलेले स्तंभ" in preview(b, "cattle", rows)
+
+
+# ------------------------------------------------------------------ the admin's user form
+
+TYPED = {"full_name": "Typed Name", "username": "typed", "password": "typed-secret-1", "phone": "98220 77777",
+         "email": "typed@example.com", "address": "Typed lane 9", "city": "Miraj", "pincode": "416410", "active": "on"}
+
+
+@pytest.mark.parametrize("wrong, field, message", [
+    ({"username": "cust"}, "username", "That username is taken."),
+    ({"password": "abc"}, "password", "Password must be at least 6 characters."),
+    ({"pincode": "12"}, "pincode", "The pincode must be 6 digits, like 416416."),
+])
+def test_add_staff_keeps_what_was_typed_except_the_password(fresh_db, farm, wrong, field, message):
+    a = fresh_db
+    b = login(a, "admin", "admin123")
+    f = {**TYPED, **wrong}
+    before = count(a, "SELECT COUNT(*) AS n FROM users")
+    r = b.post("/admin/users/new", f)
+    page = text(r)
+    assert r.status_code == 200 and field_error(page, field) == message
+    assert "Please correct the fields marked below." in page
+    for k in ("full_name", "username", "phone", "email", "city", "pincode"):
+        assert re.search(rf'name="{k}"[^>]*value="{re.escape(f[k])}"', page), k
+    assert ">Typed lane 9</textarea>" in page and re.search(r'name="active" checked', page)
+    assert f["password"] not in page and not re.search(r'name="password"[^>]*value=', page)
+    assert count(a, "SELECT COUNT(*) AS n FROM users") == before
+    del f["active"]  # an unticked box comes back unticked
+    assert not re.search(r'name="active" checked', text(b.post("/admin/users/new", f)))
+
+
+def test_edit_user_keeps_what_was_typed_after_a_taken_username(fresh_db, farm):
+    a = fresh_db
+    b = login(a, "admin", "admin123")
+    url = f"/admin/users/{farm['staff']}/edit"
+    f = {k: v for k, v in TYPED.items() if k not in ("password", "active")}
+    page = text(b.post(url, {**f, "username": "cust", "role": "customer"}))
+    assert field_error(page, "username") == "That username is taken."
+    assert 'value="Typed Name"' in page and ">Typed lane 9</textarea>" in page
+    assert re.search(r'<option value="customer" selected>', page) and not re.search(r'name="active" checked', page)
+    assert count(a, "SELECT COUNT(*) AS n FROM users WHERE username='staff' AND role='staff' AND active=1") == 1
+    page = text(b.get(url))  # opened again: the saved details
+    assert 'value="Staff"' in page and "Typed" not in page
+
+
 def test_cattle_import_uses_the_same_rules(fresh_db, farm):
     b = login(fresh_db, "staff", "staff123")
     future = str(today(fresh_db) + timedelta(days=3))

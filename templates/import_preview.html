@@ -6,6 +6,7 @@
     <span class="badge ok">{{ _('{n} ready to import', n=good) }}</span>
     {% if bad %}<span class="badge bad">{{ _('{n} with problems, will be skipped', n=bad) }}</span>{% endif %}</p>
   {% if ignored %}<p class="muted small">{{ _('Columns not used') }}: {{ ignored|join(', ') }}</p>{% endif %}
+  {% if empty %}<p class="muted small">{{ _('Columns with nothing filled in') }}: {{ empty|join(', ') }}</p>{% endif %}
   {% if results|length < total %}<p class="muted small">{{ _('Showing {shown} of {n} rows, including every row with a problem. All rows have been checked.', shown=results|length, n=total) }}</p>{% endif %}
   <p class="muted small">{{ _('Nothing has been saved yet.') }}</p>
   <form method="post" action="{{ url_for('import_confirm') }}" class="actions">
@@ -15,11 +16,12 @@
   </form>
 </div>
 <div class="card table-wrap"><table class="import-preview">
-<tr><th>{{ _('Row') }}</th>{% for c in spec.columns %}<th>{{ _(c.label) }}{{ ' *' if c.required }}</th>{% endfor %}<th>{{ _('Problems') }}</th></tr>
+{# the problems come right after the row number, so they are in view on a phone; columns: see import_page #}
+<tr><th>{{ _('Row') }}</th><th>{{ _('Problems') }}</th>{% for i in columns %}{% set c = spec.columns[i] %}<th>{{ _(c.label) }}{{ ' *' if c.required }}</th>{% endfor %}</tr>
 {% for r in results %}
 <tr class="{{ 'row-ok' if r.ok else 'row-bad' }}"><td class="n">{{ r.line }}</td>
-  {% for v in r.cells %}<td>{{ v }}</td>{% endfor %}
-  <td>{% if r.ok %}✓ {{ _('OK') }}{% else %}{% for m in r.errors %}<div>{{ say(m) }}</div>{% endfor %}{% endif %}</td></tr>
+  <td class="problems">{% if r.ok %}✓ {{ _('OK') }}{% else %}{% for m in r.errors %}<div>{{ say(m) }}</div>{% endfor %}{% endif %}</td>
+  {% for i in columns %}<td>{{ r.cells[i] }}</td>{% endfor %}</tr>
 {% endfor %}
 </table></div>
 {% endblock %}

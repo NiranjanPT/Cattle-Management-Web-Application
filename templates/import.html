@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ _('Import from a file') }}{% endblock %}
 {% block content %}
 <h1>{{ _('Import from a file') }}</h1>
-<div class="card"><form method="post" enctype="multipart/form-data" class="stack">
+<div class="card"><form method="post" enctype="multipart/form-data" class="stack two">
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   <label>{{ _('What the file holds') }} <select name="kind">
     {% for k, s in specs.items() %}<option value="{{ k }}" {{ 'selected' if k == spec.kind }}>{{ _(s.title) }}</option>{% endfor %}</select></label>

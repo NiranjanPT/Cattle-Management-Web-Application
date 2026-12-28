@@ -1,31 +1,33 @@
 {% extends "base.html" %}{% block title %}{{ _('Edit user') if u else _('Add staff member') }}{% endblock %}
+{% import "_fields.html" as fx with context %}
 {% block content %}
 <h1>{{ _('Edit {name}', name=u.full_name|dn) if u else _('Add staff member') }}</h1>
-<div class="card"><form method="post" class="stack" data-once>
+<div class="card"><form method="post" class="stack two" data-once>
+  {# form: what was typed after a problem (never the password), else the saved details; errors: beside their fields #}
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
-  <label>{{ _('Full name') }} <input name="full_name" value="{{ u.full_name if u else '' }}" required></label>
-  <label>{{ _('Username') }} <input name="username" value="{{ u.username if u else '' }}" autocomplete="off" required></label>
+  <label>{{ _('Full name') }} <input name="full_name" value="{{ fx.val('full_name') }}" required></label>
+  <label>{{ _('Username') }} <input name="username" value="{{ fx.val('username') }}" autocomplete="off" required{{ fx.inv('username') }}>{{ fx.err('username') }}</label>
   {% if u %}
   <label>{{ _('Role') }} <select name="role">
-    {% for r, l in [('staff', 'Staff'), ('admin', 'Admin'), ('customer', 'Customer')] %}<option value="{{ r }}" {{ 'selected' if u.role == r }}>{{ _(l) }}</option>{% endfor %}
+    {% for r, l in [('staff', 'Staff'), ('admin', 'Admin'), ('customer', 'Customer')] %}<option value="{{ r }}" {{ 'selected' if form.get('role') == r }}>{{ _(l) }}</option>{% endfor %}
   </select></label>
   {% else %}
   {# a staff member's password is chosen once, here; afterwards only they change it, on My profile #}
-  <label>{{ _('Password') }} <input name="password" type="password" minlength="6" autocomplete="new-password" required></label>
+  <label>{{ _('Password') }} <input name="password" type="password" minlength="6" autocomplete="new-password" required{{ fx.inv('password') }}>{{ fx.err('password') }}</label>
   {% endif %}
-  <label>{{ _('Phone') }} <input name="phone" value="{{ u.phone or '' if u else '' }}"></label>
-  <label>{{ _('Email') }} <input name="email" type="email" value="{{ u.email or '' if u else '' }}"></label>
-  {% set form, need = u or {}, false %}{% include "_address_fields.html" %}
-  <label class="check full"><input type="checkbox" name="active" {{ 'checked' if not u or u.active }}> {{ _('Account active (can log in)') }}</label>
+  <label>{{ _('Phone') }} <input name="phone" value="{{ fx.val('phone') }}"></label>
+  <label>{{ _('Email') }} <input name="email" type="email" value="{{ fx.val('email') }}"></label>
+  {% set need = false %}{% include "_address_fields.html" %}
+  <label class="check full"><input type="checkbox" name="active" {{ 'checked' if form.get('active') }}> {{ _('Account active (can log in)') }}</label>
   <div class="full actions"><button>{{ _('Save') }}</button> <a class="btn ghost" href="{{ url_for('users') }}">{{ _('Cancel') }}</a>
     {% if u and u.id != user.id and u.kept_reason %}<span class="push"><span class="small muted" title="{{ _('This account has records that are kept. Untick Account active to stop them logging in.') }}">{{ _(USER_KEPT[u.kept_reason]) }}</span></span>{% elif u and u.id != user.id %}<button class="danger push" form="remove-user">{{ _('Remove user') }}</button>{% endif %}</div>
 </form>
 <p class="small muted">{{ _("Passwords are set when a staff account is added and changed by their owner on My profile. An admin can reset only a staff member's password. Nobody can see a password.") }}</p>
 {% if u and u.role == 'staff' %}
-<form method="post" action="{{ url_for('user_password', uid=u.id) }}" class="stack reset-pw">
+<form method="post" action="{{ url_for('user_password', uid=u.id) }}" class="stack two reset-pw">
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   <h2 class="full">{{ _('Reset password') }}</h2>
-  <p class="full small muted" style="margin:0">{{ _('For a staff member who has forgotten their password. Give them the new one; they can change it on My profile.') }}</p>
+  <p class="full small muted">{{ _('For a staff member who has forgotten their password. Give them the new one; they can change it on My profile.') }}</p>
   <label>{{ _('New password') }} <input name="new_password" type="password" minlength="6" autocomplete="new-password" required></label>
   <label>{{ _('Confirm new password') }} <input name="confirm_password" type="password" minlength="6" autocomplete="new-password" required></label>
   <div class="full actions"><button>{{ _('Reset password') }}</button></div>
