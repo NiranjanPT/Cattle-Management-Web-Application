@@ -24,8 +24,8 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate     Mac/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 ```
-Copy `.env.example` to `.env` and fill in `DATABASE_URL`, `DATABASE_URL_TEST` (optional,
-for tests) and `SECRET_KEY` (make one with
+Copy `.env.example` to `.env` and fill in `DATABASE_URL`, `DATABASE_URL_TEST_LOCAL` (for the
+tests, see Tests below), `DATABASE_URL_TEST` (optional: the Neon test branch) and `SECRET_KEY` (make one with
 `python -c "import secrets; print(secrets.token_hex(32))"`). `.env` holds your database
 password: it is listed in `.gitignore`, so never commit or share it.
 
@@ -71,14 +71,23 @@ the SQL in its `upgrade()` and `downgrade()`, then `alembic upgrade head`. Updat
 `schema.sql` (a readable copy of the full schema) to match.
 
 ### Tests
+The tests **wipe their database** and build it again with the migrations for every test file. They run on
+PostgreSQL on this PC:
+
+1. Install PostgreSQL 18 and create an empty database `cattle_test`, owned by the user the tests log in as (the
+   first migration sets the database's time zone, which needs the owner).
+2. In `.env`: `DATABASE_URL_TEST_LOCAL=postgresql://USER:PASSWORD@127.0.0.1:5432/cattle_test`
+3. Run:
 ```bash
-pytest
+pytest                # the local cattle_test database
+pytest --neon         # the Neon test branch (DATABASE_URL_TEST) instead: one last run before going live
 ```
-The tests use only `DATABASE_URL_TEST` and refuse to start without it or if it points at
-the main database. They log in as admin, staff and customer, open every page, add an
-animal, a breeding record and a milk record for several animals, place and cancel a
-shop order, and check the database migrations and the demo seed. Over the internet to Neon they
-take a few minutes.
+`pytest` uses only `DATABASE_URL_TEST_LOCAL`, and stops before touching anything unless its host is `127.0.0.1` or
+`localhost` and the database is `cattle_test`. It never falls back to another database. `pytest --neon` uses only
+`DATABASE_URL_TEST` and refuses a host that is the main database's (`DATABASE_URL`). Only one run at a time: a
+second run on the same database stops at once. The tests log in as admin, staff and customer, open every page, add
+animals and records, place and cancel orders, run the milk subscriptions and bills, and check the migrations,
+`schema.sql` and the demo seed.
 
 ## Plan
 

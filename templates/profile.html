@@ -1,18 +1,19 @@
 {% extends "base.html" %}{% block title %}{{ _('My profile') }}{% endblock %}
-{% block content %}
+{% block content %}{% import "_fields.html" as fx with context %}
 <h1>{{ _('My profile') }}</h1>
 <div class="card">
 <form method="post" class="stack">
+  {# form: what was typed after a problem, else the saved details; errors: the problems beside their fields #}
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   <label>{{ _('Username') }} <input value="{{ user.username }}" disabled></label>
   <label>{{ _('Role') }} <input value="{{ _(user.role|title) }}" disabled></label>
-  <label>{{ _('Full name') }} <input name="full_name" value="{{ user.full_name }}" required></label>
-  <label>{{ _('Phone') }} <input name="phone" value="{{ user.phone or '' }}"></label>
-  <label>{{ _('Email') }} <input name="email" type="email" value="{{ user.email or '' }}"></label>
-  {% set form, need = user, user.role == 'customer' %}{% include "_address_fields.html" %}
+  <label>{{ _('Full name') }} <input name="full_name" value="{{ fx.val('full_name') }}" required></label>
+  <label>{{ _('Phone') }} <input name="phone" value="{{ fx.val('phone') }}"></label>
+  <label>{{ _('Email') }} <input name="email" type="email" value="{{ fx.val('email') }}"></label>
+  {% set need = user.role == 'customer' %}{% include "_address_fields.html" %}
   <h2 class="full" style="margin-top:8px">{{ _('Change password') }}</h2>
-  <label>{{ _('Current password') }} <input name="old_password" type="password"></label>
-  <label>{{ _('New password') }} <input name="new_password" type="password" minlength="6"></label>
+  <label>{{ _('Current password') }} <input name="old_password" type="password"{{ fx.inv('old_password') }}>{{ fx.err('old_password') }}</label>
+  <label>{{ _('New password') }} <input name="new_password" type="password" minlength="6"{{ fx.inv('new_password') }}>{{ fx.err('new_password') }}</label>
   <div class="full actions"><button>{{ _('Save') }}</button></div>
 </form>
 </div>

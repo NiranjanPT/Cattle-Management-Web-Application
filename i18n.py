@@ -629,7 +629,6 @@ MR = {
     "Password must be at least 6 characters.": "पासवर्ड किमान 6 अक्षरांचा असावा.",
     "That username is taken.": "हे वापरकर्ता नाव आधीच घेतले आहे.",
     "Welcome! Your account is ready.": "स्वागत आहे! तुमचे खाते तयार आहे.",
-    "Current password is wrong; password not changed.": "सध्याचा पासवर्ड चुकीचा आहे; पासवर्ड बदलला नाही.",
     "New password must be at least 6 characters.": "नवीन पासवर्ड किमान 6 अक्षरांचा असावा.",
     "Profile saved.": "प्रोफाइल जतन केले.",
     "You cannot remove your own admin access.": "तुम्ही स्वतःचा प्रशासक प्रवेश काढू शकत नाही.",
@@ -638,6 +637,11 @@ MR = {
     "Remove the account of {name}? This cannot be undone.": "{name} यांचे खाते काढायचे? हे परत करता येणार नाही.",
     "{name} removed.": "{name} यांचे खाते काढले.",
     "You cannot remove your own account.": "तुम्ही स्वतःचे खाते काढू शकत नाही.",
+    "Please log in to continue.": "पुढे जाण्यासाठी कृपया लॉग इन करा.",
+    "Kept: milk bills": "ठेवले: दुधाची बिले",
+    "Kept: orders": "ठेवले: ऑर्डर",
+    "This account has records that are kept. Untick Account active to stop them logging in.":
+        "या खात्याच्या नोंदी जपून ठेवल्या जातात. लॉग इन थांबवण्यासाठी «खाते सक्रिय» वरील खूण काढा.",
     "{name} has {n} orders, so the account is kept for the order history. "
     "Untick 'Account active' to stop them logging in.":
         "{name} यांच्या {n} ऑर्डर आहेत, म्हणून ऑर्डरच्या इतिहासासाठी खाते ठेवले आहे. "
@@ -1089,6 +1093,14 @@ MR = {
     "Per litre": "प्रति लिटर",
     "Set by": "ठरवणारे",
     "Remove price": "दर काढा",
+    "Current password is wrong.": "सध्याचा पासवर्ड चुकीचा आहे.",
+    "Nothing was saved: please correct the fields marked below.": "काहीही जतन झाले नाही: खाली खूण केलेल्या जागा दुरुस्त करा.",
+    "Remove the price of {price} per litre from {date}? Deliveries from that date are billed at the price before it.":
+        "{date} पासूनचा प्रति लिटर {price} दर काढायचा? त्या दिवसापासूनच्या वितरणाला आधीचा दर लागेल.",
+    "Remove the payment of {amount} on {date}? The balance due goes up by {amount}.":
+        "{date} चा {amount} भरणा काढायचा? भरायची बाकी {amount} ने वाढेल.",
+    "Stop the milk from {from}? The last delivery day is {last}. Bills and payments are kept.":
+        "{from} पासून दूध बंद करायचे? शेवटचा वितरण दिवस: {last}. बिले आणि भरणा जपून ठेवले जातात.",
     "No prices yet.": "अजून दर नाहीत.",
     "Enter the price per litre, like 90 or 92.50.": "प्रति लिटर दर भरा, उदा. 90 किंवा 92.50.",
     "Choose the date the price applies from.": "दर कोणत्या तारखेपासून लागू आहे ते निवडा.",

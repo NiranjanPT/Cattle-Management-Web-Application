@@ -32,7 +32,7 @@
   {{ tile(url_for('cattle_list', stage='dry'), _('Dry'), counts.dry) }}
   {{ tile(url_for('records', kind='milk', **{'from': today.isoformat(), 'to': today.isoformat()}), _('Milk today'), (stats.milk_today|num) ~ ' L', _('{n} L this month', n=stats.milk_month|num)) }}
   {% if user.role == 'admin' %}{# the admin: tasks staff have handed in, and tasks nobody has yet #}
-  <a class="tile" href="{{ url_for('tasks', tab='submitted') }}"><span class="k">{{ _('Waiting for review') }}</span><span class="v">{{ stats.review }}</span><span class="s">{% if stats.to_assign %}<span class="badge warn">{{ _('{n} to assign', n=stats.to_assign) }}</span>{% endif %}</span></a>
+  <a class="tile" href="{{ url_for('tasks') }}"><span class="k">{{ _('Waiting for review') }}</span><span class="v">{{ stats.review }}</span><span class="s">{% if stats.to_assign %}<span class="badge warn">{{ _('{n} to assign', n=stats.to_assign) }}</span>{% endif %}</span></a>
   {% else %}{# staff: their own tasks still to do, and those sent back #}
   <a class="tile" href="{{ url_for('tasks') }}"><span class="k">{{ _('My tasks') }}</span><span class="v">{{ stats.my_open }}</span><span class="s">{% if stats.rework %}<span class="badge bad">{{ _('{n} need rework', n=stats.rework) }}</span>{% elif overdue %}<span class="badge bad">{{ _('{n} overdue', n=overdue|length) }}</span>{% endif %}</span></a>
   {% endif %}

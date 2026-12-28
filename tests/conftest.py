@@ -1,7 +1,9 @@
 """Shared test setup.
 
-The tests WIPE their database, so they only ever use DATABASE_URL_TEST (a separate Neon
-branch or a local Postgres) and refuse to start if it is missing or is the main database.
+The tests WIPE their database. By default they use only DATABASE_URL_TEST_LOCAL: PostgreSQL on this PC, host
+127.0.0.1 or localhost, database cattle_test. `pytest --neon` runs them on the Neon test branch (DATABASE_URL_TEST)
+instead, for a last check before going live. Either way the run stops before touching anything if the setting is
+missing or points anywhere else; it never falls back to another database, and never uses DATABASE_URL (main).
 """
 import os
 import sys
@@ -14,20 +16,42 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 load_dotenv(os.path.join(ROOT, ".env"))
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+LOCAL_DATABASE = "cattle_test"
+TEST_URL = None  # the database this run wipes and uses, chosen in pytest_configure (before any test file loads)
+
 
 def _target(url):
     u = urlsplit(url)
     return (u.hostname or "").replace("-pooler", ""), u.port, u.path
 
 
-TEST_URL = os.environ.get("DATABASE_URL_TEST")
-if not TEST_URL:
-    pytest.exit("DATABASE_URL_TEST is not set. The tests wipe their database, so they never use DATABASE_URL.",
-                returncode=2)
-if os.environ.get("DATABASE_URL") and _target(TEST_URL) == _target(os.environ["DATABASE_URL"]):
-    pytest.exit("DATABASE_URL_TEST points at the same database as DATABASE_URL; refusing to run.", returncode=2)
-os.environ["DATABASE_URL"] = TEST_URL  # app.py reads DATABASE_URL; set it before app is imported
-os.environ["DATA_TRANSLATION"] = "off"  # no calls to the translation service; tests that need it fake it
+def pytest_addoption(parser):
+    parser.addoption("--neon", action="store_true",
+                     help="run on the Neon test branch (DATABASE_URL_TEST) instead of the local cattle_test database")
+
+
+def _choose_test_database(neon):
+    """The database to wipe and use; stops the run (and names only the setting, never its value) otherwise."""
+    main = os.environ.get("DATABASE_URL")
+    if neon:
+        url = os.environ.get("DATABASE_URL_TEST")
+        if not url:
+            pytest.exit("--neon: DATABASE_URL_TEST is not set. Nothing was touched.", returncode=2)
+        if main and _target(url)[0] == _target(main)[0]:
+            pytest.exit("--neon: DATABASE_URL_TEST is on the same host as DATABASE_URL (main); refusing to run."
+                        " Nothing was touched.", returncode=2)
+        return url
+    url = os.environ.get("DATABASE_URL_TEST_LOCAL")
+    if not url:
+        pytest.exit("DATABASE_URL_TEST_LOCAL is not set. The tests wipe their database, so they run only on the local"
+                    f" {LOCAL_DATABASE} database (or the Neon test branch with --neon). Nothing was touched.",
+                    returncode=2)
+    u = urlsplit(url)
+    if u.hostname not in LOCAL_HOSTS or u.path.lstrip("/") != LOCAL_DATABASE:
+        pytest.exit(f"DATABASE_URL_TEST_LOCAL must point at the {LOCAL_DATABASE} database on 127.0.0.1 or localhost;"
+                    " refusing to run. Nothing was touched.", returncode=2)
+    return url
 
 
 # ------------------------------------------------------------------ one test run at a time
@@ -37,6 +61,7 @@ os.environ["DATA_TRANSLATION"] = "off"  # no calls to the translation service; t
 # lock needs a session of its own, so it goes to the endpoint directly, not through the -pooler (PgBouncer) host.
 RUN_LOCK_KEY = 2026122701
 _run_lock = None
+_DB_KEY = pytest.StashKey[str]()
 
 
 def _direct(url):
@@ -45,8 +70,13 @@ def _direct(url):
 
 
 def pytest_configure(config):
-    global _run_lock
+    global _run_lock, TEST_URL
     import psycopg
+    TEST_URL = _choose_test_database(config.getoption("--neon"))
+    os.environ["DATABASE_URL"] = TEST_URL  # app.py reads DATABASE_URL; set before app is imported (in a fixture)
+    os.environ["DATABASE_URL_TEST"] = TEST_URL  # seed_demo.py (run by test_scripts) seeds only that database
+    os.environ["DATA_TRANSLATION"] = "off"  # no calls to the translation service; tests that need it fake it
+    config.stash[_DB_KEY] = "Neon test branch" if config.getoption("--neon") else f"local {LOCAL_DATABASE}"
     _run_lock = psycopg.connect(_direct(TEST_URL), autocommit=True, application_name="pytest run lock")
     if not _run_lock.execute("SELECT pg_try_advisory_lock(%s)", (RUN_LOCK_KEY,)).fetchone()[0]:
         holder = _run_lock.execute(
@@ -71,19 +101,48 @@ def alembic(cmd, rev):
     from alembic import command
     from alembic.config import Config
     cfg = Config(os.path.join(ROOT, "alembic.ini"))
-    cfg.attributes["url"] = TEST_URL
+    cfg.attributes["url"] = _direct(TEST_URL)  # migrations go to the endpoint itself, not through the pooler
     cfg.attributes["skip_logging"] = True
     getattr(command, cmd)(cfg, rev)
 
 
+RESET_RETRIES = []  # (India time, error) of each reset tried again; listed at the end of the run
+
+
 def reset_db():
-    """Wipe the test database whatever state it is in, then build it with `alembic upgrade head`."""
+    """Wipe the test database whatever state it is in, then build it with `alembic upgrade head`.
+
+    Both go to the endpoint directly, not through Neon's pooler (PgBouncer): run through the pooler, the migrations'
+    one long transaction lost its connection several times on 28 Dec ("server closed the connection unexpectedly"),
+    and Neon advises direct connections for schema changes. The app's own pool stays on the pooler. Should the
+    connection still be lost, the reset (which drops the schema first) is tried once more, and every retry is
+    listed at the end of the run."""
     import psycopg
-    with psycopg.connect(TEST_URL, prepare_threshold=None, autocommit=True) as c:
-        # IF EXISTS: a connection lost between these two lines leaves no schema, and the next run must still start
-        c.execute("DROP SCHEMA IF EXISTS public CASCADE")
-        c.execute("CREATE SCHEMA public")
-    alembic("upgrade", "head")
+    from sqlalchemy.exc import OperationalError as SAOperationalError
+
+    def once():
+        with psycopg.connect(_direct(TEST_URL), prepare_threshold=None, autocommit=True) as c:
+            # IF EXISTS: a connection lost between these two lines leaves no schema, and the next run must still start
+            c.execute("DROP SCHEMA IF EXISTS public CASCADE")
+            c.execute("CREATE SCHEMA public")
+        alembic("upgrade", "head")
+    try:
+        once()
+    except (psycopg.OperationalError, SAOperationalError) as e:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        RESET_RETRIES.append((datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%H:%M:%S IST"),
+                              str(e).strip().splitlines()[0][:200]))
+        once()
+
+
+def pytest_report_header(config):
+    return f"test database: {config.stash.get(_DB_KEY, '?')}"
+
+
+def pytest_terminal_summary(terminalreporter):
+    for when, error in RESET_RETRIES:
+        terminalreporter.write_line(f"Test database reset tried again at {when} after: {error}", yellow=True)
 
 
 class _PoolErrors:

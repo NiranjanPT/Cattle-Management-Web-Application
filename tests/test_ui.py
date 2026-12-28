@@ -300,3 +300,14 @@ def test_a_wide_table_never_makes_the_page_scroll_sideways():
 def test_breeding_reminder_buttons_wrap_inside_their_card():
     acts = _css_rule(".breeding-reminders td.acts")
     assert "flex-wrap: wrap" in acts and "white-space: normal" in acts
+
+
+def test_inline_forms_are_bound_once_and_a_confirm_runs_before_them():
+    """static/app.js: a sheet drawn on the page (?open=) is bound with the page and again in the side sheet; bound
+    twice, one Record payment saved two payments. And form[data-confirm] asks in the capture phase, so Cancel
+    stops an inline form too. (The browser check runs them; this keeps the two rules from being lost.)"""
+    js = open(os.path.join(ROOT, "static", "app.js"), encoding="utf-8").read()
+    assert "!form.dataset.inlineBound && (form.dataset.inlineBound = '1')" in js
+    i = js.index("form[data-confirm]")
+    block = js[i:js.index("}, true);", i)]
+    assert "window.confirm(" in block and "e.stopImmediatePropagation()" in block

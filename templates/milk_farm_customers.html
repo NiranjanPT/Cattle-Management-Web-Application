@@ -27,7 +27,7 @@
       <td class="n">{{ (t.qty|num ~ ' L') if t else '—' }}</td>
       <td>{% if t %}{% if t.frequency == 'weekdays' %}{% for w in t.weekdays or [] %}{{ _(MILK.WEEKDAY_LABELS[w]) }}{{ ', ' if not loop.last }}{% endfor %}{% else %}{{ _(MILK.FREQUENCIES[t.frequency]) }}{% endif %}{% endif %}</td>
       <td>{{ m.sub_state(r) }}</td>
-      <td class="n">{% set due = dues.get(s.customer_id, 0) %}{% if due > 0 %}<span class="badge warn">{{ due|money }}</span>{% else %}{{ due|money }}{% endif %}</td>
+      <td class="n">{% set due = dues.get(s.customer_id, 0) %}<span{% if due > 0 %} class="badge warn"{% endif %} data-cell="due-{{ s.customer_id }}">{{ due|money }}</span></td>
     </tr>{% else %}<tr><td colspan="6" class="muted">{{ _('No subscriptions yet.') if not q and not status else _('Nothing matches.') }}</td></tr>{% endfor %}
     </tbody>
   </table>

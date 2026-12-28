@@ -8,7 +8,9 @@ Bala signs up himself for buffalo milk every 2 days; there is no buffalo price y
 
 The tests run in order and build on each other.
 """
+import html
 import io
+import json
 import re
 from datetime import date, datetime
 from decimal import Decimal
@@ -779,7 +781,9 @@ def test_a_payment_is_recorded_inline(fresh_db, farm, clock):
     r = admin.post("/admin/milk/payments", form, headers=JSON)
     t = bill(a, farm["meera"], "2027-01")["totals"]
     assert r.get_json()["ok"] and r.get_json()["cells"] == {"paid": "₹500.00", "due": a.money(t["due"])}
-    assert set(r.get_json()["page_cells"]) == {"total-paid", "total-due"}  # the Bills tab's totals row
+    # the Bills tab's totals row, and the customer's balance in the Customers table (beside the open sheet)
+    assert set(r.get_json()["page_cells"]) == {"total-paid", "total-due", f"due-{farm['meera']}"}
+    assert r.get_json()["page_cells"][f"due-{farm['meera']}"] == a.money(t["due"])
     assert t["paid"] == 500
     r = admin.post("/admin/milk/payments", {**form, "amount": "0"}, headers=JSON)
     assert r.status_code == 400 and not r.get_json()["ok"]
@@ -822,3 +826,74 @@ def test_my_milk_carries_its_first_month_with_fewer_queries(fresh_db, farm, cloc
         r = kiran.get(url)
         n = int(re.search(r'"(\d+) queries"', r.headers["Server-Timing"])[1])
         assert n <= most, (url, n)  # 7f5898d: /milk 10 + month.json 11 for one look at the calendar
+
+
+# ------------------------------------------------------------------ Part 3: ask first, and the Today tab after an answer
+
+def test_remove_payment_remove_price_and_stop_ask_first(fresh_db, farm, clock):
+    """The three actions that change money or deliveries say exactly what will happen and wait for OK (app.js
+    form[data-confirm]); in Marathi too. The stop question names the date chosen in the form ({from}, {last})."""
+    a = fresh_db
+    meera(a, farm)
+    sid = meera_sid(a, farm)
+    clock("2027-01-13 10:00")
+    admin = login(a, "admin", "admin123")
+    admin.post("/admin/milk/payments", {"customer_id": farm["meera"], "amount": "500", "mode": "UPI",
+                                        "date": "2027-01-13", "month": "2027-01"})
+    bill = html.unescape(text(admin.get(f"/admin/milk/bills/{farm['meera']}?month=2027-01")))
+    assert 'data-confirm="Remove the payment of ₹500.00 on 13 Jan 2027? The balance due goes up by ₹500.00."' in bill
+    settings = html.unescape(text(admin.get("/farm/milk/settings")))
+    assert re.search(r'data-confirm="Remove the price of ₹[\d,.]+ per litre from \d\d \w{3} \d{4}\? Deliveries from that'
+                     r' date are billed at the price before it\."', settings)
+    def months_of(raw):  # the attribute as sent (quotes escaped), then read as the browser does
+        return json.loads(html.unescape(re.search(r'data-months="([^"]+)"', raw)[1]))
+    # the admin's sheet and the customer's own milk settings (the same card)
+    for raw in (text(admin.get(f"/farm/milk/customers/{sid}/panel")),
+                text(meera(a, farm).get(f"/milk/{sid}/settings"))):
+        assert ('data-confirm="Stop the milk from {from}? The last delivery day is {last}. Bills and payments are'
+                ' kept."') in html.unescape(raw)
+        months = months_of(raw)
+        assert months[0] == "Jan" and months[11] == "Dec" and len(months) == 12
+    admin.get("/lang/mr")
+    raw = text(admin.get(f"/farm/milk/customers/{sid}/panel"))
+    assert "पासून दूध बंद करायचे? शेवटचा वितरण दिवस: {last}." in html.unescape(raw)
+    assert months_of(raw) == [a.i18n.MONTHS_MR[i] for i in range(12)]
+    bill = html.unescape(text(admin.get(f"/admin/milk/bills/{farm['meera']}?month=2027-01")))
+    assert "चा ₹500.00 भरणा काढायचा? भरायची बाकी ₹500.00 ने वाढेल." in bill
+    admin.get("/lang/en")
+
+
+def test_an_answer_redraws_tomorrows_line_and_the_waiting_count(fresh_db, farm, clock):
+    """M-02: after Approve, the Today tab's "Tomorrow" line comes back drawn by the same macro as the page, and the
+    menu badge's screen-reader text comes with its number, in the visitor's language."""
+    a, m = fresh_db, meera(fresh_db, farm)
+    sid = meera_sid(a, farm)
+    clock("2027-01-12 10:00")
+    admin = login(a, "admin", "admin123")
+    before = re.search(r'data-html="milk-top">(.*?)</p>', text(admin.get("/farm/milk")), re.S)[1]
+    regular = re.search(r"Tomorrow: ([\d.]+) L</b>", before)[1]
+    m.post(f"/milk/{sid}/day", {"date": "2027-01-13", "qty": str(int(float(regular)) + 3), "action": "set"})
+    m.post(f"/milk/{sid}/day", {"date": "2027-01-20", "qty": "1", "action": "set"})
+    rid13 = one(a, "SELECT id FROM milk_day_requests WHERE subscription_id=%s AND date=%s", (sid, jan(13)))["id"]
+    rid20 = one(a, "SELECT id FROM milk_day_requests WHERE subscription_id=%s AND date=%s", (sid, jan(20)))["id"]
+    r = admin.post(f"/admin/milk/requests/{rid13}/decide", {"action": "accept"}, headers=JSON).get_json()
+    assert r["ok"] and r["page_html"]["milk-top"].startswith(f"<b>Tomorrow: {int(float(regular)) + 3} L</b>")
+    assert r["page_html"]["milk-top"] != before
+    now = re.search(r'data-html="milk-top">(.*?)</p>', text(admin.get("/farm/milk")), re.S)[1]
+    assert now == r["page_html"]["milk-top"]  # the page after a reload shows the same line
+    assert r["waiting_text"] == f"Waiting for an answer: {r['waiting']}"
+    admin.get("/lang/mr")
+    r = admin.post(f"/admin/milk/requests/{rid20}/decide", {"action": "decline"}, headers=JSON).get_json()
+    assert r["ok"] and r["waiting_text"] == f"उत्तराच्या प्रतीक्षेत: {r['waiting']}"
+    admin.get("/lang/en")
+    r = admin.post(f"/admin/milk/requests/{rid20}/decide", {"action": "decline"})  # a plain form: no line worked out
+    assert r.status_code == 302
+
+
+def test_the_customers_table_has_each_balance_as_a_cell(fresh_db, farm, clock):
+    """M-10: the payment reply's page_cells["due-<id>"] (test_a_payment_is_recorded_inline) has a cell to land in."""
+    a = fresh_db
+    meera(a, farm)
+    clock("2027-01-13 10:00")
+    page = text(login(a, "admin", "admin123").get("/farm/milk/customers"))
+    assert f'data-cell="due-{farm["meera"]}">₹' in page

@@ -301,18 +301,44 @@ document.addEventListener('DOMContentLoaded', () => {
       timer = setTimeout(() => { box.hidden = true; }, 5000);
     };
   })();
-  // the menu's red count (requests and reports waiting for the owner), after an answer
-  const setWaiting = n => {
+  // the menu's red count (requests and reports waiting for the owner), after an answer; its screen-reader text too
+  const setWaiting = (n, text) => {
     document.querySelectorAll('[data-milk-badge]').forEach(b => {
       if (!n) { b.remove(); return; }
       b.querySelector('[aria-hidden]').textContent = n;
+      const said = b.querySelector('.sr-only');
+      if (said && text) said.textContent = text;
     });
   };
+
+  // ---- forms that ask first (form[data-confirm]). In the question {from} is the form's from_date and {last} the
+  // day before it, written like the page's dates (data-months: the month names in the visitor's language). Runs
+  // before the inline forms' own handler, so Cancel sends nothing. Without JavaScript the form is sent as it is.
+  document.addEventListener('submit', e => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement) || !form.dataset.confirm) return;
+    let question = form.dataset.confirm;
+    const day = form.elements.from_date && form.elements.from_date.value;
+    if (day && form.dataset.months) {
+      const months = JSON.parse(form.dataset.months);
+      const from = new Date(day + 'T00:00:00');
+      const last = new Date(from);
+      last.setDate(from.getDate() - 1);
+      const write = d => `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]} ${d.getFullYear()}`;
+      question = question.replace('{from}', write(from)).replace('{last}', write(last));
+    }
+    if (!window.confirm(question)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
 
   // ---- inline forms (form[data-inline]): sent without leaving the page; the server answers with JSON. Then the
   // row goes (data-inline-remove), shows a word (data-inline-done) or gets its new values ([data-cell] by name).
   // Without JavaScript they are ordinary forms that come back to the page.
-  const inline = form => form.addEventListener('submit', async e => {
+  // Bound once per form: a sheet the server drew on the page (?open=) is bound with the page, then again when it
+  // moves into the side sheet; two handlers would send the form twice (a payment recorded twice).
+  const inline = form => !form.dataset.inlineBound && (form.dataset.inlineBound = '1') && form.addEventListener('submit', async e => {
     e.preventDefault();
     const body = new FormData(form);
     if (e.submitter && e.submitter.name) body.append(e.submitter.name, e.submitter.value);
@@ -329,13 +355,16 @@ document.addEventListener('DOMContentLoaded', () => {
     buttons.forEach(b => { b.disabled = false; });
     toast(answer.message, answer.ok);
     if (!answer.ok) return;
-    if ('waiting' in answer) setWaiting(answer.waiting);
+    if ('waiting' in answer) setWaiting(answer.waiting, answer.waiting_text);
     const row = form.closest('[data-row]') || form.closest('.sheet, .sheet-inline') || document;
     Object.entries(answer.cells || {}).forEach(([name, text]) => {
       row.querySelectorAll(`[data-cell="${name}"]`).forEach(c => { c.textContent = text; });
     });
     Object.entries(answer.page_cells || {}).forEach(([name, text]) => {  // e.g. the Bills tab's totals
       document.querySelectorAll(`[data-cell="${name}"]`).forEach(c => { c.textContent = text; });
+    });
+    Object.entries(answer.page_html || {}).forEach(([name, html]) => {  // a line drawn by the server's template
+      document.querySelectorAll(`[data-html="${name}"]`).forEach(c => { c.innerHTML = html; });
     });
     if ('exception' in answer && row.classList) {
       row.classList.toggle('exception', answer.exception);

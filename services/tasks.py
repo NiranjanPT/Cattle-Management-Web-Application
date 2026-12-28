@@ -22,6 +22,13 @@ STATUS_BADGES = {UNASSIGNED: "warn", ASSIGNED: "", SUBMITTED: "new", REWORK: "ba
 ADMIN_TABS = {"to_assign": UNASSIGNED, "assigned": ASSIGNED, "submitted": SUBMITTED, "rework": REWORK, "done": DONE,
               "all": None}
 DEFAULT_TAB = "submitted"
+# with no ?tab=, the admin's page opens on the first of these that has tasks (work waiting), else on DEFAULT_TAB
+WORK_TABS = ("submitted", "to_assign", "rework", "assigned")
+
+
+def first_tab_with_work(counts):
+    """The tab to open when none is asked for. counts: {status: number of tasks}."""
+    return next((tab for tab in WORK_TABS if counts.get(ADMIN_TABS[tab])), DEFAULT_TAB)
 
 # the history of a task (task_events.action), as shown
 ACTIONS = {"create": "Created", "assign": "Assigned", "submit": "Submitted", "rework": "Sent back for rework",

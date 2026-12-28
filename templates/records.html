@@ -28,7 +28,7 @@
   {%- elif f[0] == 'pregnancy' -%}<span class="badge {{ 'ok' if val == 'Confirmed' else 'bad' if val == 'Not pregnant' else 'warn' }}">{{ _(val) if val else '' }}</span>
   {%- elif val is none -%}{%- elif f[2] == 'number' -%}{{ val|num }}{%- else -%}{{ val|dv }}{%- endif -%}</td>{% endfor %}
 {% set which = r.tag_no ~ ' ' ~ r[cfg.date] %}
-<td class="no-print acts">{% if kind == 'vaccinations' and r.next_due and not r.given_later and r.next_due <= due_by %}<a class="btn sm" href="{{ url_for('record_form', kind='vaccinations', given=r.id, back=request.full_path) }}" aria-label="{{ _('Mark as given') }} {{ r.tag_no }} {{ r.vaccine|dv }}">💉 {{ _('Mark as given') }}</a>{% endif %}<a href="{{ url_for('record_form', kind=kind, rid=r.id) }}" aria-label="{{ _('Edit') }} {{ which }}">{{ _('Edit') }}</a>
+<td class="no-print acts">{% if kind == 'vaccinations' and r.next_due and not r.given_later and r.next_due <= due_by %}<a class="btn sm" href="{{ url_for('record_form', kind='vaccinations', given=r.id, back=request.full_path) }}" aria-label="{{ _('Mark as given') }} {{ r.tag_no }} {{ r.vaccine|dv }}">💉 {{ _('Mark as given') }}</a>{% endif %}<a href="{{ url_for('record_form', kind=kind, rid=r.id, back=request.full_path) }}" aria-label="{{ _('Edit') }} {{ which }}">{{ _('Edit') }}</a>
   <form method="post" action="{{ url_for('record_delete', kind=kind, rid=r.id) }}" class="inline" onsubmit="return confirm({{ _('Delete this record?')|tojson|forceescape }})">
   <input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="danger sm" aria-label="{{ _('Delete') }} {{ which }}">{{ _('Delete') }}</button></form></td></tr>
 {% else %}<tr><td colspan="12" class="muted">{{ _('No records.') }}</td></tr>{% endfor %}

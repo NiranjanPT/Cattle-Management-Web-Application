@@ -201,6 +201,8 @@ def login_required(*roles):
         def wrapper(*a, **kw):
             user = current_user()
             if user is None:
+                if request.method == "GET" and not _wants_json():  # an inline button gets no page to show it on
+                    flash(tr("Please log in to continue."), "ok")
                 return redirect(url_for("login", next=request.path))
             if roles and user["role"] not in roles:
                 abort(403)
@@ -214,6 +216,7 @@ FARM = ("admin", "staff")
 
 @app.before_request
 def csrf_protect():
+    g.started = time.perf_counter()  # for the busy log: how long the request had run
     session.permanent = True  # a cookie with an expiry date (see PERMANENT_SESSION_LIFETIME)
     if "csrf" not in session:
         session["csrf"] = secrets.token_hex(16)
@@ -240,7 +243,12 @@ def fdate(d, fmt="%d %b %Y"):
     return i18n.date_text(d, fmt, lang()) if d else ""
 
 
-app.jinja_env.globals.update(_=tr, LANGS=i18n.LANGS, BRAND=i18n.BRAND, COMPANY=i18n.COMPANY,
+def short_months():
+    """Jan … Dec in the visitor's language, as fdate writes them (for dates the browser writes, e.g. a confirm)."""
+    return [fdate(date(2001, m, 1), "%b") for m in range(1, 13)]
+
+
+app.jinja_env.globals.update(_=tr, short_months=short_months, LANGS=i18n.LANGS, BRAND=i18n.BRAND, COMPANY=i18n.COMPANY,
                              TAGLINE=i18n.TAGLINE, NAKSHATRAS=nak.NAKSHATRAS, nakshatra_name=nak.name)
 
 # Text people type (animal names, notes, product names...) is stored as typed. In Marathi it is shown
@@ -323,8 +331,7 @@ def render_template(name, **context):
 
 @app.route("/lang/<code>")
 def set_lang(code):
-    nxt = request.args.get("next", "")
-    resp = redirect(nxt if nxt.startswith("/") and not nxt.startswith(("//", "/\\")) else url_for("index"))
+    resp = redirect(safe_local_url(request.args.get("next"), url_for("index")))
     if code in i18n.LANGS:
         resp.set_cookie("lang", code, max_age=365 * 24 * 3600, samesite="Lax", httponly=True)
     return resp
@@ -656,10 +663,10 @@ def login():
         user = q("SELECT * FROM users WHERE username=%s", (request.form["username"].strip(),), one=True)
         if user and user["active"] and check_password_hash(user["password_hash"], request.form["password"]):
             session["user_id"] = user["id"]
-            nxt = request.args.get("next", "")
-            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("index"))
+            return redirect(safe_local_url(request.args.get("next"), url_for("index")))
         flash(tr("Wrong username or password, or the account is disabled."), "error")
-    return render_template("login.html")
+        return render_template("login.html", username=request.form["username"].strip())  # typed again: only the password
+    return render_template("login.html", username="")
 
 
 @app.route("/logout")
@@ -714,27 +721,31 @@ def register():
 @app.route("/profile", methods=["GET", "POST"])
 @login_required()
 def profile():
+    """The user's own details and password. Everything is checked first: with any problem nothing is saved, and
+    the form comes back with what was typed and the problem beside its field."""
     user = current_user()
-    if request.method == "POST":
-        f = request.form
-        address, city, pincode, problem = _address(f, required=user["role"] == "customer")
-        if problem:
-            flash(problem, "error")
-            return redirect(url_for("profile"))
+    if request.method != "POST":
+        return render_template("profile.html", form=user, errors={})
+    f = request.form
+    address, city, pincode, problem = _address(f, required=user["role"] == "customer")
+    errors = {}
+    if problem:
+        errors["pincode" if pincode and not PINCODE.fullmatch(pincode) else "address"] = problem
+    if f.get("new_password"):
+        if not check_password_hash(user["password_hash"], f.get("old_password", "")):
+            errors["old_password"] = tr("Current password is wrong.")
+        elif len(f["new_password"]) < 6:
+            errors["new_password"] = tr("New password must be at least 6 characters.")
+    if errors:
+        flash(tr("Nothing was saved: please correct the fields marked below."), "error")
+        return render_template("profile.html", form=f, errors=errors)
+    with get_db().transaction():
         ex("UPDATE users SET full_name=%s, phone=%s, email=%s, address=%s, city=%s, pincode=%s WHERE id=%s",
            (f["full_name"], f.get("phone"), f.get("email"), address, city, pincode, user["id"]))
         if f.get("new_password"):
-            if not check_password_hash(user["password_hash"], f.get("old_password", "")):
-                flash(tr("Current password is wrong; password not changed."), "error")
-                return redirect(url_for("profile"))
-            if len(f["new_password"]) < 6:
-                flash(tr("New password must be at least 6 characters."), "error")
-                return redirect(url_for("profile"))
-            ex("UPDATE users SET password_hash=%s WHERE id=%s",
-               (generate_password_hash(f["new_password"]), user["id"]))
-        flash(tr("Profile saved."), "ok")
-        return redirect(url_for("profile"))
-    return render_template("profile.html")
+            ex("UPDATE users SET password_hash=%s WHERE id=%s", (generate_password_hash(f["new_password"]), user["id"]))
+    flash(tr("Profile saved."), "ok")
+    return redirect(url_for("profile"))
 
 
 # ---------------------------------------------------------------- admin: users
@@ -745,7 +756,7 @@ def users():
     role, s = request.args.get("role", ""), request.args.get("q", "").strip()
     city, pin = _place_filters()
     sort = request.args.get("sort", "") if request.args.get("sort") in USER_SORTS else ""
-    sql, args = "SELECT * FROM users WHERE TRUE", []
+    sql, args = f"SELECT users.*, {_USER_KEPT_SQL} FROM users WHERE TRUE", []
     if role:
         sql += " AND role=%s"
         args.append(role)
@@ -773,6 +784,13 @@ def _place_filters():
     return request.args.get("city", "").strip(), re.sub(r"\D", "", request.args.get("pincode", ""))
 
 
+# why an account cannot be removed (user_delete refuses it): 'milk' (subscriptions or payments make up its bills),
+# 'orders' (the sales history), or NULL. The Users list and the user form show this in place of Remove.
+_USER_KEPT_SQL = ("CASE WHEN EXISTS (SELECT 1 FROM milk_subscriptions ms WHERE ms.customer_id=users.id)"
+                  " OR EXISTS (SELECT 1 FROM milk_payments mp WHERE mp.customer_id=users.id) THEN 'milk'"
+                  " WHEN EXISTS (SELECT 1 FROM orders o WHERE o.user_id=users.id) THEN 'orders' END AS kept_reason")
+USER_KEPT = {"milk": "Kept: milk bills", "orders": "Kept: orders"}
+
 # the Users list's sort orders: (label, ORDER BY)
 USER_SORTS = {"": ("Role and name", "role, full_name"), "name": ("Name", "lower(full_name)"),
               "city": ("City", "lower(city) NULLS LAST, lower(full_name)"),
@@ -784,7 +802,7 @@ USER_SORTS = {"": ("Role and name", "role, full_name"), "name": ("Name", "lower(
 @app.route("/admin/users/<int:uid>/edit", methods=["GET", "POST"])
 @login_required("admin")
 def user_form(uid=None):
-    u = q("SELECT * FROM users WHERE id=%s", (uid,), one=True) if uid else None
+    u = q(f"SELECT users.*, {_USER_KEPT_SQL} FROM users WHERE id=%s", (uid,), one=True) if uid else None
     if uid and not u:
         abort(404)
     if request.method == "POST":
@@ -845,6 +863,7 @@ def user_password(uid):
 @app.route("/admin/users/<int:uid>/delete", methods=["POST"])
 @login_required("admin")
 def user_delete(uid):
+    """Remove an account, unless its records must stay (milk bills, orders): _USER_KEPT_SQL, shown on the pages."""
     u = q("SELECT * FROM users WHERE id=%s", (uid,), one=True) or abort(404)
     orders = q("SELECT COUNT(*) AS n FROM orders WHERE user_id=%s", (uid,), one=True)["n"]
     milk_history = q("SELECT EXISTS (SELECT 1 FROM milk_subscriptions WHERE customer_id=%s)"
@@ -1145,8 +1164,9 @@ def cattle_profile(cid):
 def cattle_delete(cid):
     ex("DELETE FROM cattle WHERE id=%s", (cid,))
     flash(tr("Animal and all its records deleted."), "ok")
-    back = request.form.get("back", "")  # the register sends its own URL, so search and filter are kept
-    return redirect(back if back.startswith("/cattle") and not back.startswith("//") else url_for("cattle_list"))
+    # the register sends its own URL, so search and filter are kept
+    back = safe_local_url(request.form.get("back"), url_for("cattle_list"))
+    return redirect(back if back.startswith("/cattle") else url_for("cattle_list"))
 
 
 # ---------------------------------------------------------------- health, vaccination, feeding, breeding, milk
@@ -1401,7 +1421,7 @@ def record_delete(kind, rid):
     cfg = RECORDS.get(kind) or abort(404)
     ex(f"DELETE FROM {cfg['table']} WHERE id=%s", (rid,))
     flash(tr("Record deleted."), "ok")
-    return redirect(request.referrer or url_for("records", kind=kind))
+    return redirect(safe_local_url(request.referrer, url_for("records", kind=kind)))
 
 
 # ---------------------------------------------------------------- bulk import (CSV / Excel) and Excel export
@@ -1682,11 +1702,21 @@ def unassign_tasks_of(uid):
     return len(rows)
 
 
-def _admin_task_filter():
-    """The admin's Tasks page and export: (tab, staff id, SQL, args, order) from ?tab= and ?staff=."""
+def _task_counts(staff_id):
+    """{status: number of tasks}, of one staff member's when staff_id."""
+    by_staff = " WHERE assigned_to=%s" if staff_id else ""
+    return {r["status"]: r["n"] for r in q(f"SELECT status, COUNT(*) AS n FROM tasks{by_staff} GROUP BY status",
+                                           (staff_id,) if staff_id else ())}
+
+
+def _admin_task_filter(counts=None):
+    """The admin's Tasks page and export: (tab, staff id, SQL, args, order) from ?tab= and ?staff=. With no tab
+    asked for, the first tab with work waiting (taskflow.first_tab_with_work), so the page never opens empty while
+    tasks wait in another tab. counts: _task_counts(staff_id) if the caller has them already."""
     tab = request.args.get("tab")
-    tab = tab if tab in taskflow.ADMIN_TABS else taskflow.DEFAULT_TAB
     staff_id = request.args.get("staff", type=int)
+    if tab not in taskflow.ADMIN_TABS:
+        tab = taskflow.first_tab_with_work(counts if counts is not None else _task_counts(staff_id))
     status = taskflow.ADMIN_TABS[tab]
     where, args = ("t.status=%s", [status]) if status else ("TRUE", [])
     if staff_id:
@@ -1722,6 +1752,7 @@ def _safe_back(default):
     return safe_local_url(request.values.get("back", ""), default)
 
 
+app.jinja_env.globals.update(USER_KEPT=USER_KEPT)
 app.jinja_env.globals.update(TASK_KINDS=TASK_KINDS, REPEATS=REPEATS, BREEDING=breeding, TASKFLOW=taskflow,
                              RECORD_KINDS=tuple(TASK_ITEM_FIELD),
                              agni_on=lambda d: panchang.day_info(d)["agni"],
@@ -1740,14 +1771,12 @@ def tasks():
         return render_template("tasks.html", admin=False, rework_rows=mine(taskflow.REWORK),
                                todo_rows=mine(taskflow.ASSIGNED), waiting_rows=mine(taskflow.SUBMITTED),
                                done_rows=mine(taskflow.DONE, "t.approved_at DESC NULLS LAST, t.id DESC LIMIT 20"))
-    tab, staff_id, where, args, order = _admin_task_filter()
+    counts = _task_counts(request.args.get("staff", type=int))
+    tab, staff_id, where, args, order = _admin_task_filter(counts)
     # 25 a page, by their ids; then the full rows (with animals, assignee and remark) for that page
     ids, pager = paged(f"SELECT t.id, t.due_date, t.approved_at FROM tasks t WHERE {where}", args,
                        order=order.replace("t.", ""))
     rows = _task_rows("t.id = ANY(%s)", ([r["id"] for r in ids],), order=order) if ids else []
-    by_staff = " WHERE assigned_to=%s" if staff_id else ""
-    counts = {r["status"]: r["n"] for r in q(f"SELECT status, COUNT(*) AS n FROM tasks{by_staff} GROUP BY status",
-                                              (staff_id,) if staff_id else ())}
     staff = q("SELECT id, full_name, active FROM users WHERE role='staff' ORDER BY active DESC, full_name")
     return render_template("tasks.html", admin=True, tab=tab, staff_id=staff_id, rows=rows, pager=pager,
                            counts=counts, staff=staff)
@@ -2253,7 +2282,7 @@ def order_status(oid):
                 problem = tr("The expected delivery date cannot be in the past.")  # a date already saved may have passed
             if problem:
                 flash(problem, "error")
-                return redirect(request.referrer or url_for("manage_orders"))
+                return redirect(safe_local_url(request.referrer, url_for("manage_orders")))
         # return stock when an order is cancelled, take it again if un-cancelled
         if new == "Cancelled" and o["status"] != "Cancelled":
             ex("UPDATE products SET stock=stock+(SELECT qty FROM order_items i WHERE i.order_id=%s AND"
@@ -2274,7 +2303,7 @@ def order_status(oid):
         flash(tr("Order #{id} confirmed: expected delivery {date}.", id=oid, date=fdate(expected)), "ok")
     else:
         flash(tr("Order #{id} marked {status}.", id=oid, status=tr(new)), "ok")
-    return redirect(request.referrer or url_for("manage_orders"))
+    return redirect(safe_local_url(request.referrer, url_for("manage_orders")))
 
 
 @app.route("/admin/home-delivery", methods=["POST"])
@@ -3286,8 +3315,12 @@ def milk_request_decide(rid):
             return _reply(tr("This request has already been answered."), ok=False, status=409)
         ex("UPDATE milk_day_requests SET status=%s, owner_remark=%s, decided_by=%s, decided_at=now() WHERE id=%s",
            ("Accepted" if action == "accept" else "Declined", remark, current_user()["id"], rid))
+    page_html = {}
+    if _wants_json():  # the Today tab's "Tomorrow" line, which an answer for tomorrow changes
+        top_line = flask.get_template_attribute("_milk_top.html", "top_line")
+        page_html["milk-top"] = str(top_line(_milk_top(farm_today() + timedelta(days=1))))
     return _reply(tr("Accepted: {qty} L on {date}.", qty=num(r["qty"]), date=fdate(r["date"])) if action == "accept"
-                  else tr("Declined: the regular milk applies on {date}.", date=fdate(r["date"])))
+                  else tr("Declined: the regular milk applies on {date}.", date=fdate(r["date"])), page_html=page_html)
 
 
 @app.route("/admin/milk/complaints")
@@ -3428,7 +3461,9 @@ def milk_payment_add():
     total = msub.bill_totals(*(sum((r[k] for r in rows), Decimal(0)) for k in ("opening", "milk", "products", "paid")))
     return _reply(tr("Payment of {amount} recorded.", amount=money(amount)), back=url_for("farm_milk_bills"),
                   cells={"paid": money(row["paid"]), "due": money(row["due"])},
-                  page_cells={"total-paid": money(total["paid"]), "total-due": money(total["due"])})
+                  # the Bills tab's totals row, and the customer's balance in the Customers table beside the sheet
+                  page_cells={"total-paid": money(total["paid"]), "total-due": money(total["due"]),
+                              f"due-{uid}": money(row["due"])})
 
 
 @app.route("/admin/milk/payments/<int:pid>/delete", methods=["POST"])
@@ -3457,6 +3492,7 @@ def _reply(message, ok=True, back=None, status=None, **data):
         body = {"ok": ok, "message": message, **data}
         if current_user()["role"] == "admin":
             body["waiting"] = sum(milk_waiting(farm_today()))
+            body["waiting_text"] = tr("Waiting for an answer: {n}", n=body["waiting"])  # the badge's screen-reader text
         return body, 200 if ok else (status or 400)
     flash(message, "ok" if ok else "error")
     return redirect(_safe_back(back or url_for("farm_milk")))
@@ -3502,6 +3538,13 @@ def _open_complaints():
     return [{**r, "planned": planned.get((r["subscription_id"], r["date"]))} for r in rows]
 
 
+def _milk_top(tomorrow):
+    """The Today tab's first line: tomorrow's litres in all and by milk, customers getting milk, and paused."""
+    going, not_going, _, by_milk, _ = _delivery_sheet(tomorrow)
+    return {"litres": sum(by_milk.values(), Decimal(0)), "by_milk": sorted(by_milk.items()),
+            "customers": len({r["sub"]["customer_id"] for r in going}), "paused": len(not_going)}
+
+
 @app.route("/farm/milk")
 @login_required(*FARM)
 def farm_milk():
@@ -3518,9 +3561,7 @@ def farm_milk():
     elif d == today:
         show = "today"
     slot = {"morning": "Morning", "evening": "Evening"}.get(show)
-    t_going, t_not, _, t_by_milk, _ = _delivery_sheet(tomorrow)
-    top = {"litres": sum(t_by_milk.values(), Decimal(0)), "by_milk": sorted(t_by_milk.items()),
-           "customers": len({r["sub"]["customer_id"] for r in t_going}), "paused": len(t_not)}
+    top = _milk_top(tomorrow)
     going, not_going, totals, by_milk, orders = _delivery_sheet(d)
     markable = d <= today
     rows = _mark_rows(d) if markable else going
@@ -3888,12 +3929,25 @@ def admin_analytics_json():
     return data
 
 
+def _error_chain(e):
+    """The error and what led to it, first line of each: "PoolTimeout: ... <- OperationalError: server closed..."."""
+    parts, seen = [], set()
+    while e is not None and id(e) not in seen and len(parts) < 5:
+        seen.add(id(e))
+        text = str(e).strip().splitlines()
+        parts.append(f"{type(e).__name__}: {text[0]}" if text else type(e).__name__)
+        e = e.__cause__ or e.__context__
+    return " <- ".join(parts)
+
+
 @app.errorhandler(psycopg_pool.PoolTimeout)
 @app.errorhandler(psycopg.OperationalError)
 def db_busy(e):
     """No connection to the database within POOL_WAIT_SECONDS, or it dropped: a friendly page, not a bare 500.
     The connection (if any) goes back to the pool, which replaces broken ones, so the next request just works."""
-    app.logger.warning("database busy or unreachable: %s %s", type(e).__name__, pool.get_stats())
+    took = time.perf_counter() - g.get("started", time.perf_counter())
+    app.logger.warning("database busy or unreachable: %s %s after %.1f s: %s; pool %s", request.method,
+                       request.path, took, _error_chain(e), pool.get_stats())
     g.db_down = True
     db = g.pop("db", None)
     if db is not None:

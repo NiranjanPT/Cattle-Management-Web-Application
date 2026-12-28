@@ -1,0 +1,7 @@
+{# The Today tab's first line: tomorrow's litres (by milk), customers and paused. Also sent to the page after a
+   request is answered (app.milk_request_decide, page_html), so it is drawn by this one macro. #}
+{% macro top_line(top) -%}
+<b>{{ _('Tomorrow: {litres} L', litres=top.litres|num) }}</b>
+  {%- if top.by_milk %} ({% for milk, l in top.by_milk %}{{ milk|dv }} {{ l|num }} L{{ ', ' if not loop.last }}{% endfor %}){% endif %}
+  · {{ _('1 customer') if top.customers == 1 else _('{n} customers', n=top.customers) }} · {{ _('{n} paused', n=top.paused) }}
+{%- endmacro %}

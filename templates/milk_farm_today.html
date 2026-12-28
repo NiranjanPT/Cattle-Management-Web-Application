@@ -8,9 +8,7 @@
 {% include "_milk_farm_tabs.html" %}
 <p class="print-only bill-brand"><b>{{ _(COMPANY) }}</b></p>
 
-<p class="card milk-top no-print"><b>{{ _('Tomorrow: {litres} L', litres=top.litres|num) }}</b>
-  {%- if top.by_milk %} ({% for milk, l in top.by_milk %}{{ milk|dv }} {{ l|num }} L{{ ', ' if not loop.last }}{% endfor %}){% endif %}
-  · {{ _('1 customer') if top.customers == 1 else _('{n} customers', n=top.customers) }} · {{ _('{n} paused', n=top.paused) }}</p>
+{% import "_milk_top.html" as mt %}<p class="card milk-top no-print" data-html="milk-top">{{ mt.top_line(top) }}</p>
 
 {% set n_wait = requests|length + complaints|length %}
 {% if n_wait %}

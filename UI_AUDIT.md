@@ -430,6 +430,65 @@ Neon test branch: connections were dropped or slow to open several times between
 the app showed the busy page (or a setup error) and the next request worked, without a restart. The "5 busy pages
 out of 10" load result was not seen again: no load test ran today.
 
+### Part 3: safety and small flows (on branch audit-fixes, not committed)
+| Item | What changed | Files | Tests | Browser (test branch, desktop EN) |
+|---|---|---|---|---|
+| M-13, M-14, C-20: ask first | Remove payment, Remove price and Stop the milk say what will happen and wait for OK. The stop question names the date chosen in the form and the day before it, written like the page's dates (month names from the server, Marathi too). Cancel sends nothing, also on the inline sheet | static/app.js (form[data-confirm]), templates/milk_bill.html, milk_farm_settings.html, _milk_sub_card.html, app.py short_months, i18n.py | test_milk.py::test_remove_payment_remove_price_and_stop_ask_first | Stop on 20 Jan 2027: "Stop the milk from 20 Jan 2027? The last delivery day is 19 Jan 2027. Bills and payments are kept."; Cancel sent nothing |
+| M-02: Today after an answer | Approve / Reject sends back the "Tomorrow" line, drawn by the same macro as the page (page_html), and the menu badge's screen-reader text with its number (waiting_text) | app.py milk_request_decide, _milk_top, _reply; templates/_milk_top.html (new), milk_farm_today.html; static/app.js | test_milk.py::test_an_answer_redraws_tomorrows_line_and_the_waiting_count (the existing exact-HTML check of the line unchanged) | Approve 3 L: "Tomorrow: 1 L" → "Tomorrow: 3 L" at once; badge "2, Waiting for an answer: 2" → "1, … 1" |
+| M-10: balance after a payment | **Found: on a sheet the server draws on the page (?open=, where a sheet form comes back to), one Record payment was sent twice and saved two payments.** Each inline form is now bound once. The reply also refreshes the customer's balance in the Customers table beside the sheet | static/app.js inline(), app.py milk_payment_add, templates/milk_farm_customers.html | test_milk.py::test_a_payment_is_recorded_inline (now also checks the table cell), test_the_customers_table_has_each_balance_as_a_cell, test_ui.py::test_inline_forms_are_bound_once_and_a_confirm_runs_before_them | Before: ₹1,650 → ₹1,450 for one ₹100 payment (2 requests). After: 1 request, sheet and table ₹1,450 → ₹1,350 |
+| C-27: profile | Everything is checked first; with a wrong current password, a short new password or a bad address nothing is saved, and the form comes back with what was typed and the problem beside its field. The details and the password are saved together | app.py profile, templates/profile.html, _address_fields.html, i18n.py | test_flows.py (3 tests) | (final Chrome check) |
+| T-01, D-04: tasks | With no ?tab=, Tasks opens on the first tab with work: Submitted for review, To assign, Needs rework, Assigned; none: Submitted for review as before. The export follows the open tab. The dashboard tile links to /tasks | services/tasks.py first_tab_with_work, app.py _admin_task_filter, _task_counts, templates/dashboard.html | test_flows.py::test_tasks_open_on_the_first_tab_with_work | (final Chrome check) |
+| R-04: record edit | The Edit link carries the list's own address; Save returns to the filtered list | templates/records.html | test_flows.py::test_a_record_edit_returns_to_the_filtered_list | (final Chrome check) |
+| Return addresses | safe_local_url() also for login `next`, the language switch, cattle and record delete and the order status pages (Referer) | app.py | test_flows.py::test_safe_local_url (7 cases), test_login_language_and_deletes_never_send_you_to_another_site | |
+| U-06: users | An account the server would refuse to remove (milk bills, orders) shows "Kept: milk bills" / "Kept: orders" with the reason in a tooltip, in place of Remove, on the list and the form. The server check stays | app.py _USER_KEPT_SQL, users, user_form; templates/users.html, user_form.html | test_flows.py::test_a_kept_account_says_why_instead_of_offering_remove | (final Chrome check) |
+| P-01, V-12: login | A visitor sent to the login page sees "Please log in to continue." (not for inline buttons). After a wrong password the username stays and the cursor goes to the password | app.py login_required, login; templates/login.html | test_flows.py (2 tests) | (final Chrome check) |
+| Busy log | The busy-page log line names the page, how long the request had run and the whole error chain (e.g. PoolTimeout <- OperationalError: server closed the connection unexpectedly), so the first error is recorded, not only the timeout | app.py db_busy, _error_chain | test_pool.py::test_the_busy_log_names_the_page_and_the_first_error | |
+
+Existing test changed (stricter, not weaker): tests/test_milk.py::test_a_payment_is_recorded_inline checked the exact
+set of the payment reply's page_cells; it now also expects the new `due-<customer>` key and checks its value.
+
+**Busy page again, 28 Dec 11:38:38 IST, one user (me, in Chrome), GET /farm/milk/customers?open=1:** 503 after
+about 25 s. Log: PoolTimeout, pool stats connections_lost 1, pool_size 2, pool_available 1, requests_waiting 0.
+The first attempt most likely hung on a connection Neon had closed; the one retry then waited 5 s for a
+replacement. The first error itself was not in the log, hence the new busy log line above. A probe right after
+(requests after 0 to 120 s idle) answered 200 in 1.1–2.2 s every time, so it did not come back on demand. The next
+request worked without a restart.
+
+### Part 3 test runs (28 Dec)
+On the Neon test branch, before the move:
+| Start (IST) | Result | Real first error |
+|---|---|---|
+| 11:59 | 463 passed, 1 failed, 10 errors | test_analytics setup: the first schema reset lost its connection during the migrations. The failure was a bug in my new test (how it read data-months), fixed |
+| 12:33 | 473 passed, 1 failed | the same test (it read the customer's /milk page; the stop form is on /milk/<id>/settings), fixed |
+| 13:15 | 473 passed, 1 failed | test_scripts::test_alembic_downgrade_and_upgrade: "server closed the connection unexpectedly" during the migrations, through the pooler. PostgreSQL had not restarted (start time 11:54). The tests' resets and migrations now use the direct endpoint |
+| 13:58 | 425 passed, 24 failed, 25 errors | All connection. 14:16:24 and 14:28:32: an open connection closed by the server ("server closed the connection unexpectedly"), page busy after 25–26 s. 14:17–14:19: new connections took about 68 s each to open (6 connections, 406.7 s, from the pool's counters; normal is about 0.3 s), so 39 setups and tests got PoolTimeout. 14:28:37–14:28:58: no new connection opened at all. 4 KeyError 'meera' only because the test that adds Meera had failed. No lock, deadlock or assertion about app behaviour |
+| 14:34 (only the 5 failed files) | 107 passed, 1 failed | The earlier failures passed. The one failure: 14:50:40, an open connection closed by the server, page busy after 28 s |
+
+- Windows: Modern Standby only at 09:35:02–09:35:40 (Wi-Fi back at 09:35:40). No sleep, wake, Wi-Fi, DNS or DHCP
+  event after that, so nothing at the times of the failures.
+- The tests use the app's 5 s pool wait. A 30 s wait would not have saved the 14:17–14:19 block (about 68 s per
+  new connection), so the wait was not changed for the tests either.
+
+### Tests moved to PostgreSQL on this PC (28 Dec)
+- `pytest` now uses only DATABASE_URL_TEST_LOCAL. Before anything is dropped it checks that the host is 127.0.0.1
+  or localhost and the database is cattle_test; otherwise, or when it is not set, it stops ("Nothing was touched").
+  It never falls back to another database.
+- `pytest --neon` runs on the Neon test branch (DATABASE_URL_TEST), refusing main's host. Kept for one last run
+  before going live.
+- The one-run-at-a-time lock works on the local database (tried: a second run stops at once).
+- `seed_demo.py` (run by test_scripts) is pointed at the chosen test database for the run only; .env not changed.
+- The local database built with the migrations matches schema.sql: 212 columns, 222 constraints, 54 indexes, nothing
+  only on one side (scratch check: migrations into `public`, schema.sql into a scratch schema, compared, dropped).
+- Local vs Neon settings: the same encoding (UTF8), sorting (C vs C.UTF-8, the same byte order) and extensions
+  (plpgsql only). Different: version 18.4 vs 18.7; server time zone Asia/Calcutta vs Asia/Kolkata (the first
+  migration sets Asia/Kolkata on the database, checked); DateStyle ISO, DMY vs ISO, MDY (dates are written ISO
+  everywhere); lc_messages English_India.1252 vs C.UTF-8; max_connections 100 vs 901;
+  idle_in_transaction_session_timeout 0 vs 5 min; default_text_search_config english vs simple (unused).
+- README: how to set up and run the tests locally, and `--neon`.
+
+**Part 3 result: full suite on the local database 474 passed, 0 failed, in 71 s (28 Dec 14:53–14:55 IST).
+Not committed.**
+
 ## Continue here tomorrow
 **Finished (Parts 1 and 2 committed to branch `audit-fixes` on 28 Dec; not on main):**
 - Step 0: migration 0011 (unique milk index, text_translations manual/updated_by/updated_at). Run only on the test
@@ -438,17 +497,7 @@ out of 10" load result was not seen again: no load test ran today.
 - Part 2: layout, stability, speed (table above).
 - UI_AUDIT.md: the Part 1 and Part 2 results above.
 
-**Left in Part 3 (safety and small flows):**
-- confirms with text before Remove payment, Remove price, Stop milk (EN and MR);
-- Milk Today: the "Tomorrow" summary and the screen-reader waiting count update after an answer (page_cells, setWaiting);
-- M-10: the Customers sheet balance refreshes after a payment;
-- Profile: a wrong current password saves nothing, with the error beside the field;
-- Tasks: open on the first tab with work; D-04: the dashboard tile links to /tasks;
-- Record edit returns to the filtered list;
-- safe_local_url used by login `next`, set_lang, cattle_delete and record_delete;
-- Users: Remove hidden with the reason (has orders / milk records); the server check stays;
-- Login: "Please log in to continue."; V-12: the username kept after a failed login;
-- tests for each.
+**Part 3 (safety and small flows): done on `audit-fixes`, not committed** (table above).
 
 **Left in Part 4 (wording, export, clean-up, Marathi):**
 - Nakshatra: Buffalo label and counts.
@@ -495,9 +544,13 @@ out of 10" load result was not seen again: no load test ran today.
   - Vercel checked by the user: DATABASE_URL has no Preview value;
   - one commit and one push of Parts 1 and 2 to a new branch `audit-fixes` (not main) after a green full suite;
   - Part 3 on `audit-fixes`, not committed or pushed.
+  - keep the 5 s pool wait in the tests too (30 s would not have helped);
+  - the tests run on PostgreSQL 18 on this PC (cattle_test); Neon only with `pytest --neon`.
 
 **Open problems:**
-- The Neon test branch dropped connections or opened them slowly several times on 28 Dec morning (above).
+- The Neon test branch dropped connections or opened them slowly many times on 28 Dec (09:44 to 14:50, above).
+  The app then shows the busy page and recovers by itself, but users on the live site would see it too if main
+  behaves the same; worth watching after going live (the busy log line now names the first error).
 - One 10-request load run had 5 busy pages, not seen again in 4 runs (Part 2 note).
 - With 30 requests at once and a slow translation service, 1–2 pages get the busy page after the 5 s wait. By
   design; the user keeps 5 s.
@@ -512,6 +565,8 @@ out of 10" load result was not seen again: no load test ran today.
 - Never main (ep-cold-salad, real data) or Vercel. Never edit .env. Never print connection strings.
 - pytest wipes the test branch. One run at a time (advisory lock in conftest). Never pytest and browser testing at
   the same time.
+- `pytest` runs on the local cattle_test database (DATABASE_URL_TEST_LOCAL, 127.0.0.1/localhost only);
+  `pytest --neon` on the Neon test branch, for one last run before going live. Never main.
 - Don't edit app.py strings or templates during a run (test_i18n reads app.py from disk; templates load late).
 - The tests read the date when they use it, so a run may cross midnight; check India time with Python (Git Bash
   `TZ=Asia/Kolkata date` prints UTC).

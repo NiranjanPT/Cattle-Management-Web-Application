@@ -65,7 +65,7 @@
   {% if bill.payments %}<table class="compact">
     <thead><tr><th>{{ _('Date') }}</th><th>{{ _('Mode') }}</th><th class="n">{{ _('Amount') }}</th><th>{{ _('Note') }}</th>{% if admin %}<th class="no-print"><span class="sr-only">{{ _('Actions') }}</span></th>{% endif %}</tr></thead>
     {% for p in bill.payments %}<tr><td>{{ p.date|fdate('%d %b %Y') }}</td><td>{{ _(p.mode) }}</td><td class="n">{{ p.amount|money }}</td><td>{{ p.note|dv if p.note }}</td>
-      {% if admin %}<td class="acts no-print"><form method="post" action="{{ url_for('milk_payment_delete', pid=p.id, back=request.full_path) }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="danger sm" aria-label="{{ _('Remove payment') }} {{ p.amount|money }}">{{ _('Remove') }}</button></form></td>{% endif %}</tr>{% endfor %}
+      {% if admin %}<td class="acts no-print"><form method="post" action="{{ url_for('milk_payment_delete', pid=p.id, back=request.full_path) }}" data-confirm="{{ _('Remove the payment of {amount} on {date}? The balance due goes up by {amount}.', amount=p.amount|money, date=p.date|fdate('%d %b %Y')) }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="danger sm" aria-label="{{ _('Remove payment') }} {{ p.amount|money }}">{{ _('Remove') }}</button></form></td>{% endif %}</tr>{% endfor %}
   </table>{% else %}<p class="muted">{{ _('No payments recorded this month.') }}</p>{% endif %}
   {% if admin %}
   <form method="post" action="{{ url_for('milk_payment_add', back=request.full_path) }}" class="stack no-print">

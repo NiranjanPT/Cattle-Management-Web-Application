@@ -39,7 +39,7 @@
     <div class="full actions"><button>{{ _('Pause') }}</button>{% if admin %} <span class="small muted">{{ _('Leave the last day blank to pause until resumed.') }}</span>{% endif %}</div>
   </form></details>
 <details><summary>{{ _('Stop the milk') }}</summary>
-  <form method="post" action="{{ url_for('milk_stop', sid=s.id, back=back_to) }}" class="stack">
+  <form method="post" action="{{ url_for('milk_stop', sid=s.id, back=back_to) }}" class="stack" data-confirm="{{ _('Stop the milk from {from}? The last delivery day is {last}. Bills and payments are kept.') }}" data-months="{{ short_months()|tojson|forceescape }}">
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
     {% set stop_min = [earliest, s.start_date]|max %}
     <label>{{ _('No milk from') }} <input type="date" name="from_date" min="{{ earliest }}" value="{{ stop_min }}" required></label>

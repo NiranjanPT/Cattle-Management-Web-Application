@@ -23,7 +23,7 @@
   <div class="table-wrap"><table class="compact">
     <thead><tr><th>{{ _('Milk') }}</th><th>{{ _('From') }}</th><th class="n">{{ _('Per litre') }}</th><th>{{ _('Set by') }}</th><th><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead>
     {% for h in history %}<tr><td>{{ names.get(h.product_id, '')|dv }}</td><td>{{ h.effective_from|fdate('%d %b %Y') }}</td><td class="n">{{ h.price_per_litre|money }}</td><td>{{ h.by_name|dv if h.by_name }}</td>
-      <td class="acts"><form method="post" action="{{ url_for('milk_price_delete', mid=h.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="danger sm" aria-label="{{ _('Remove price') }} {{ h.effective_from|fdate('%d %b %Y') }}">{{ _('Remove') }}</button></form></td></tr>
+      <td class="acts"><form method="post" action="{{ url_for('milk_price_delete', mid=h.id) }}" data-confirm="{{ _('Remove the price of {price} per litre from {date}? Deliveries from that date are billed at the price before it.', price=h.price_per_litre|money, date=h.effective_from|fdate('%d %b %Y')) }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="danger sm" aria-label="{{ _('Remove price') }} {{ h.effective_from|fdate('%d %b %Y') }}">{{ _('Remove') }}</button></form></td></tr>
     {% else %}<tr><td colspan="5" class="muted">{{ _('No prices yet.') }}</td></tr>{% endfor %}
   </table></div>
 </details>

@@ -281,3 +281,28 @@ def test_a_failed_translation_is_not_left_marked_as_in_flight(fresh_db, farm, mo
         assert a._translate_new({"A note the service failed on"}) is False
     assert a._translating == set()
     check(a)
+
+
+def test_the_busy_log_names_the_page_and_the_first_error(fresh_db, farm, monkeypatch, caplog):
+    """When a dropped connection ends in a PoolTimeout, the log says what happened first, not only the timeout."""
+    a = fresh_db
+    b = login(a, "staff", "staff123")
+    real, calls = a.pool.getconn, []
+
+    def dropped_then_no_replacement(*args, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            try:
+                raise a.psycopg.OperationalError("consuming input failed: server closed the connection unexpectedly")
+            except a.psycopg.OperationalError as lost:
+                raise a.psycopg_pool.PoolTimeout("couldn't get a connection after 5.00 sec") from lost
+        return real(*args, **kw)
+    monkeypatch.setattr(a.pool, "getconn", dropped_then_no_replacement)
+    with caplog.at_level("WARNING"):
+        assert b.get("/cattle").status_code == 503
+    line = next(r.getMessage() for r in caplog.records if "busy or unreachable" in r.getMessage())
+    assert "GET /cattle after " in line
+    assert ("PoolTimeout: couldn't get a connection after 5.00 sec <- OperationalError: consuming input failed:"
+            " server closed the connection unexpectedly") in line
+    assert b.get("/cattle").status_code == 200
+    check(a)
