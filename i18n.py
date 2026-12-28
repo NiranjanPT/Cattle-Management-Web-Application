@@ -650,39 +650,6 @@ MR = {
         "दुपारी 12:00 ते रात्री 11:30 दरम्यान, 5 मिनिटांच्या टप्प्यांत वेळ निवडा.",
     "Cutoff saved: changes for tomorrow close at {time}.": "अंतिम वेळ जतन केली: उद्याचे बदल {time} ला बंद होतील.",
     "Changes for tomorrow closed at {time}.": "उद्याचे बदल {time} ला बंद झाले.",
-    # the admin's Marathi words page
-    "Marathi words": "मराठी शब्द",
-    "Typed text is shown in Marathi on Marathi pages: notes and products by their meaning, names of people, animals"
-    " and places written by sound. Correct any of them here; a correction is never changed by an automatic translation.":
-        "मराठी पानांवर टाइप केलेला मजकूर मराठीत दिसतो: नोंदी आणि उत्पादने त्यांच्या अर्थाने, आणि माणसे, जनावरे व"
-        " ठिकाणांची नावे उच्चारानुसार. येथे कोणताही शब्द दुरुस्त करा; स्वयंचलित भाषांतर दुरुस्ती कधीही बदलत नाही.",
-    "English or Marathi": "इंग्रजी किंवा मराठी",
-    "Kind": "प्रकार",
-    "Meaning": "अर्थ",
-    "Name by sound": "उच्चारानुसार नाव",
-    "{n} word": "{n} शब्द",
-    "{n} words": "{n} शब्द",
-    "{n} corrected": "{n} दुरुस्त",
-    "Add a correction": "दुरुस्ती जोडा",
-    "English": "इंग्रजी",
-    "Marathi": "मराठी",
-    "patil, or a whole note": "patil, किंवा पूर्ण नोंद",
-    "Corrected": "दुरुस्त केले",
-    "Automatic": "स्वयंचलित",
-    "Marathi for {word}": "{word} साठी मराठी",
-    "No words yet: they appear here when Marathi pages show typed text.":
-        "अजून शब्द नाहीत: मराठी पाने टाइप केलेला मजकूर दाखवतील तेव्हा ते येथे येतील.",
-    "Remove the {n} automatic translations? Your corrections are kept; pages ask for the others again.":
-        "{n} स्वयंचलित भाषांतरे काढायची? तुमच्या दुरुस्त्या राहतील; बाकीची पाने पुन्हा मागवतील.",
-    "Clear automatic ones": "स्वयंचलित भाषांतरे काढा",
-    "Removed {n} automatic translations. Pages ask for them again when they need them.":
-        "{n} स्वयंचलित भाषांतरे काढली. गरज लागेल तेव्हा पाने ती पुन्हा मागवतील.",
-    "Fill in the English text, the kind and the Marathi (up to 500 characters each).":
-        "इंग्रजी मजकूर, प्रकार आणि मराठी भरा (प्रत्येकी 500 अक्षरांपर्यंत).",
-    "A name is corrected one word at a time, in English letters only (like patil).":
-        "नाव एका वेळी एक शब्द, फक्त इंग्रजी अक्षरांत दुरुस्त करा (उदा. patil).",
-    "Saved: {source} is shown as {marathi}. Automatic translations never change it.":
-        "जतन केले: {source} आता {marathi} असे दिसेल. स्वयंचलित भाषांतर हे कधीही बदलणार नाही.",
     "We could not confirm that this was saved. Please check before trying again.":
         "हे जतन झाले की नाही याची खात्री करता आली नाही. पुन्हा प्रयत्न करण्यापूर्वी कृपया तपासा.",
     "Kept: milk bills": "ठेवले: दुधाची बिले",

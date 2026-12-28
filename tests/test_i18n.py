@@ -13,7 +13,6 @@ import pytest
 import i18n
 import panchang
 from conftest import ROOT, Browser, login
-from werkzeug.security import generate_password_hash
 
 
 def _template_texts():
@@ -257,7 +256,7 @@ def test_every_plural_text_in_the_templates_has_marathi():
     assert i18n.plural(3, "{n} animal", "{n} animals", "mr") == "3 जनावरे"
 
 
-# ------------------------------------------------------------------ names written by sound, the admin's Marathi words
+# ------------------------------------------------------------------ names written by sound, corrections kept
 
 def test_tokens_that_are_not_words_stay_as_typed_and_are_never_sent():
     for token in ("98220 12345".split()[0], "asha@example.com", "https://vrusha.example/x", "416416", "GIR-101",
@@ -286,34 +285,24 @@ def test_google_down_and_a_word_the_rules_cant_write_stays_as_typed(fresh_db, fa
 
 
 def test_a_correction_is_kept_and_never_overwritten(fresh_db, fake_translator):
+    """A row marked manual (a correction made in the database) is never written over by an automatic save, and the
+    Marathi pages show it; the automatic rows beside it are saved as usual."""
     a = fresh_db
-    admin = login(a, "admin", "admin123")
-    r = admin.post("/admin/translations", {"source": "Gauri", "lang": "mr-name", "translated": "गौरी"},
-                   follow_redirects=True)
-    assert "Saved: gauri is shown as गौरी." in r.get_data(as_text=True)
+    with a.app.app_context():
+        a.get_db().execute("INSERT INTO text_translations (source, lang, translated, manual) VALUES"
+                           " ('gauri', 'mr-name', 'गौरी', TRUE)")
     with a.app.test_request_context():
         a._save_found("mr-name", {"gauri": "नाव:gauri", "patil": "नाव:patil"})  # an automatic save
         rows = {x["source"]: x for x in a.q("SELECT * FROM text_translations WHERE lang='mr-name'")}
-    assert rows["gauri"]["translated"] == "गौरी" and rows["gauri"]["manual"] and rows["gauri"]["updated_by"]
+    assert rows["gauri"]["translated"] == "गौरी" and rows["gauri"]["manual"]
     assert rows["patil"]["translated"] == "नाव:patil" and not rows["patil"]["manual"]
-    page = admin.get("/admin/translations?kind=mr-name&q=ga").get_data(as_text=True)
-    assert "गौरी" in page and "Corrected" in page and "नाव:patil" not in page
-    admin.post("/admin/translations", {"action": "clear"})  # clear the automatic ones: the correction stays
-    with a.app.app_context():
-        left = {(x["source"], x["lang"]): x["translated"] for x in a.q("SELECT * FROM text_translations")}
-    assert left == {("gauri", "mr-name"): "गौरी"}
     with a.app.app_context():
         a.ex("INSERT INTO cattle (tag_no, name, species, sex) VALUES ('TR-10', 'Gauri', 'Cow', 'Female')")
+    admin = login(a, "admin", "admin123")
     admin.get("/lang/mr")
-    assert "गौरी" in admin.get("/cattle").get_data(as_text=True)
+    page = admin.get("/cattle").get_data(as_text=True)
+    assert "गौरी" in page and "नाव:gauri" not in page
     admin.get("/lang/en")
-    assert admin.post("/admin/translations", {"source": "two words", "lang": "mr-name", "translated": "x"},
-                      follow_redirects=True).get_data(as_text=True).count("one word at a time") == 1
-    with a.app.app_context():
-        if not a.q("SELECT 1 FROM users WHERE username='staff9'"):
-            a.ex("INSERT INTO users (username, password_hash, full_name, role) VALUES ('staff9', %s, 'Staff Nine',"
-                 " 'staff')", (generate_password_hash("staff123"),))
-    assert login(a, "staff9", "staff123").get("/admin/translations").status_code == 403  # the admin's page only
 
 
 def test_fixed_meanings_come_before_the_service(fresh_db, fake_translator):

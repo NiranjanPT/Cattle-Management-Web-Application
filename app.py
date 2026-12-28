@@ -628,8 +628,7 @@ def _parent(ep, args, user):
         "import_page": ("records", {"kind": kind}) if kind in RECORDS else ("cattle_list", {}),
         "import_confirm": ("import_page", {}), "tasks": ("dashboard", {}), "task_form": ("tasks", {}), "task_detail": ("tasks", {}),
         "products": ("dashboard", {}), "product_form": ("products", {}), "manage_orders": ("dashboard", {}),
-        "users": ("dashboard", {}), "user_form": ("users", {}), "translations": ("users", {}),
-        "nakshatras": ("calendar", {}),
+        "users": ("dashboard", {}), "user_form": ("users", {}), "nakshatras": ("calendar", {}),
         "shop": site_home if customer else ("dashboard", {}), "cart": ("shop", {}), "my_orders": ("shop", {}),
         "order_detail": ("my_orders", {}) if customer else ("manage_orders", {}),
         "register": ("login", {}), **{p: site_home for p in SITE_PAGES},
@@ -652,7 +651,6 @@ def _page_label(ep, args):
     return tr({"index": "Home", "website": "Home", "dashboard": "Dashboard", "admin_analytics": "Analytics",
                "cattle_list": "Cattle", "tasks": "Tasks",
                "products": "Products and stock", "manage_orders": "Customer orders", "users": "Users",
-               "translations": "Marathi words",
                "calendar": "Calendar", "shop": "Shop", "my_orders": "My orders", "login": "Log in",
                "import_page": "Import from a file", "milk_my": "My milk", "milk_bill": "My bill",
                "milk_settings": "Milk settings", "milk_new": "Start a milk subscription",
@@ -1074,56 +1072,6 @@ def user_password(uid):
         flash(tr("Password reset for {name}. Give them the new password; they can change it on My profile.",
                  name=data_name(u["full_name"])), "ok")
     return redirect(url_for("user_form", uid=uid))
-
-
-TRANSLATION_KINDS = {"mr": "Meaning", "mr-name": "Name by sound"}
-
-
-@app.route("/admin/translations", methods=["GET", "POST"])
-@login_required("admin")
-def translations():
-    """Marathi words: what typed text is shown as in Marathi (meanings, lang 'mr'; names written by sound, lang
-    'mr-name', one word each). The admin corrects a row or adds one: it is then manual, with who and when, and an
-    automatic save never writes over it. "Clear automatic ones" removes the rest; pages ask for them again."""
-    f = request.form
-    if request.method == "POST":
-        back = safe_local_url(f.get("back"), url_for("translations"))
-        if f.get("action") == "clear":
-            n = get_db().execute("DELETE FROM text_translations WHERE NOT manual").rowcount
-            flash(tr("Removed {n} automatic translations. Pages ask for them again when they need them.", n=n), "ok")
-            return redirect(back)
-        kind = f.get("lang") if f.get("lang") in TRANSLATION_KINDS else None
-        source, marathi = (f.get("source") or "").strip(), (f.get("translated") or "").strip()
-        if kind == "mr-name":
-            source = source.lower()  # names are looked up word by word, in small letters (data_name)
-        if not kind or not source or not marathi or len(source) > 500 or len(marathi) > 500:
-            flash(tr("Fill in the English text, the kind and the Marathi (up to 500 characters each)."), "error")
-            return redirect(back)
-        if kind == "mr-name" and not re.fullmatch(r"[a-z]+", source):
-            flash(tr("A name is corrected one word at a time, in English letters only (like patil)."), "error")
-            return redirect(back)
-        _timed(lambda: get_db().execute(  # no id column: not through ex(), which asks for one
-            "INSERT INTO text_translations (source, lang, translated, manual, updated_by, updated_at)"
-            " VALUES (%s, %s, %s, TRUE, %s, now()) ON CONFLICT (source, lang) DO UPDATE SET"
-            " translated=EXCLUDED.translated, manual=TRUE, updated_by=EXCLUDED.updated_by, updated_at=now()",
-            (source, kind, marathi, current_user()["id"])))
-        flash(tr("Saved: {source} is shown as {marathi}. Automatic translations never change it.", source=source,
-                 marathi=marathi), "ok")
-        return redirect(back)
-    s, kind = request.args.get("q", "").strip(), request.args.get("kind", "")
-    sql, args = ("SELECT t.*, u.full_name AS by_name FROM text_translations t"
-                 " LEFT JOIN users u ON u.id=t.updated_by WHERE TRUE"), []
-    if kind in TRANSLATION_KINDS:
-        sql += " AND t.lang=%s"
-        args.append(kind)
-    if s:
-        sql += " AND (t.source ILIKE %s OR t.translated ILIKE %s)"
-        args += [f"%{s}%"] * 2
-    rows, pager = paged(sql, args, order="t.manual DESC, lower(t.source), t.lang")
-    manual = q("SELECT count(*) FILTER (WHERE manual) AS manual, count(*) FILTER (WHERE NOT manual) AS auto"
-               " FROM text_translations", one=True)
-    return render_template("translations.html", rows=rows, pager=pager, s=s, kind=kind, kinds=TRANSLATION_KINDS,
-                           counts=manual)
 
 
 @app.route("/admin/users/<int:uid>/delete", methods=["POST"])

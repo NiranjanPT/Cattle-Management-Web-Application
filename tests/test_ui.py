@@ -364,3 +364,20 @@ def test_a_count_of_one_is_singular(fresh_db, place):
     assert "1 animal<" in text(admin.get("/cattle?q=A-000"))
     users = text(admin.get("/admin/users?role=customer"))
     assert "1 account<" in users
+
+
+def test_the_marathi_words_page_is_gone(fresh_db, place):
+    """Removed at the user's request: no menu item, and its old address is the normal 404 page, for the admin and
+    staff alike. Marathi itself stays: the switch, and typed text and names shown in Marathi."""
+    for who, pw in (("admin", "admin123"), ("staff", "staff123")):
+        b = login(fresh_db, who, pw)
+        for lang in ("en", "mr"):
+            b.get(f"/lang/{lang}")
+            page = text(b.get("/dashboard"))
+            assert "/admin/translations" not in menu_links(page), (who, lang)
+            assert "Marathi words" not in page and "मराठी शब्द" not in page, (who, lang)
+        b.get("/lang/en")
+        r = b.get("/admin/translations")
+        assert r.status_code == 404 and "Page not found" in text(r), who
+    admin = login(fresh_db, "admin", "admin123")
+    assert "/admin/users" in menu_links(text(admin.get("/dashboard")))  # the Users link stays

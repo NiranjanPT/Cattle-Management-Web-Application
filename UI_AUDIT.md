@@ -609,7 +609,7 @@ Found and fixed during the check (tests rerun, 510 passed):
 | F-06: Analytics Back, tile links | Fixed | tests; Chrome: ← Back to the dashboard; 6 tiles with real links |
 | M-05: pincode twice | Fixed | test; Chrome: "Kothrud, Pune - 411038" |
 | L-01 and Marathi typed text | Fixed | tests; Chrome: names by sound (सुनीता देशमुख, रमेश पाटील, पुणे, गौरी, काली); phones, usernames, pincodes as typed; search keeps the English; exports keep the text as typed |
-| Marathi words page | Added | tests; Chrome: a correction is saved, kept after "Clear automatic ones" (38 removed), shown in the menu |
+| Marathi words page | Added, then removed on 28 Dec (user's request) | tests; Chrome: a correction is saved, kept after "Clear automatic ones" (38 removed), shown in the menu |
 | C-15: cutoff | Fixed (a setting) | tests at 20:30 and 18:00 incl. midnight; Chrome with the real clock: 17:00 → tomorrow locked and refused, 18:00 → open, texts EN + MR, bad time refused |
 | Clean-up: bulk POST /milk/deliveries, audit photo | Done | test (POST gone, GET redirect kept); the photo deleted |
 | V-10: contact links | Not a code bug | needs BRAND_PHONE and BRAND_EMAIL in .env / Vercel |
@@ -619,6 +619,11 @@ Found and fixed during the check (tests rerun, 510 passed):
 | M-09: customer search and milk names | No change | the box says "Name, area or phone" |
 | B-01, D-01, A-03 | No change, by design | as in the plan |
 | Not tested in the browser | — | the busy page was not forced on purpose (tests cover it; it appeared for real at 17:00:18 and recovered); print output only through @media print; Google Input Tools quality beyond the samples |
+
+**28 Dec, after going live:** the Marathi words page (/admin/translations) was removed at the user's request: its
+menu item, route, template, texts and its own test. Its address now gives the normal 404 page (tested for admin and
+staff). Everything else stays: the language switch, automatic Marathi for pages and names, and the text_translations
+table with all its columns. A row marked `manual = TRUE` in the database is still never overwritten (tested).
 
 ## Continue here tomorrow
 **Finished (Parts 1 and 2 committed to branch `audit-fixes` on 28 Dec; not on main):**
