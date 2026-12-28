@@ -1,0 +1,11 @@
+{# The one filter bar of every list: a card with the fields, Filter, Clear (only while something is filtered; it keeps
+   the open tab) and how many there are. {% import "_filters.html" as fl with context %}
+   {% call fl.bar(clear_url, active, count) %} the fields {% endcall %} #}
+{% macro bar(clear_url, active, count='', live=none) -%}
+<form class="row card filters no-print" method="get" role="search">
+  {{ caller() }}
+  <button>{{ _('Filter') }}</button>
+  {% if active %}<a class="btn ghost" href="{{ clear_url }}">{{ _('Clear') }}</a>{% endif %}
+  {% if count %}<span class="muted small"{% if live %} data-filter-count="{{ live[1] }}" data-one="{{ live[0] }}" aria-live="polite"{% endif %}>{{ count }}</span>{% endif %}
+</form>
+{%- endmacro %}

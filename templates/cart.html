@@ -1,28 +1,33 @@
-{% extends "base.html" %}{% block title %}{{ _('Cart') }}{% endblock %}
+{% extends "base.html" %}{% import "_fields.html" as fx with context %}{% block title %}{{ _('Cart') }}{% endblock %}
 {% block content %}
-<h1>{{ _('Your cart') }}</h1>
+<div class="row spread page-head"><h1>{{ _('Your cart') }}</h1></div>
 {% include "_delivery_note.html" %}
 {% if lines %}
-<form method="post" data-once>
+{# the delivery details are remembered in this tab (app.js) while quantities are changed or a product is removed #}
+<form method="post" data-once data-remember="cart" data-remember-always>
 <input type="hidden" name="csrf" value="{{ csrf_token }}">
-<div class="card table-wrap"><table class="cart-table">
-<tr><th>{{ _('Product') }}</th><th class="n">{{ _('Price') }}</th><th class="n">{{ _('Quantity') }}</th><th class="n">{{ _('Subtotal') }}</th><th></th></tr>
-{% for l in lines %}<tr><td>{{ l.p.name|dv }}</td><td class="n">{{ l.p.price|money }} / {{ l.p.unit|dv }}</td>
-<td class="n"><input type="number" name="qty_{{ l.p.id }}" value="{{ l.qty }}" min="0" style="width:80px" aria-label="{{ _('Quantity of {product}', product=l.p.name|dv) }}"></td>
-<td class="n">{{ l.sub|money }}</td>
+{# the form's first button is the one Enter presses: it only updates the quantities #}
+<button name="action" value="update" formnovalidate hidden></button>
+<div class="card">
+<div class="table-wrap cards-box"><table class="cards cart-table">
+<thead><tr><th>{{ _('Product') }}</th><th class="n">{{ _('Price') }}</th><th class="n">{{ _('Quantity') }}</th><th class="n">{{ _('Subtotal') }}</th><th><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead>
+<tbody>
+{% for l in lines %}<tr><td class="title">{{ l.p.name|dv }}</td><td class="n" data-label="{{ _('Price') }}">{{ l.p.price|money }} / {{ l.p.unit|dv }}</td>
+<td class="n" data-label="{{ _('Quantity') }}"><input type="number" name="qty_{{ l.p.id }}" value="{{ l.qty }}" min="0" style="width:80px" data-forget aria-label="{{ _('Quantity of {product}', product=l.p.name|dv) }}"{{ fx.inv('qty_%s' % l.p.id) }}>{{ fx.err('qty_%s' % l.p.id) }}</td>
+<td class="n" data-label="{{ _('Subtotal') }}">{{ l.sub|money }}</td>
 {#- formnovalidate: removing or updating must not wait for the delivery details below -#}
-<td class="n"><button class="danger sm" formaction="{{ url_for('cart_remove', pid=l.p.id) }}" formnovalidate
+<td class="n acts"><button class="danger sm" formaction="{{ url_for('cart_remove', pid=l.p.id) }}" formnovalidate
   aria-label="{{ _('Remove {product} from cart', product=l.p.name|dv) }}">{{ _('Remove') }}</button></td></tr>{% endfor %}
-<tr><th colspan="3" class="n">{{ _('Total') }}</th><th class="n">{{ total|money }}</th><th></th></tr>
-</table>
+</tbody>
+<tfoot><tr><th colspan="3" class="n">{{ _('Total') }}</th><th class="n">{{ total|money }}</th><th></th></tr></tfoot>
+</table></div>
 <p><button class="ghost" name="action" value="update" formnovalidate>{{ _('Update quantities') }}</button> <span class="small muted">{{ _('Set a quantity to 0 to remove it.') }}</span></p></div>
 <div class="card"><h2>{{ _('Delivery details') }}</h2>
 <div class="stack two">
-  <label>{{ _('Phone') }} * <input type="tel" name="phone" inputmode="tel" minlength="10" maxlength="20" autocomplete="tel"
-    value="{{ (form.phone if form else user.phone) or '' }}" placeholder="98220 00000" required></label>
-  <label class="full">{{ _('Delivery address') }} * <textarea name="address" autocomplete="street-address" required>{{ form.address if form else ([user.address, ' - '.join([user.city or '', user.pincode or '']|select)]|select|join('
-')) }}</textarea></label>
-  <label class="full">{{ _('Notes (delivery time, etc.)') }} <textarea name="notes">{{ form.notes if form else '' }}</textarea></label>
+  {{ fx.field('phone', _('Phone'), (form.phone if form else user.phone) or '', 'tel', true, inputmode='tel', minlength='10', maxlength='20', autocomplete='tel', placeholder='98220 00000') }}
+  {{ fx.field('address', _('Delivery address'), form.address if form else ([user.address, ' - '.join([user.city or '', user.pincode or '']|select)]|select|join('
+')), 'textarea', true, full=true, autocomplete='street-address') }}
+  {{ fx.field('notes', _('Notes (delivery time, etc.)'), form.notes if form else '', 'textarea', full=true) }}
   {% if subscriber %}<label class="full check"><input type="checkbox" name="bill_with_milk" value="1" {{ 'checked' if (form.bill_with_milk if form else true) }}> {{ _('Deliver with my milk and add to my monthly bill') }}</label>{% endif %}
   <p class="full small muted">{{ _('Pay on delivery, or with your monthly milk bill if ticked above. Phone and address are required.') if subscriber else _('Pay on delivery. Phone and address are required.') }}</p>
   <div class="full actions"><button name="action" value="checkout">{{ _('Place order') }} · {{ total|money }}</button></div>

@@ -1,15 +1,16 @@
 {% extends "base.html" %}{% block title %}{{ _('Create account') }}{% endblock %}
+{% import "_fields.html" as fx with context %}
 {% block content %}
 <div class="auth card" style="max-width:640px">
   <h1>{{ _('Create a customer account') }}</h1>
-  {# a problem keeps what was typed (not the password) #}
+  {# a problem keeps what was typed (not the password); errors: every problem beside its field #}
   <form method="post" class="stack" data-once>
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
-    <label>{{ _('Full name') }} * <input name="full_name" value="{{ form.full_name }}" autocomplete="name" required></label>
-    <label>{{ _('Username') }} * <input name="username" value="{{ form.username }}" autocomplete="username" required></label>
-    <label>{{ _('Password') }} * <input name="password" type="password" minlength="6" autocomplete="new-password" required></label>
-    <label>{{ _('Phone') }} <input name="phone" type="tel" inputmode="tel" value="{{ form.phone }}" autocomplete="tel"></label>
-    <label class="full">{{ _('Email') }} <input name="email" type="email" value="{{ form.email }}" autocomplete="email"></label>
+    {{ fx.field('full_name', _('Full name'), fx.val('full_name'), required=true, autocomplete='name') }}
+    {{ fx.field('username', _('Username'), fx.val('username'), required=true, autocomplete='username') }}
+    {{ fx.field('password', _('Password'), type='password', required=true, minlength='6', autocomplete='new-password') }}
+    {{ fx.field('phone', _('Phone'), fx.val('phone'), 'tel', inputmode='tel', autocomplete='tel') }}
+    {{ fx.field('email', _('Email'), fx.val('email'), 'email', full=true, autocomplete='email') }}
     {% include "_address_fields.html" %}
     <div class="full actions"><button>{{ _('Create account') }}</button> <a class="btn ghost" href="{{ url_for('login') }}">{{ _('Back to log in') }}</a></div>
   </form>

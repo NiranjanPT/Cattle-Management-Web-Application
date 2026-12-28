@@ -1,41 +1,41 @@
 {% extends "base.html" %}{% block title %}{{ _('Edit user') if u else _('Add staff member') }}{% endblock %}
 {% import "_fields.html" as fx with context %}
 {% block content %}
-<h1>{{ _('Edit {name}', name=u.full_name|dn) if u else _('Add staff member') }}</h1>
+<div class="row spread page-head"><h1>{{ _('Edit {name}', name=u.full_name|dn) if u else _('Add staff member') }}</h1></div>
 <div class="card"><form method="post" class="stack two" data-once>
   {# form: what was typed after a problem (never the password), else the saved details; errors: beside their fields #}
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
-  <label>{{ _('Full name') }} <input name="full_name" value="{{ fx.val('full_name') }}" required></label>
-  <label>{{ _('Username') }} <input name="username" value="{{ fx.val('username') }}" autocomplete="off" required{{ fx.inv('username') }}>{{ fx.err('username') }}</label>
+  {{ fx.field('full_name', _('Full name'), fx.val('full_name'), required=true) }}
+  {{ fx.field('username', _('Username'), fx.val('username'), required=true, autocomplete='off') }}
   {% if u %}
-  <label>{{ _('Role') }} <select name="role">
+  {% call fx.field('role', _('Role')) %}<select name="role"{{ fx.inv('role') }}>
     {% for r, l in [('staff', 'Staff'), ('admin', 'Admin'), ('customer', 'Customer')] %}<option value="{{ r }}" {{ 'selected' if form.get('role') == r }}>{{ _(l) }}</option>{% endfor %}
-  </select></label>
+  </select>{% endcall %}
   {% else %}
   {# a staff member's password is chosen once, here; afterwards only they change it, on My profile #}
-  <label>{{ _('Password') }} <input name="password" type="password" minlength="6" autocomplete="new-password" required{{ fx.inv('password') }}>{{ fx.err('password') }}</label>
+  {{ fx.field('password', _('Password'), type='password', required=true, minlength='6', autocomplete='new-password') }}
   {% endif %}
-  <label>{{ _('Phone') }} <input name="phone" value="{{ fx.val('phone') }}"></label>
-  <label>{{ _('Email') }} <input name="email" type="email" value="{{ fx.val('email') }}"></label>
+  {{ fx.field('phone', _('Phone'), fx.val('phone')) }}
+  {{ fx.field('email', _('Email'), fx.val('email'), 'email') }}
   {% set need = false %}{% include "_address_fields.html" %}
-  <label class="check full"><input type="checkbox" name="active" {{ 'checked' if form.get('active') }}> {{ _('Account active (can log in)') }}</label>
+  <label class="check full"><input type="checkbox" name="active" {{ 'checked' if form.get('active') }}{{ fx.inv('active') }}> {{ _('Account active (can log in)') }}{{ fx.err('active') }}</label>
   <div class="full actions"><button>{{ _('Save') }}</button> <a class="btn ghost" href="{{ url_for('users') }}">{{ _('Cancel') }}</a>
-    {% if u and u.id != user.id and u.kept_reason %}<span class="push"><span class="small muted" title="{{ _('This account has records that are kept. Untick Account active to stop them logging in.') }}">{{ _(USER_KEPT[u.kept_reason]) }}</span></span>{% elif u and u.id != user.id %}<button class="danger push" form="remove-user">{{ _('Remove user') }}</button>{% endif %}</div>
+    {% if u and u.id != user.id and u.kept_reason %}<span class="push"><span class="small muted" title="{{ _('This account has records that are kept. Untick Account active to stop them logging in.') }}">{{ _(USER_KEPT[u.kept_reason]) }}</span></span>{% elif u and u.id != user.id %}<button class="danger push" form="remove-user">{{ _('Delete user') }}</button>{% endif %}</div>
 </form>
 <p class="small muted">{{ _("Passwords are set when a staff account is added and changed by their owner on My profile. An admin can reset only a staff member's password. Nobody can see a password.") }}</p>
 {% if u and u.role == 'staff' %}
-<form method="post" action="{{ url_for('user_password', uid=u.id) }}" class="stack two reset-pw">
+<form method="post" action="{{ url_for('user_password', uid=u.id) }}" class="stack two reset-pw" data-once data-remember="password:{{ u.id }}">
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   <h2 class="full">{{ _('Reset password') }}</h2>
   <p class="full small muted">{{ _('For a staff member who has forgotten their password. Give them the new one; they can change it on My profile.') }}</p>
-  <label>{{ _('New password') }} <input name="new_password" type="password" minlength="6" autocomplete="new-password" required></label>
-  <label>{{ _('Confirm new password') }} <input name="confirm_password" type="password" minlength="6" autocomplete="new-password" required></label>
+  {{ fx.field('new_password', _('New password'), type='password', required=true, minlength='6', autocomplete='new-password') }}
+  {{ fx.field('confirm_password', _('Confirm new password'), type='password', required=true, minlength='6', autocomplete='new-password') }}
   <div class="full actions"><button>{{ _('Reset password') }}</button></div>
 </form>
 {% endif %}
 {% if u and u.id != user.id and not u.kept_reason %}
 <form id="remove-user" method="post" action="{{ url_for('user_delete', uid=u.id) }}"
-  onsubmit="return confirm({{ _('Remove the account of {name}? This cannot be undone.', name=u.full_name|dn)|tojson|forceescape }})">
+  onsubmit="return confirm({{ _('Delete the account of {name}? This cannot be undone.', name=u.full_name|dn)|tojson|forceescape }})">
   <input type="hidden" name="csrf" value="{{ csrf_token }}"></form>
 {% endif %}
 </div>

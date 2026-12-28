@@ -8,13 +8,13 @@
   {%- endif %}
 {%- endmacro %}
 {% block content %}
-<div class="row spread">
+<div class="row spread page-head">
   <h1>{{ _('Hindu calendar') }} · {{ _('Shaka') }} {{ shaka }} / {{ _('Vikram Samvat') }} {{ vikram }}</h1>
   <div class="row">
-    <a class="btn ghost sm" href="{{ url_for('calendar', year=year - 1, m=0) }}">← {{ year - 1 }}</a>
-    <a class="btn ghost sm" href="{{ url_for('calendar') }}">{{ _('Today') }}</a>
-    <a class="btn ghost sm" href="{{ url_for('calendar', year=year + 1, m=0) }}">{{ year + 1 }} →</a>
-    <a class="btn sm" href="{{ url_for('nakshatras') }}">{{ _('27 Nakshatras') }}</a>
+    <a class="btn ghost" href="{{ url_for('calendar', year=year - 1, m=0) }}">← {{ year - 1 }}</a>
+    <a class="btn ghost" href="{{ url_for('calendar') }}">{{ _('Today') }}</a>
+    <a class="btn ghost" href="{{ url_for('calendar', year=year + 1, m=0) }}">{{ year + 1 }} →</a>
+    <a class="btn" href="{{ url_for('nakshatras') }}">{{ _('27 Nakshatras') }}</a>
   </div>
 </div>
 <div class="tabs">
@@ -60,10 +60,12 @@
   {{ _('Its first and last days show the time it begins and ends.') }}
   {% if user.role == 'admin' %} {{ _('Red lines are farm events: vaccines due, expected calvings and scheduled tasks. Use + on a day to schedule a task.') }}{% elif user.role == 'staff' %} {{ _('Red lines are farm events: vaccines due, expected calvings and your tasks.') }}{% endif %}</p>
 </div>
-<div class="card table-wrap"><h2>{{ _('The year at a glance') }}</h2><table>
-<tr><th>#</th><th>{{ _('Month') }}</th><th></th><th>{{ _('Starts (Pratipada)') }}</th><th>{{ _('Purnima') }}</th><th>{{ _('Ends (Amavasya)') }}</th></tr>
-{% for m in months %}<tr><td>{{ loop.index }}</td><td><a href="{{ url_for('calendar', year=year, m=loop.index0) }}">{{ (_('Adhika') ~ ' ') if m.adhika }}{{ m.name }}</a></td><td>{{ m.devanagari }}</td>
-{% set o = overview[loop.index0] %}<td>{{ o.first|fdate('%d %b %Y') }}</td>
-<td>{{ o.purnima|fdate('%d %b %Y') if o.purnima else '' }}</td><td>{{ o.last|fdate('%d %b %Y') }}</td></tr>{% endfor %}
+<div class="card table-wrap cards-box"><h2>{{ _('The year at a glance') }}</h2><table class="cards">
+<thead><tr><th>#</th><th>{{ _('Month') }}</th><th></th><th>{{ _('Starts (Pratipada)') }}</th><th>{{ _('Purnima') }}</th><th>{{ _('Ends (Amavasya)') }}</th></tr></thead>
+<tbody>
+{% for m in months %}<tr><td class="nr">{{ loop.index }}</td><td class="title"><a href="{{ url_for('calendar', year=year, m=loop.index0) }}">{{ (_('Adhika') ~ ' ') if m.adhika }}{{ m.name }}</a></td><td class="title-more">{{ m.devanagari }}</td>
+{% set o = overview[loop.index0] %}<td data-label="{{ _('Starts (Pratipada)') }}">{{ o.first|fdate('%d %b %Y') }}</td>
+<td data-label="{{ _('Purnima') }}">{{ o.purnima|fdate('%d %b %Y') if o.purnima else '' }}</td><td data-label="{{ _('Ends (Amavasya)') }}">{{ o.last|fdate('%d %b %Y') }}</td></tr>{% endfor %}
+</tbody>
 </table></div>
 {% endblock %}

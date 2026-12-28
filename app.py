@@ -59,6 +59,7 @@ def _env(name):
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024  # photo uploads and import files
+MAX_UPLOAD = app.config["MAX_CONTENT_LENGTH"] - 64 * 1024  # a chosen file, checked in the page before it is sent: the limit counts the whole form
 app.secret_key = _env("SECRET_KEY")
 # Log out after an hour without a click. Every request restarts the hour, and Flask also refuses
 # a login cookie older than this, so a browser that restores its tabs cannot keep someone signed in.
@@ -725,7 +726,7 @@ def page_numbers(pager):
     return out
 
 
-app.jinja_env.globals.update(page_url=page_url, page_numbers=page_numbers)
+app.jinja_env.globals.update(page_url=page_url, page_numbers=page_numbers, MAX_UPLOAD=MAX_UPLOAD)
 
 
 # NUMERIC columns arrive as Decimal; Decimal(str(v)) also takes ints and floats from Python code
@@ -878,9 +879,10 @@ def login():
         if user and user["active"] and check_password_hash(user["password_hash"], request.form["password"]):
             session["user_id"] = user["id"]
             return redirect(safe_local_url(request.args.get("next"), url_for("index")))
-        flash(tr("Wrong username or password, or the account is disabled."), "error")
-        return render_template("login.html", username=request.form["username"].strip())  # typed again: only the password
-    return render_template("login.html", username="")
+        # typed again: only the password. The message does not say which of the two is wrong
+        return render_template("login.html", username=request.form["username"].strip(), errors={
+            "password": tr("Wrong username or password, or the account is disabled.")})
+    return render_template("login.html", username="", errors={})
 
 
 @app.route("/logout")
@@ -894,33 +896,39 @@ PINCODE = re.compile(r"[1-9][0-9]{5}")  # an Indian pincode: 6 digits, not start
 
 
 def _address(f, required):
-    """(address, city, pincode, problem) from a form. The city is tidied ("navi mumbai" -> "Navi Mumbai"),
+    """(address, city, pincode, {field: problem}) from a form. The city is tidied ("navi mumbai" -> "Navi Mumbai"),
     the pincode must be 6 digits. `required`: a customer needs all three, for delivery and for the filters."""
     address = (f.get("address") or "").strip() or None
     city = " ".join((f.get("city") or "").split()) or None
     if city and city.isascii():
         city = city.title()
     pincode = re.sub(r"\s", "", f.get("pincode") or "") or None
-    problem = None
-    if required and not (address and city and pincode):
-        problem = tr("Please enter your address, city and pincode.")
+    problems = {}
+    if required and not address:
+        problems["address"] = tr("Please enter your address.")
+    if required and not city:
+        problems["city"] = tr("Please enter your city.")
+    if required and not pincode:
+        problems["pincode"] = tr("Please enter your pincode.")
     elif pincode and not PINCODE.fullmatch(pincode):
-        problem = tr("The pincode must be 6 digits, like 416416.")
-    return address, city, pincode, problem
+        problems["pincode"] = tr("The pincode must be 6 digits, like 416416.")
+    return address, city, pincode, problems
 
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
-    """Self sign-up creates a customer account for the shop."""
+    """Self sign-up creates a customer account for the shop. With any problem nothing is saved: the form comes back
+    with what was typed (not the password) and every problem beside its field."""
+    errors = {}
     if request.method == "POST":
         f = request.form
-        address, city, pincode, problem = _address(f, required=True)
+        address, city, pincode, errors = _address(f, required=True)
         if len(f["password"]) < 6:
-            flash(tr("Password must be at least 6 characters."), "error")
-        elif q("SELECT 1 FROM users WHERE username=%s", (f["username"].strip(),)):
-            flash(tr("That username is taken."), "error")
-        elif problem:
-            flash(problem, "error")
+            errors["password"] = tr("Password must be at least 6 characters.")
+        if q("SELECT 1 FROM users WHERE username=%s", (f["username"].strip(),)):
+            errors["username"] = tr("That username is taken.")
+        if errors:
+            flash(tr("Please correct the fields marked below."), "error")
         else:
             uid = ex("INSERT INTO users (username, password_hash, full_name, phone, email, address, city, pincode,"
                      " role) VALUES (%s,%s,%s,%s,%s,%s,%s,%s, 'customer')",
@@ -929,7 +937,7 @@ def register():
             session["user_id"] = uid
             flash(tr("Welcome! Your account is ready."), "ok")
             return redirect(url_for("shop"))
-    return render_template("register.html", form=request.form)
+    return render_template("register.html", form=request.form, errors=errors)
 
 
 @app.route("/profile", methods=["GET", "POST"])
@@ -941,10 +949,7 @@ def profile():
     if request.method != "POST":
         return render_template("profile.html", form=user, errors={})
     f = request.form
-    address, city, pincode, problem = _address(f, required=user["role"] == "customer")
-    errors = {}
-    if problem:
-        errors["pincode" if pincode and not PINCODE.fullmatch(pincode) else "address"] = problem
+    address, city, pincode, errors = _address(f, required=user["role"] == "customer")
     if f.get("new_password"):
         if not check_password_hash(user["password_hash"], f.get("old_password", "")):
             errors["old_password"] = tr("Current password is wrong.")
@@ -1025,17 +1030,14 @@ def user_form(uid=None):
         # admins add farm staff (customers sign up themselves); an existing account's role can be changed
         role = (f.get("role") if f.get("role") in ("admin", "staff", "customer") else u["role"]) if u else "staff"
         active = 1 if f.get("active") else 0
-        if u and u["id"] == current_user()["id"] and (role != "admin" or not active):
-            flash(tr("You cannot remove your own admin access."), "error")
-            return redirect(request.url)
-        clash = q("SELECT id FROM users WHERE username=%s AND id<>%s", (f["username"].strip(), uid or 0))
-        address, city, pincode, problem = _address(f, required=False)
-        if clash:
+        address, city, pincode, errors = _address(f, required=False)
+        if u and u["id"] == current_user()["id"]:
+            own = tr("You cannot remove your own admin access.")
+            errors.update({k: own for k, lost in (("role", role != "admin"), ("active", not active)) if lost})
+        if q("SELECT id FROM users WHERE username=%s AND id<>%s", (f["username"].strip(), uid or 0)):
             errors["username"] = tr("That username is taken.")
         if not u and len(f.get("password", "")) < 6:
             errors["password"] = tr("Password must be at least 6 characters.")
-        if problem:
-            errors["pincode"] = problem
         if errors:  # nothing saved: the form comes back with what was typed, but never the password
             flash(tr("Please correct the fields marked below."), "error")
             form = {**f.to_dict(), "role": role, "active": active}
@@ -1069,9 +1071,9 @@ def user_password(uid):
         abort(403)
     pw, again = request.form.get("new_password", ""), request.form.get("confirm_password", "")
     if len(pw) < 6:
-        flash(tr("New password must be at least 6 characters."), "error")
+        flash(tr("New password must be at least 6 characters."), "error:new_password")
     elif pw != again:
-        flash(tr("The two passwords do not match."), "error")
+        flash(tr("The two passwords do not match."), "error:confirm_password")
     else:
         ex("UPDATE users SET password_hash=%s WHERE id=%s", (generate_password_hash(pw), uid))
         flash(tr("Password reset for {name}. Give them the new password; they can change it on My profile.",
@@ -1088,7 +1090,7 @@ def user_delete(uid):
     milk_history = q("SELECT EXISTS (SELECT 1 FROM milk_subscriptions WHERE customer_id=%s)"
                      " OR EXISTS (SELECT 1 FROM milk_payments WHERE customer_id=%s) AS x", (uid, uid), one=True)["x"]
     if uid == current_user()["id"]:
-        flash(tr("You cannot remove your own account."), "error")
+        flash(tr("You cannot delete your own account."), "error")
     elif milk_history:
         # subscriptions, deliveries and payments make up the customer's bills, so they are kept
         flash(tr("{name} has milk subscription and billing records, so the account is kept. "
@@ -1104,7 +1106,7 @@ def user_delete(uid):
         with get_db().transaction():
             unassign_tasks_of(uid)  # their open tasks go back to To assign; the others keep their history
             ex("DELETE FROM users WHERE id=%s", (uid,))
-        flash(tr("{name} removed.", name=data_name(u["full_name"])), "ok")
+        flash(tr("Account of {name} deleted.", name=data_name(u["full_name"])), "ok")
     return redirect(url_for("users"))
 
 
@@ -1281,7 +1283,7 @@ def _save_photo(file):
         return None
     ext = os.path.splitext(file.filename)[1].lower()
     if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
-        flash(tr("Photo must be a JPG, PNG, WEBP or GIF image."), "error")
+        flash(tr("The animal is saved. The photo is not: use a JPG, PNG, WebP or GIF picture."), "error")
         return None
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     name = secrets.token_hex(8) + "_" + secure_filename(file.filename)
@@ -1692,6 +1694,7 @@ def _spreadsheet(data, name):
 def import_page():
     kind = request.values.get("kind", "cattle")
     spec = IMPORT_SPECS.get(kind) or IMPORT_SPECS["cattle"]
+    errors = {}
     if request.method == "POST":
         file = request.files.get("file")
         try:
@@ -1708,8 +1711,8 @@ def import_page():
                 spec = fits
                 found, ignored, problems = bulk_io.match_columns(spec, header)
         except bulk_io.FileProblem as e:
-            for m in e.msgs:
-                flash(say(m), "error")
+            errors["file"] = " ".join(say(m) for m in e.msgs)
+            flash(tr("Please correct the fields marked below."), "error")
         else:
             results = bulk_io.validate(spec, rows, found, _animals_by_tag(), farm_today(), _milk_sessions_taken)
             good = sum(r.ok for r in results)
@@ -1725,7 +1728,7 @@ def import_page():
                                    columns=columns, empty=empty,
                                    total=len(results), good=good, bad=len(results) - good, ignored=ignored,
                                    payload=payload, say=say)
-    return render_template("import.html", spec=spec, specs=IMPORT_SPECS, max_rows=bulk_io.MAX_ROWS)
+    return render_template("import.html", spec=spec, specs=IMPORT_SPECS, max_rows=bulk_io.MAX_ROWS, errors=errors)
 
 
 @app.route("/import/confirm", methods=["POST"])
@@ -2038,6 +2041,11 @@ def task_form(tid=None):
     if t and t["assigned_to"] and t["assigned_to"] not in {s["id"] for s in staff}:
         staff.append({"id": t["assigned_to"], "full_name": t["assignee"]})  # keep a disabled owner choosable
     names = {s["id"]: s["full_name"] for s in staff}
+    # the form's values: the saved task, or a new one's; after a problem, what was typed
+    pre_cattle = request.args.get("cattle_id", type=int)
+    form = dict(t) if t else {"kind": "vaccinations", "repeat": "none", "cattle_ids": [pre_cattle] if pre_cattle else [],
+                              "due_date": parse_date(request.args.get("date")) or farm_today()}
+    errors = {}
     if request.method == "POST":
         f = request.form
         kind = f.get("kind") if f.get("kind") in TASK_KINDS else "other"
@@ -2051,7 +2059,10 @@ def task_form(tid=None):
         assigned = f.get("assigned_to", type=int)
         assigned = assigned if assigned in names else None
         if not due:
-            flash(tr("Please choose a date for the task."), "error")
+            errors["due_date"] = tr("Please choose a date for the task.")
+            flash(tr("Please correct the fields marked below."), "error")
+            form = {**f.to_dict(), "kind": kind, "assigned_to": assigned, "all_animals": all_animals,
+                    "cattle_ids": [int(x) for x in f.getlist("cattle_id") if x.isdigit()]}
         else:
             vals = (title, kind, item, due, repeat, all_animals, assigned, f.get("notes") or None)
             with get_db().transaction():
@@ -2088,10 +2099,8 @@ def task_form(tid=None):
                 " OR id = ANY(%s) ORDER BY tag_no", (t["cattle_ids"] if t else [],))
     items = {k: next((opts for name, _, _, opts in RECORDS[k]["fields"] if name == field), [])
              for k, field in TASK_ITEM_FIELD.items()}
-    pre_date = parse_date(request.args.get("date")) or farm_today()
-    pre_cattle = request.args.get("cattle_id", type=int)
-    return render_template("task_form.html", t=t, animals=animals, staff=staff, items=items,
-                           pre_date=pre_date, pre_cattle=pre_cattle, back=request.args.get("back", ""))
+    return render_template("task_form.html", t=t, animals=animals, staff=staff, items=items, form=form,
+                           errors=errors, back=request.values.get("back", ""))
 
 
 @app.route("/tasks/<int:tid>/submit", methods=["POST"])
@@ -2135,7 +2144,7 @@ def task_rework(tid):
     """The admin sends a submitted task back; the remark (required) is what the staff member sees."""
     remark = (request.form.get("remark") or "").strip()
     if not remark:
-        flash(tr("Write a remark: it tells the staff member what to put right."), "error")
+        flash(tr("Write a remark: it tells the staff member what to put right."), "error:remark")
         return redirect(url_for("task_detail", tid=tid))
     with get_db().transaction():
         t = _task_or_404(tid, lock=True)
@@ -2327,7 +2336,7 @@ def _cart_cut_to_stock(short):
         if left:
             cart[str(p["id"])] = left
             flash(tr("{product}: only {n} in stock, so your cart now has {n}.", product=data_text(p["name"]), n=left),
-                  "error")
+                  f"error:qty_{p['id']}")
         else:
             cart.pop(str(p["id"]), None)
             flash(tr("{product} is out of stock and was taken out of your cart.", product=data_text(p["name"])), "error")
@@ -2354,9 +2363,9 @@ def cart_add(pid):
     cart = session.get("cart", {})
     total = cart.get(str(pid), 0) + qty
     if qty < 1:
-        flash(tr("Choose a quantity of 1 or more."), "error")
+        flash(tr("Choose a quantity of 1 or more."), "error:qty")
     elif total > p["stock"]:  # the whole cart, not only this click, must fit the stock
-        flash(_stock_msg(p, cart.get(str(pid), 0)), "error")
+        flash(_stock_msg(p, cart.get(str(pid), 0)), "error:qty")
     else:
         cart[str(pid)] = total
         session["cart"] = cart
@@ -2406,7 +2415,7 @@ def cart():
             _cart_cut_to_stock(too_many)
             return redirect(url_for("cart"))
         for m in too_many:
-            flash(_stock_msg(m, 0), "error")
+            flash(_stock_msg(m, 0), f"error:qty_{m['id']}")
         if too_many or request.form.get("action") != "checkout":
             return redirect(url_for("cart"))
         lines, total = _cart_lines()
@@ -2417,9 +2426,14 @@ def cart():
         phone, address = f.get("phone", "").strip(), f.get("address", "").strip()
         subscriber = is_milk_subscriber(current_user()["id"])
         on_bill = 1 if subscriber and f.get("bill_with_milk") else 0
-        if not _valid_phone(phone) or not address:
-            flash(tr("Please enter a phone number (at least 10 digits) and a delivery address."), "error")
-            return render_template("cart.html", lines=lines, total=total, form=f, subscriber=subscriber)
+        errors = {}
+        if not _valid_phone(phone):
+            errors["phone"] = tr("Please enter a phone number of 10 to 13 digits.")
+        if not address:
+            errors["address"] = tr("Please enter the delivery address.")
+        if errors:
+            flash(tr("Please correct the fields marked below."), "error")
+            return render_template("cart.html", lines=lines, total=total, form=f, subscriber=subscriber, errors=errors)
         with get_db().transaction():
             # lock the products, then check stock, so two customers can't both buy the last one
             stock = {r["id"]: r["stock"] for r in q("SELECT id, stock FROM products WHERE id = ANY(%s) FOR UPDATE",
@@ -2508,7 +2522,7 @@ def order_status(oid):
             elif expected < farm_today() and expected != o["expected_delivery"]:
                 problem = tr("The expected delivery date cannot be in the past.")  # a date already saved may have passed
             if problem:
-                flash(problem, "error")
+                flash(problem, "error:expected_delivery")
                 return redirect(safe_local_url(request.referrer, url_for("manage_orders")))
         # return stock when an order is cancelled, take it again if un-cancelled
         if new == "Cancelled" and o["status"] != "Cancelled":
@@ -2818,18 +2832,23 @@ def _milk_back(sub):
 
 
 def _terms_from(f):
-    """(litres, frequency, weekdays, problem) from a subscription form."""
+    """(litres, frequency, weekdays, problem) from a subscription form. problem: (field, message) or None."""
     qty = msub.parse_qty(f.get("qty", ""), allow_zero=False)
     freq = f.get("frequency") if f.get("frequency") in msub.FREQUENCIES else None
     wd = sorted({int(x) for x in f.getlist("weekdays") if x.isdigit() and int(x) < 7})
     problem = None
     if qty is None:
-        problem = tr("Litres must be in steps of half a litre, like 0.5, 1 or 1.5.")
+        problem = "qty", tr("Litres must be in steps of half a litre, like 0.5, 1 or 1.5.")
     elif not freq:
-        problem = tr("Choose how often the milk comes.")
+        problem = "frequency", tr("Choose how often the milk comes.")
     elif freq == "weekdays" and not wd:
-        problem = tr("Choose at least one weekday.")
+        problem = "weekdays", tr("Choose at least one weekday.")
     return qty, freq, (wd if freq == "weekdays" else None), problem
+
+
+def _typed_sub(f):
+    """What was typed on a new-subscription form, to show again after a problem (weekdays: a list of numbers)."""
+    return {**f.to_dict(), "weekdays": [int(x) for x in f.getlist("weekdays") if x.isdigit()]}
 
 
 def _lock_sub(sid):
@@ -2837,30 +2856,30 @@ def _lock_sub(sid):
 
 
 def create_subscription(customer_id, f, earliest):
-    """A new subscription from a form. Returns (subscription id, problem)."""
+    """A new subscription from a form. Returns (subscription id, problem); problem: (field, message) or None."""
     products = {p["id"]: p for p in milk_products()}
     pid, start = f.get("product_id", type=int), parse_date(f.get("start_date"))
     slot = f.get("slot") if f.get("slot") in msub.SLOTS else None
     address = (f.get("address") or "").strip()
     qty, freq, wd, problem = _terms_from(f)
     if pid not in products:
-        problem = tr("Choose the milk.")
+        problem = "product_id", tr("Choose the milk.")
     elif problem:
         pass
     elif start is None or start < earliest:
-        problem = tr("The start date must be {date} or later.", date=fdate(earliest))
+        problem = "start_date", tr("The start date must be {date} or later.", date=fdate(earliest))
     elif not slot:
-        problem = tr("Choose morning or evening delivery.")
+        problem = "slot", tr("Choose morning or evening delivery.")
     elif not address:
-        problem = tr("Please enter the delivery address.")
+        problem = "address", tr("Please enter the delivery address.")
     if problem:
         return None, problem
     with get_db().transaction():
         q("SELECT id FROM users WHERE id=%s FOR UPDATE", (customer_id,))  # one new subscription at a time
         if q("SELECT 1 FROM milk_subscriptions WHERE customer_id=%s AND product_id=%s"
              " AND (status<>'Stopped' OR end_date>=%s)", (customer_id, pid, start)):
-            return None, tr("There is already a subscription for {milk}: change that one instead.",
-                            milk=data_text(products[pid]["name"]))
+            return None, ("product_id", tr("There is already a subscription for {milk}: change that one instead.",
+                                           milk=data_text(products[pid]["name"])))
         sid = ex("INSERT INTO milk_subscriptions (customer_id, product_id, slot, address, start_date, created_by)"
                  " VALUES (%s,%s,%s,%s,%s,%s)", (customer_id, pid, slot, address, start, current_user()["id"]))
         ex("INSERT INTO milk_subscription_terms (subscription_id, effective_from, qty, frequency, weekdays, anchor)"
@@ -2950,7 +2969,7 @@ def calendar_month(sub, first, last, now, data=None):
             "rate": _jnum(rate), "amount": _jnum(amt), "amount_text": money(amt) if amt is not None else None,
             "editable": locked is None, "locked": tr(locked, time=cutoff_text()) if locked else None,
             "request": {"kind": req["kind"], "kind_label": tr(msub.KINDS[req["kind"]]), "qty": _jnum(req["qty"]),
-                        "status": req["status"], "status_label": tr(req["status"]),
+                        "status": req["status"], "status_label": tr(msub.SHOWN.get(req["status"], req["status"])),
                         "remark": data_text(req["owner_remark"]) if req["owner_remark"] else None} if req else None,
             "pauses": [{"id": pz["id"], "from": pz["from_date"].isoformat(),
                         "to": pz["to_date"].isoformat() if pz["to_date"] else None,
@@ -2960,7 +2979,7 @@ def calendar_month(sub, first, last, now, data=None):
             "reportable": win_first <= d <= win_last and qty > 0 and (comp is None or comp["status"] == "Open"),
             "complaint": {"id": comp["id"], "status": comp["status"],
                           "label": tr("Under review" if comp["status"] == "Open" else
-                                      "Complaint accepted" if comp["status"] == "Accepted" else "Complaint rejected"),
+                                      "Complaint approved" if comp["status"] == "Accepted" else "Complaint rejected"),
                           "qty": _jnum(comp["reported_qty"]),
                           "remark": data_text(comp["owner_remark"]) if comp["owner_remark"] else None} if comp else None,
         })
@@ -2973,7 +2992,7 @@ def calendar_month(sub, first, last, now, data=None):
             "month_total": _jnum(sum((r["amount"] or 0 for r in recorded.values()), Decimal(0))), "days": days}
 
 
-def _subscribe_form(user, now):
+def _subscribe_offer(user, now):
     """What the subscribe form needs: the kinds of milk the customer doesn't have yet, each with its price on the
     first possible start day and its price history (the page picks the price valid on the chosen start day)."""
     today = now.date()
@@ -2983,7 +3002,7 @@ def _subscribe_form(user, now):
     history, earliest = _price_history([p["id"] for p in products]), msub.earliest_start(now, milk_cutoff())
     return {"products": [{**p, "price": msub.price_on(history[p["id"]], earliest),
                           "history": [[d.isoformat(), str(v)] for d, v in history[p["id"]]]} for p in products],
-            "earliest": earliest}
+            "earliest": earliest, "first": not taken}  # first: no milk yet (the page's title says so)
 
 
 @app.route("/milk")
@@ -2997,7 +3016,7 @@ def milk_my():
     subs = _subs("s.customer_id=%s AND (s.end_date IS NULL OR s.end_date>=%s)", (user["id"], today),
                  order="s.start_date, p.name")
     if not subs:
-        return render_template("milk_my.html", sub=None, form=_subscribe_form(user, now))
+        return render_template("milk_my.html", sub=None, offer=_subscribe_offer(user, now))
     sub = next((s for s in subs if s["id"] == request.args.get("sub", type=int)), subs[0])
     day = parse_date(request.args.get("day"))
     month, month_last = msub.month_of(request.args.get("month") or (day.strftime("%Y-%m") if day else ""), today)
@@ -3035,7 +3054,7 @@ def milk_settings(sid):
     row["coming"] = [t for t in row["all_terms"] if t["effective_from"] > max(today, sub["start_date"])]
     row["away"] = [p for p in row["pauses"] if p["to_date"] is None or p["to_date"] >= today]
     return render_template("milk_settings.html", r=row, earliest=msub.earliest_start(now, milk_cutoff()),
-                           more=bool(_subscribe_form(current_user(), now)["products"]))
+                           more=bool(_subscribe_offer(current_user(), now)["products"]))
 
 
 @app.route("/milk/new", methods=["GET", "POST"])
@@ -3043,23 +3062,20 @@ def milk_settings(sid):
 def milk_new():
     user, now = current_user(), farm_now()
     if request.method == "GET":
-        return render_template("milk_subscribe.html", form=_subscribe_form(user, now))
+        return render_template("milk_subscribe.html", offer=_subscribe_offer(user, now), form={}, errors={})
     f = request.form
     products = {p["id"]: p for p in milk_products()}
     pid, start = f.get("product_id", type=int), parse_date(f.get("start_date"))
-    problem = None
+    sid = problem = None
     if pid in products and start and msub.price_on(_price_history([pid])[pid], start) is None:
-        problem = tr("Price not set yet for {milk}. Please choose another milk or ask the farm.",
-                     milk=data_text(products[pid]["name"]))
-    sid = None
-    if not problem:
+        problem = "product_id", tr("Price not set yet for {milk}. Please choose another milk or ask the farm.",
+                                   milk=data_text(products[pid]["name"]))
+    else:
         sid, problem = create_subscription(user["id"], f, msub.earliest_start(now, milk_cutoff()))
-    if problem:
-        flash(problem, "error")
-        back = _safe_back(url_for("milk_my"))
-        if f.get("frequency") == "weekdays":  # the form opens with its weekday boxes in view, as the problem may be there
-            back += ("&" if "?" in back else "?") + "frequency=weekdays"
-        return redirect(back)
+    if problem:  # nothing saved: the form comes back with what was typed and the problem beside its field
+        offer = _subscribe_offer(user, now)
+        flash(tr("Please correct the fields marked below.") if offer["products"] else problem[1], "error")
+        return render_template("milk_subscribe.html", offer=offer, form=_typed_sub(f), errors=dict([problem]))
     flash(tr("Subscription saved. Your milk starts on {date}.", date=fdate(start)), "ok")
     return redirect(url_for("milk_my", sub=sid))
 
@@ -3078,7 +3094,7 @@ def _set_day(sub, d, action, qty_text):
         wanted = Decimal(0) if action == "skip" else row["regular"] if action == "regular" else \
             msub.parse_qty(qty_text)
         if wanted is None:
-            flash(tr("Litres must be in steps of half a litre, like 0.5, 1 or 1.5."), "error")
+            flash(tr("Litres must be in steps of half a litre, like 0.5, 1 or 1.5."), "error:qty")
             return
         kind = msub.classify(row["regular"], wanted)
         if kind is None:
@@ -3093,7 +3109,7 @@ def _set_day(sub, d, action, qty_text):
                 (sid, d, kind[0], wanted, kind[1]))
             flash(tr("No milk on {date}.", date=fdate(d)) if wanted == 0 else
                   tr("Done: {qty} L on {date}.", qty=num(wanted), date=fdate(d)) if kind[1] == "Accepted" else
-                  tr("Asked for {qty} L on {date}. The farm will accept or decline it; until then your regular milk "
+                  tr("Asked for {qty} L on {date}. The farm will approve or reject it; until then your regular milk "
                      "applies.", qty=num(wanted), date=fdate(d)), "ok")
 
 
@@ -3168,7 +3184,7 @@ def milk_complaint():
         return back
     if got is None or got >= billed:
         flash(tr("Enter the litres you did receive: less than the {qty} L on your bill (0 if none came).",
-                 qty=num(billed)), "error")
+                 qty=num(billed)), "error:qty")
         return back
     note = (f.get("note") or "").strip()[:500] or None
     with get_db().transaction():
@@ -3205,11 +3221,11 @@ def milk_change(sid):
     qty, freq, wd, problem = _terms_from(f)
     start, earliest = parse_date(f.get("from_date")), max(_earliest(), sub["start_date"])
     if not problem and (start is None or start < earliest):
-        problem = tr("The change can start on {date} or later.", date=fdate(earliest))
+        problem = "from_date", tr("The change can start on {date} or later.", date=fdate(earliest))
     if not problem and sub["end_date"] is not None and start > sub["end_date"]:
-        problem = tr("This subscription stops before that date.")
+        problem = "from_date", tr("This subscription stops before that date.")
     if problem:
-        flash(problem, "error")
+        flash(problem[1], "error:" + problem[0])
         return _milk_back(sub)
     with get_db().transaction():
         _lock_sub(sid)
@@ -3238,8 +3254,10 @@ def milk_details(sid):
     """Delivery slot and address: they change at once."""
     sub, f = _sub_or_404(sid), request.form
     slot, address = f.get("slot"), (f.get("address") or "").strip()
-    if slot not in msub.SLOTS or not address:
-        flash(tr("Choose morning or evening and enter the delivery address."), "error")
+    if slot not in msub.SLOTS:
+        flash(tr("Choose morning or evening delivery."), "error:slot")
+    elif not address:
+        flash(tr("Please enter the delivery address."), "error:address")
     else:
         ex("UPDATE milk_subscriptions SET slot=%s, address=%s WHERE id=%s", (slot, address, sid))
         flash(tr("Delivery details saved."), "ok")
@@ -3254,11 +3272,11 @@ def milk_pause(sid):
     start, end, earliest = parse_date(f.get("from_date")), parse_date(f.get("to_date")), _earliest()
     admin = current_user()["role"] == "admin"
     if start is None or start < earliest:
-        flash(tr("The pause can start on {date} or later.", date=fdate(earliest)), "error")
+        flash(tr("The pause can start on {date} or later.", date=fdate(earliest)), "error:from_date")
     elif end is None and not admin:
-        flash(tr("Choose the last day you are away."), "error")
+        flash(tr("Choose the last day you are away."), "error:to_date")
     elif end is not None and end < start:
-        flash(tr("The last day cannot be before the first."), "error")
+        flash(tr("The last day cannot be before the first."), "error:to_date")
     else:
         with get_db().transaction():
             _lock_sub(sid)
@@ -3296,7 +3314,7 @@ def milk_stop(sid):
     sub, earliest = _sub_or_404(sid), _earliest()
     start = parse_date(request.form.get("from_date"))
     if start is None or start < earliest:
-        flash(tr("The milk can stop from {date} or later.", date=fdate(earliest)), "error")
+        flash(tr("The milk can stop from {date} or later.", date=fdate(earliest)), "error:from_date")
         return _milk_back(sub)
     end = max(start, sub["start_date"]) - timedelta(days=1)  # stopping before it starts: it never starts
     with get_db().transaction():
@@ -3463,11 +3481,11 @@ def milk_prices():
     products, today, f = milk_products(active_only=False), farm_today(), request.form
     pid, price, start = f.get("product_id", type=int), msub.parse_money(f.get("price", "")), parse_date(f.get("effective_from"))
     if pid not in {p["id"] for p in products}:
-        flash(tr("Choose the milk."), "error")
+        flash(tr("Choose the milk."), "error:product_id")
     elif price is None:
-        flash(tr("Enter the price per litre, like 90 or 92.50."), "error")
+        flash(tr("Enter the price per litre, like 90 or 92.50."), "error:price")
     elif start is None:
-        flash(tr("Choose the date the price applies from."), "error")
+        flash(tr("Choose the date the price applies from."), "error:effective_from")
     else:
         with get_db().transaction():
             get_db().execute("SELECT pg_advisory_xact_lock(%s)", (MILK_LOCK,))
@@ -3490,7 +3508,7 @@ def milk_price_delete(mid):
         p = q("SELECT * FROM milk_prices WHERE id=%s", (mid,), one=True) or abort(404)
         ex("DELETE FROM milk_prices WHERE id=%s", (mid,))
         _price_deliveries("s.product_id=%s AND d2.date>=%s", (p["product_id"], p["effective_from"]))
-    flash(tr("Price removed. Deliveries from {date} use the price before it.", date=fdate(p["effective_from"])), "ok")
+    flash(tr("Price deleted. Deliveries from {date} use the price before it.", date=fdate(p["effective_from"])), "ok")
     return redirect(url_for("farm_milk_settings"))
 
 
@@ -3517,8 +3535,8 @@ def milk_request_decide(rid):
     if _wants_json():  # the Today tab's "Tomorrow" line, which an answer for tomorrow changes
         top_line = flask.get_template_attribute("_milk_top.html", "top_line")
         page_html["milk-top"] = str(top_line(_milk_top(farm_today() + timedelta(days=1))))
-    return _reply(tr("Accepted: {qty} L on {date}.", qty=num(r["qty"]), date=fdate(r["date"])) if action == "accept"
-                  else tr("Declined: the regular milk applies on {date}.", date=fdate(r["date"])), page_html=page_html)
+    return _reply(tr("Approved: {qty} L on {date}.", qty=num(r["qty"]), date=fdate(r["date"])) if action == "accept"
+                  else tr("Rejected: the regular milk applies on {date}.", date=fdate(r["date"])), page_html=page_html)
 
 
 @app.route("/admin/milk/complaints")
@@ -3551,7 +3569,7 @@ def milk_complaint_decide(cid):
             _price_deliveries("d2.subscription_id=%s AND d2.date=%s", (c["subscription_id"], c["date"]))
         ex("UPDATE milk_complaints SET status=%s, owner_remark=%s, decided_by=%s, decided_at=now() WHERE id=%s",
            ("Accepted" if action == "accept" else "Rejected", remark, current_user()["id"], cid))
-    return _reply(tr("Report accepted: {date} is now billed at {qty} L.", date=fdate(c["date"]), qty=num(c["reported_qty"]))
+    return _reply(tr("Report approved: {date} is now billed at {qty} L.", date=fdate(c["date"]), qty=num(c["reported_qty"]))
                   if action == "accept" else
                   tr("Report rejected: {date} stays on the bill as recorded.", date=fdate(c["date"])))
 
@@ -3569,23 +3587,24 @@ def milk_subscriptions():
 def milk_sub_new():
     customers = q("SELECT id, full_name, username, address, city, pincode FROM users WHERE role='customer' AND active=1"
                   " ORDER BY lower(full_name)")
+    form, problem = {}, None
     if request.method == "POST":
         f, cid = request.form.copy(), request.form.get("customer_id", type=int)
+        form = _typed_sub(request.form)
         chosen = next((c for c in customers if c["id"] == cid), None)
         if chosen is None:
-            flash(tr("Choose the customer."), "error")
+            problem = "customer_id", tr("Choose the customer.")
         else:
             if not (f.get("address") or "").strip():  # blank: the address on the customer's account
                 f["address"] = "\n".join(x for x in (chosen["address"], " - ".join(
                     y for y in (chosen["city"], chosen["pincode"]) if y)) if x)
             sid, problem = create_subscription(cid, f, farm_today())
-            if problem:
-                flash(problem, "error")
-            else:
+            if not problem:
                 flash(tr("Subscription saved."), "ok")
                 return redirect(url_for("farm_milk_customers", open=sid))
-    return render_template("milk_subscription_form.html", customers=customers, products=milk_products(),
-                           form=request.form, pre_customer=request.args.get("customer", type=int))
+        flash(tr("Please correct the fields marked below."), "error")
+    return render_template("milk_subscription_form.html", customers=customers, products=milk_products(), form=form,
+                           errors=dict([problem] if problem else []), pre_customer=request.args.get("customer", type=int))
 
 
 @app.route("/admin/milk/subscriptions/<int:sid>")
@@ -3651,15 +3670,16 @@ def milk_payment_add():
     rid = rid if REQUEST_ID.fullmatch(rid) else None  # missing or odd (an old page): saved, without the protection
     problem = None
     if not uid or not q("SELECT 1 FROM users WHERE id=%s AND role='customer'", (uid,)):
-        problem = tr("Choose the customer.")
+        problem = "customer_id", tr("Choose the customer.")
     elif d is None or d > farm_today():
-        problem = tr("Choose the date the money was received (today or earlier).")
+        problem = "date", tr("Choose the date the money was received (today or earlier).")
     elif amount is None:
-        problem = tr("Enter the amount received, like 1500 or 1499.50.")
+        problem = "amount", tr("Enter the amount received, like 1500 or 1499.50.")
     elif not mode:
-        problem = tr("Choose how it was paid.")
+        problem = "mode", tr("Choose how it was paid.")
     if problem:
-        return _reply(problem, ok=False, back=url_for("farm_milk_bills"), request_id=new_request_id())
+        return _reply(problem[1], ok=False, field=problem[0], back=url_for("farm_milk_bills"),
+                      request_id=new_request_id())
     saved = _timed(lambda: get_db().execute(
         "INSERT INTO milk_payments (customer_id, date, amount, mode, note, recorded_by, request_id)"
         " VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (request_id) DO NOTHING RETURNING id",
@@ -3694,7 +3714,7 @@ def milk_payment_add():
 @login_required("admin")
 def milk_payment_delete(pid):
     ex("DELETE FROM milk_payments WHERE id=%s", (pid,))
-    flash(tr("Payment removed."), "ok")
+    flash(tr("Payment deleted."), "ok")
     return redirect(_safe_back(url_for("farm_milk_bills")))
 
 
@@ -3709,16 +3729,16 @@ def _wants_json():
     return request.accept_mimetypes.best == "application/json"
 
 
-def _reply(message, ok=True, back=None, status=None, **data):
+def _reply(message, ok=True, back=None, status=None, field=None, **data):
     """The answer to a milk action: JSON for the Milk page's inline buttons (with the menu's new count for the
-    admin), or a flash and a redirect for a plain form."""
+    admin), or a flash and a redirect for a plain form. field: the form's field a problem is about."""
     if _wants_json():
-        body = {"ok": ok, "message": message, **data}
+        body = {"ok": ok, "message": message, **({"field": field} if field else {}), **data}
         if current_user()["role"] == "admin":
             body["waiting"] = sum(milk_waiting(farm_today()))
             body["waiting_text"] = tr("Waiting for an answer: {n}", n=body["waiting"])  # the badge's screen-reader text
         return body, 200 if ok else (status or 400)
-    flash(message, "ok" if ok else "error")
+    flash(message, "ok" if ok else f"error:{field}" if field else "error")
     return redirect(_safe_back(back or url_for("farm_milk")))
 
 
@@ -3819,7 +3839,7 @@ def farm_milk_mark(sid):
             return _reply(tr("No milk was planned for this customer on {date}.", date=fdate(d)), ok=False, back=back,
                           status=404)
         if r["locked"] and user["role"] != "admin":
-            return _reply(tr("A report the farm accepted has fixed this day: only the owner can change it."),
+            return _reply(tr("A report the farm approved has fixed this day: only the owner can change it."),
                           ok=False, back=back, status=403)
         if f.get("action") == "undo":
             qty, status = r["qty"], "Delivered"
@@ -3828,7 +3848,8 @@ def farm_milk_mark(sid):
         else:
             qty, status = msub.parse_qty(f.get("qty", "")), "Delivered"
             if qty is None:
-                return _reply(tr("Litres must be in steps of half a litre, like 0.5, 1 or 1.5."), ok=False, back=back)
+                return _reply(tr("Litres must be in steps of half a litre, like 0.5, 1 or 1.5."), ok=False, back=back,
+                              field="qty")
         if _mark_one(r, d, qty, status, user):
             _price_deliveries("d2.date=%s AND d2.subscription_id=%s", (d, sid))
     name = data_name(r["sub"]["full_name"])

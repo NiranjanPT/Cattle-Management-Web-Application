@@ -40,8 +40,8 @@
   <details class="an-custom">
     <summary class="an-chip" data-period="custom">📅 <span data-range>{{ _('Dates') }}</span></summary>
     <form class="an-custom-form" data-custom>
-      <label>{{ _('From') }} <input type="date" name="from" max="{{ today.isoformat() }}" required></label>
-      <label>{{ _('To') }} <input type="date" name="to" max="{{ today.isoformat() }}" required></label>
+      <label>{{ _('From') }} * <input type="date" name="from" max="{{ today.isoformat() }}" required></label>
+      <label>{{ _('To') }} * <input type="date" name="to" max="{{ today.isoformat() }}" required></label>
       <button type="submit" class="sm">{{ _('Show') }}</button>
     </form>
   </details>

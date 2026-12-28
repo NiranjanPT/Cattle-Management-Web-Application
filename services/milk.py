@@ -38,6 +38,7 @@ REQUEST_STATUSES = ["Accepted", "Pending", "Declined"]
 DELIVERY_STATUSES = ["Delivered", "Not delivered"]
 SOURCES = {"Auto": "Planned (not marked)", "Staff": "Marked by staff", "Complaint": "Set by complaint"}
 COMPLAINT_STATUSES = ["Open", "Accepted", "Rejected"]
+SHOWN = {"Accepted": "Approved", "Declined": "Rejected"}  # the words on the page; the saved values stay
 PAY_MODES = ["Cash", "UPI", "Bank"]
 NOT_ANSWERED = "Not answered before delivery"  # the remark on a request that was still pending at delivery time
 
@@ -45,11 +46,11 @@ NOT_ANSWERED = "Not answered before delivery"  # the remark on a request that wa
 REASONS = {"regular": "Regular", "no_delivery": "Not a delivery day", "not_started": "Not started yet",
            "stopped": "Stopped", "paused": "Paused", "Less": "Less milk", "Skip": "Skip", "Extra": "Extra milk",
            "One-time": "One-time order", "pending": "Request pending: regular for now",
-           "declined": "Request declined: regular"}
+           "declined": "Request rejected: regular"}
 
 # what a calendar day looks like (day_state): the word and the icon beside its colour, so colour is never alone
 STATES = {"delivered": ("Delivered", "✓"), "changed": ("Changed", "✎"), "paused": ("Paused", "⏸"),
-          "waiting": ("Waiting", "⏳"), "declined": ("Declined", "✕"), "review": ("Under review", "⚠"),
+          "waiting": ("Waiting", "⏳"), "declined": ("Rejected", "✕"), "review": ("Under review", "⚠"),
           "not_delivered": ("Not delivered", "✕"), "normal": ("Regular", ""), "none": ("No milk", "")}
 LEGEND = ("delivered", "changed", "paused", "waiting", "declined", "review")  # the calendar's key, in this order
 # deliveries in a month, for the estimate on the subscribe form (chosen weekdays: 30/7 per weekday)

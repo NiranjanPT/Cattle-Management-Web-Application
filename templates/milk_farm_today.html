@@ -34,44 +34,44 @@
         <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ request.full_path }}">
         <label class="sr-only" for="cp-{{ c.id }}">{{ _('Remark for the customer') }}</label>
         <input type="text" id="cp-{{ c.id }}" name="remark" maxlength="500" placeholder="{{ _('Remark for the customer') }}">
-        <button class="sm" name="action" value="accept">✓ {{ _('Accept') }}</button>
+        <button class="sm" name="action" value="accept">✓ {{ _('Approve') }}</button>
         <button class="danger sm" name="action" value="reject">✕ {{ _('Reject') }}</button>
       </form></li>{% endfor %}
   </ul>
 </section>
 {% endif %}
 
-<section class="card farm-day" aria-labelledby="list-title">
+<section class="card farm-day cards-box" aria-labelledby="list-title">
   <div class="card-head"><h2 id="list-title">{{ _('Delivery list') }} · {{ d|fdate('%a %d %b %Y') }}</h2>
-    <div class="row no-print"><button type="button" class="ghost sm" data-print hidden>🖨 {{ _('Print') }}</button>
-      <a class="btn ghost sm" href="{{ url_for('milk_delivery_export', date=d.isoformat()) }}">📊 {{ _('Excel') }}</a></div></div>
+    <div class="row no-print"><button type="button" class="ghost" data-print hidden>🖨 {{ _('Print') }}</button>
+      <a class="btn ghost" href="{{ url_for('milk_delivery_export', date=d.isoformat()) }}">⬇ {{ _('Export to Excel') }}</a></div></div>
   <nav class="tabs chips no-print" aria-label="{{ _('Which list') }}">
     <a href="{{ url_for('farm_milk', show='morning') }}" class="{{ 'on' if show == 'morning' }}"{% if show == 'morning' %} aria-current="page"{% endif %}>{{ _('Tomorrow morning') }}</a>
     <a href="{{ url_for('farm_milk', show='evening') }}" class="{{ 'on' if show == 'evening' }}"{% if show == 'evening' %} aria-current="page"{% endif %}>{{ _('Tomorrow evening') }}</a>
     <a href="{{ url_for('farm_milk', show='today') }}" class="{{ 'on' if show == 'today' }}"{% if show == 'today' %} aria-current="page"{% endif %}>{{ _('Today') }}</a>
   </nav>
-  <form method="get" class="row other-day no-print"><label>{{ _('Another day') }} <input type="date" name="date" value="{{ d }}"></label><button class="ghost sm">{{ _('Show') }}</button></form>
+  <form method="get" class="row other-day no-print"><label>{{ _('Another day') }} <input type="date" name="date" value="{{ d }}"></label><button class="ghost">{{ _('Show') }}</button></form>
 
   {% if by_milk %}<p class="small farm-totals">{% for milk, litres in by_milk|dictsort %}<b>{{ milk|dv }}</b>: {% for sl in MILK.SLOTS %}{{ _(sl) }} {{ (totals.get((milk, sl), 0))|num }} L · {% endfor %}{{ _('Total') }} <b>{{ litres|num }} L</b>{{ '; ' if not loop.last }}{% endfor %}</p>{% endif %}
 
   {% if rows %}
-  <table class="compact delivery-list farm-list">
+  <table class="compact cards delivery-list">
     <thead><tr><th>#</th><th>{{ _('Customer') }}</th><th>{{ _('Area') }}</th><th class="n">{{ _('Litres') }}</th><th>{{ _('Also bring') }}</th>{% if markable %}<th class="no-print">{{ _('Delivered?') }}</th>{% endif %}</tr></thead>
     <tbody>
     {% for r in rows %}{% set ch = change_text(r) %}{% set sid = r.sub.id %}
     {% set exc = markable and (r.status_now == 'Not delivered' or r.qty_now != r.qty) %}
     <tr class="{{ 'changed' if ch }}{{ ' exception' if exc }}" data-row>
       <td class="nr">{{ loop.index }}</td>
-      <td class="fm-who"><b>{{ r.sub.full_name|dn }}</b> · {{ r.sub.milk|dv }}{% if not show or show == 'today' %} · {{ _(r.sub.slot) }}{% endif %}
+      <td class="title fm-who"><b>{{ r.sub.full_name|dn }}</b> · {{ r.sub.milk|dv }}{% if not show or show == 'today' %} · {{ _(r.sub.slot) }}{% endif %}
         {% if ch %}<span class="badge warn">{{ ch }}</span>{% endif %}{% if r.sub.phone %}<br><span class="small muted">{{ r.sub.phone }}</span>{% endif %}</td>
       {# the pincode once: an address made at sign-up already ends with "City - pincode" #}
-      <td class="where">{{ r.sub.address|dn }}{% if r.sub.pincode and not (r.sub.address or '').rstrip().endswith(r.sub.pincode) %} <span class="small muted">{{ r.sub.pincode }}</span>{% endif %}</td>
-      <td class="n litres"><b>{{ r.qty|num }} L</b></td>
-      <td class="bring">{% for o in orders.get(r.sub.customer_id, []) %}{% for i in o.lines %}{{ i.name|dv }} × {{ i.qty|num }}{{ ', ' if not loop.last }}{% endfor %}
-        {% if markable %}<form method="post" action="{{ url_for('farm_milk_order_done', oid=o.id) }}" class="inline" data-inline data-inline-done="✓ {{ _('Delivered') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ request.full_path }}"><button class="ghost sm" aria-label="{{ _('Order #{id} delivered', id=o.id) }}">✓ #{{ o.id }}</button></form>{% endif %}{{ '; ' if not loop.last }}{% endfor %}</td>
+      <td class="where" data-label="{{ _('Area') }}">{{ r.sub.address|dn }}{% if r.sub.pincode and not (r.sub.address or '').rstrip().endswith(r.sub.pincode) %} <span class="small muted">{{ r.sub.pincode }}</span>{% endif %}</td>
+      <td class="n side litres"><b>{{ r.qty|num }} L</b></td>
+      <td class="bring" data-label="{{ _('Also bring') }}">{% for o in orders.get(r.sub.customer_id, []) %}{% for i in o.lines %}{{ i.name|dv }} × {{ i.qty|num }}{{ ', ' if not loop.last }}{% endfor %}
+        {%- if markable %} <form method="post" action="{{ url_for('farm_milk_order_done', oid=o.id) }}" class="inline" data-inline data-inline-done="✓ {{ _('Delivered') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ request.full_path }}"><button class="ghost sm" aria-label="{{ _('Order #{id} delivered', id=o.id) }}">✓ #{{ o.id }}</button></form>{% endif %}{{ '; ' if not loop.last }}{% endfor %}</td>
       {% if markable %}<td class="mark-cell no-print">
         <span class="mark-note" data-cell="note">{% if r.status_now == 'Not delivered' %}{{ _('Not delivered') }}{% elif r.qty_now != r.qty %}{{ _('Gave {qty} L', qty=r.qty_now|num) }}{% endif %}</span>
-        {% if r.locked and user.role != 'admin' %}<span class="small muted">{{ _('Fixed by an accepted report') }}</span>
+        {% if r.locked and user.role != 'admin' %}<span class="small muted">{{ _('Fixed by an approved report') }}</span>
         {% else %}<details class="mark-box"><summary class="btn ghost sm">{{ _('Not delivered?') }}</summary>
           <form method="post" action="{{ url_for('farm_milk_mark', sid=sid) }}" class="mark-form" data-inline>
             <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ request.full_path }}">

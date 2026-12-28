@@ -1,14 +1,14 @@
-{% extends "base.html" %}{% import "_milk.html" as m with context %}
+{% extends "base.html" %}{% import "_milk.html" as m with context %}{% import "_fields.html" as fx with context %}
 {% block title %}{{ _('My milk') }}{% endblock %}
 {% block content %}
 {# The customer's milk. No subscription: the subscribe form. Otherwise a one-line summary and a month calendar:
    static/app.js draws the days from month.json (the same rows the bill uses) and opens the one dialog below for a
    tapped day. The dialog's forms are plain forms; the server checks every rule again (8:30 PM cutoff, own days). #}
 <div class="row spread page-head"><h1>{{ _('My milk') }}</h1>
-  <div class="row no-print"><a class="btn ghost sm" href="{{ url_for('milk_bill') }}">🧾 {{ _('My bill') }}</a></div></div>
+  <div class="row no-print"><a class="btn ghost" href="{{ url_for('milk_bill') }}">🧾 {{ _('My bill') }}</a></div></div>
 
 {% if not sub %}
-{% if form.products %}
+{% if offer.products %}
 <section class="card" aria-labelledby="new-sub">
   <h2 id="new-sub">{{ _('Start a milk subscription') }}</h2>
   <p class="small muted">{{ _('Milk comes on your delivery days and you pay one bill a month for what was delivered.') }}</p>
@@ -54,8 +54,8 @@
 <dialog class="mday" id="mday" aria-labelledby="mday-title"
         data-t-regular="{{ _('Regular: {qty} L') }}" data-t-amount="{{ _('{qty} L × {price} = {amount}') }}"
         data-t-got="{{ _('{qty} L · {amount}') }}" data-t-noprice="{{ _('Price not set yet') }}"
-        data-t-more="{{ _('More than {qty} L waits for the farm to accept it.') }}"
-        data-t-oneoff="{{ _('Not a delivery day: milk on this day waits for the farm to accept it.') }}"
+        data-t-more="{{ _('More than {qty} L waits for the farm to approve it.') }}"
+        data-t-oneoff="{{ _('Not a delivery day: milk on this day waits for the farm to approve it.') }}"
         data-t-asked="{{ _('You asked for {qty} L: {status}') }}" data-t-farm="{{ _('Farm: {remark}') }}"
         data-t-paused="{{ _('Paused {dates}') }}" data-t-report="{{ _('You reported {qty} L received: {status}') }}">
   <div class="mday-head"><h2 id="mday-title"></h2>
@@ -70,10 +70,10 @@
     <button class="ghost sm">{{ _('Withdraw report') }}</button>
   </form>
 
-  <form method="post" action="{{ url_for('milk_day', sid=sub.id) }}" class="mday-sec" data-sec="change" hidden>
+  <form method="post" action="{{ url_for('milk_day', sid=sub.id) }}" class="mday-sec" data-sec="change" data-once data-remember="day-change:{{ sub.id }}" hidden>
     <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}" data-back>
     <input type="hidden" name="date" data-date>
-    <div class="stepper-field"><label for="mday-qty">{{ _('Litres (0 = no milk this day)') }}</label>
+    <div class="stepper-field"><label for="mday-qty">{{ _('Litres (0 = no milk this day)') }} *</label>
       <div class="stepper" data-stepper><button type="button" class="ghost" data-step="-1" aria-label="{{ _('Half a litre less') }}">−</button>
         <input type="number" id="mday-qty" name="qty" min="0" max="50" step="0.5" inputmode="decimal" required>
         <button type="button" class="ghost" data-step="1" aria-label="{{ _('Half a litre more') }}">+</button></div></div>
@@ -89,10 +89,10 @@
       <input type="hidden" name="from_date" data-date><input type="hidden" name="to_date" data-date>
       <button class="ghost">⏸ {{ _('Pause this day') }}</button>
     </form>
-    <form method="post" action="{{ url_for('milk_pause', sid=sub.id) }}" class="mday-range">
+    <form method="post" action="{{ url_for('milk_pause', sid=sub.id) }}" class="mday-range" data-once data-remember="day-pause:{{ sub.id }}">
       <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}" data-back>
       <input type="hidden" name="from_date" data-date>
-      <label>{{ _('Pause from this day to') }} <input type="date" name="to_date" data-date-min required></label>
+      {{ fx.field('to_date', _('Pause from this day to'), '', 'date', true, **{'data-date-min': ''}) }}
       <button class="ghost">{{ _('Pause these days') }}</button>
     </form>
   </div>
@@ -104,15 +104,15 @@
     <button name="action" value="resume">▶ {{ _('Resume from this day') }}</button>
   </form>
 
-  <form method="post" action="{{ url_for('milk_complaint') }}" class="mday-sec" data-sec="report" hidden>
+  <form method="post" action="{{ url_for('milk_complaint') }}" class="mday-sec" data-sec="report" data-once data-remember="day-report:{{ sub.id }}" hidden>
     <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}" data-back>
     <input type="hidden" name="day" data-sid="{{ sub.id }}">
     <h3>{{ _('Milk not received / received less') }}</h3>
-    <div class="stepper-field"><label for="mday-got">{{ _('Litres received (0 if none)') }}</label>
+    <div class="stepper-field"><label for="mday-got">{{ _('Litres received (0 if none)') }} *</label>
       <div class="stepper" data-stepper><button type="button" class="ghost" data-step="-1" aria-label="{{ _('Half a litre less') }}">−</button>
         <input type="number" id="mday-got" name="qty" min="0" max="50" step="0.5" inputmode="decimal" value="0" required>
         <button type="button" class="ghost" data-step="1" aria-label="{{ _('Half a litre more') }}">+</button></div></div>
-    <label>{{ _('Note (optional)') }} <textarea name="note" maxlength="500"></textarea></label>
+    {{ fx.field('note', _('Note (optional)'), '', 'textarea', maxlength='500') }}
     <p class="small muted">{{ _('The day stays on your bill, marked Under review, until the farm answers.') }}</p>
     <button>{{ _('Report') }}</button>
   </form>

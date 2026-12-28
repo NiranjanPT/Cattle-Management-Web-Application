@@ -3,23 +3,23 @@
    Staff only ever get their own tasks here (the queries are scoped); the buttons follow services/tasks.py:
    staff submit (a record task the first time through its record form), the admin approves or reviews. #}
 {% set admin = user.role == 'admin' %}
-<div class="table-wrap"><table>
+<div class="table-wrap cards-box"><table class="cards{{ '' if compact else ' wide' }} tasks">
 <thead><tr><th>{{ _('Due') }}</th><th>{{ _('Task') }}</th><th>{{ _('Animals') }}</th>{% if admin %}<th>{{ _('Assigned to') }}</th>{% endif %}<th>{{ _('Status') }}</th><th><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead>
 <tbody>
 {% for t in rows %}
 {% set late = TASKFLOW.is_overdue(t, today) %}
 <tr class="{{ 'task-done' if t.status == 'Done' }}">
-  <td class="nw">{% if t.status == 'Done' %}✓ {{ t.approved_at|dt('%d %b') }}
+  <td class="nw" data-label="{{ _('Due') }}">{% if t.status == 'Done' %}✓ {{ t.approved_at|dt('%d %b') }}
     {% else %}<span class="badge {{ 'bad' if late else 'warn' if t.due_date == today }}">{{ (_('Overdue') ~ ' · ') if late }}{{ _('Today') if t.due_date == today else t.due_date|fdate('%a %d %b') }}</span>{% endif %}</td>
-  <td class="task-what"><a href="{{ url_for('task_detail', tid=t.id) }}"><b>{{ t.title|dv }}</b></a> <span class="muted small">{{ _(TASK_KINDS[t.kind]) }}{% if t.repeat != 'none' %} · {{ _(REPEATS[t.repeat])|lower }}{% endif %}</span>
+  <td class="task-what title"><a href="{{ url_for('task_detail', tid=t.id) }}"><b>{{ t.title|dv }}</b></a> <span class="muted small">{{ _(TASK_KINDS[t.kind]) }}{% if t.repeat != 'none' %} · {{ _(REPEATS[t.repeat])|lower }}{% endif %}</span>
     {% if t.kind == 'havan' and t.status != 'Done' %}{% set a = agni_on(t.due_date) %}<div class="agni {{ 'good' if a.good_for_havan else 'bad' }}">🔥 {{ _(a.note) }}</div>{% endif %}
     {% if t.status == 'Rework' and t.remark %}<div class="remark small">✎ {{ _('Remark') }}: {{ t.remark|dv }}</div>
     {% elif t.notes %}<div class="muted small">{{ t.notes|dv }}</div>{% endif %}</td>
   {# up to three tags, each in one piece; more: how many (all the tags are in the tooltip and on the task's page) #}
-  {% if t.all_animals or not t.tags %}<td>{{ _('Whole herd') if t.all_animals else '—' }}</td>
-  {% else %}<td title="{{ t.tags }}">{% if t.cattle_ids|length > 3 %}{{ plural(t.cattle_ids|length, '{n} animal', '{n} animals') }}{% else %}{% for g in t.tags.split(', ') %}<span class="tag-no">{{ g }}{{ ',' if not loop.last }}</span> {% endfor %}{% endif %}</td>{% endif %}
-  {% if admin %}<td>{{ t.assignee|dn or '—' }}</td>{% endif %}
-  <td><span class="badge {{ TASKFLOW.STATUS_BADGES[t.status] }}">{{ _(TASKFLOW.STATUS_LABELS[t.status]) }}</span></td>
+  {% if t.all_animals or not t.tags %}<td class="{{ 'none' if not t.all_animals }}" data-label="{{ _('Animals') }}">{{ _('Whole herd') if t.all_animals else '—' }}</td>
+  {% else %}<td title="{{ t.tags }}" data-label="{{ _('Animals') }}">{% if t.cattle_ids|length > 3 %}{{ plural(t.cattle_ids|length, '{n} animal', '{n} animals') }}{% else %}{% for g in t.tags.split(', ') %}<span class="tag-no">{{ g }}{{ ',' if not loop.last }}</span> {% endfor %}{% endif %}</td>{% endif %}
+  {% if admin %}<td class="{{ 'none' if not t.assignee }}" data-label="{{ _('Assigned to') }}">{{ t.assignee|dn or '—' }}</td>{% endif %}
+  <td data-label="{{ _('Status') }}"><span class="badge {{ TASKFLOW.STATUS_BADGES[t.status] }}">{{ _(TASKFLOW.STATUS_LABELS[t.status]) }}</span></td>
   <td class="acts no-print">
     {% if TASKFLOW.can_submit(t, user) %}
       {% if t.status == 'Assigned' and t.kind in RECORD_KINDS %}

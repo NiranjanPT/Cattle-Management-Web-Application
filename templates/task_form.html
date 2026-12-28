@@ -1,30 +1,25 @@
 {% extends "base.html" %}{% block title %}{{ _('Edit task') if t else _('New task') }}{% endblock %}
 {% import "_fields.html" as fx with context %}
 {% block content %}
-<h1>{{ _('Edit task') if t else _('New task') }}</h1>
+<div class="row spread page-head"><h1>{{ _('Edit task') if t else _('New task') }}</h1></div>
 <div class="card"><form method="post" class="stack" data-once>
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   <input type="hidden" name="back" value="{{ back }}">
-  <label>{{ _('What') }} *
-    <select name="kind" id="kind">{% for k, label in TASK_KINDS.items() %}<option value="{{ k }}" {{ 'selected' if t and t.kind == k }}>{{ _(label) }}</option>{% endfor %}</select></label>
-  <label>{{ _('Item') }}
-    <input name="item" id="item" list="items-{{ t.kind if t else 'vaccinations' }}" value="{{ t.item or '' if t else '' }}" autocomplete="off">{{ fx.hint(_('(vaccine, feed, treatment...)')) }}</label>
+  {# form: the task's values, or what was typed after a problem (task_form in app.py) #}
+  {% call fx.field('kind', _('What'), required=true) %}<select name="kind" id="kind">{% for k, label in TASK_KINDS.items() %}<option value="{{ k }}" {{ 'selected' if form.kind == k }}>{{ _(label) }}</option>{% endfor %}</select>{% endcall %}
+  {{ fx.field('item', _('Item'), form.item, hint=_('(vaccine, feed, treatment...)'), id='item', list='items-' ~ form.kind, autocomplete='off') }}
   {% for k, opts in items.items() %}<datalist id="items-{{ k }}">{% for o in opts %}<option value="{{ o }}">{{ _(o) if lang != 'en' }}</option>{% endfor %}</datalist>{% endfor %}
-  <label class="full">{{ _('Title') }}
-    <input name="title" value="{{ t.title if t else '' }}">{{ fx.hint(_('(blank = made from what and item)')) }}</label>
-  <label>{{ _('Date') }} *
-    <input type="date" name="due_date" value="{{ (t.due_date if t else pre_date).isoformat() }}" required></label>
-  <label>{{ _('Repeat') }}
-    <select name="repeat">{% for k, label in REPEATS.items() %}<option value="{{ k }}" {{ 'selected' if t and t.repeat == k }}>{{ _(label) }}</option>{% endfor %}</select></label>
-  <label>{{ _('Assigned to') }}
-    <select name="assigned_to"><option value="">{{ _('Nobody yet (To assign)') }}</option>
-    {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if t and t.assigned_to == s.id }}>{{ s.full_name|dn }}</option>{% endfor %}</select></label>
-  <label class="full check"><input type="checkbox" name="all_animals" id="all_animals" value="1" {{ 'checked' if t and t.all_animals }}> {{ _('Whole herd (all active animals)') }}</label>
+  {{ fx.field('title', _('Title'), form.title, full=true, hint=_('(blank = made from what and item)')) }}
+  {{ fx.field('due_date', _('Date'), form.due_date, 'date', true) }}
+  {% call fx.field('repeat', _('Repeat')) %}<select name="repeat">{% for k, label in REPEATS.items() %}<option value="{{ k }}" {{ 'selected' if form.repeat == k }}>{{ _(label) }}</option>{% endfor %}</select>{% endcall %}
+  {% call fx.field('assigned_to', _('Assigned to')) %}<select name="assigned_to"><option value="">{{ _('Nobody yet (To assign)') }}</option>
+    {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if form.assigned_to == s.id }}>{{ s.full_name|dn }}</option>{% endfor %}</select>{% endcall %}
+  <label class="full check"><input type="checkbox" name="all_animals" id="all_animals" value="1" {{ 'checked' if form.all_animals }}> {{ _('Whole herd (all active animals)') }}</label>
   <label class="full" id="pick">{{ _('Animals') }}
     <select name="cattle_id" multiple size="6">
-    {% for a in animals %}<option value="{{ a.id }}" {{ 'selected' if (t and a.id in t.cattle_ids) or (not t and pre_cattle == a.id) }}>{{ a.tag_no }} {{ a.name|dn }}</option>{% endfor %}
+    {% for a in animals %}<option value="{{ a.id }}" {{ 'selected' if a.id in form.cattle_ids }}>{{ a.tag_no }} {{ a.name|dn }}</option>{% endfor %}
     </select>{{ fx.hint(_('(hold Ctrl or ⌘ to pick several; none = not about particular animals)')) }}</label>
-  <label class="full">{{ _('Notes') }} <textarea name="notes">{{ t.notes or '' if t else '' }}</textarea></label>
+  {{ fx.field('notes', _('Notes'), form.notes, 'textarea', full=true) }}
   <p class="full small muted">{{ _('For a havan, check the calendar: 🔥 Agni on Prithvi (earth) is the day for havan. You will be warned if the chosen day is not.') }}</p>
   <div class="full actions"><button>{{ _('Save task') }}</button> <a class="btn ghost" href="{{ back or url_for('tasks') }}">{{ _('Cancel') }}</a></div>
 </form></div>

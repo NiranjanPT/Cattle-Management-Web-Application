@@ -1,6 +1,6 @@
 # UI consistency report
 
-Checked on 28 Dec 2026. **Part 1 of the fixes is done: steps 1 to 3, form width, lined-up form rows and the staff form. All 10 High problems are fixed.** Part 2 has not started. The result is in section 7.
+Checked on 28 Dec 2026. **Both parts of the fixes are done. All 45 problems and the three new ones (N1 to N3) are fixed.** Part 1 is commit `2675ef2` on branch `ui-fixes`. Part 2 is the commit after it, on the same branch. The final result is in section 8; section 7 is the result after Part 1.
 
 Sections 1 to 6 show the app as it was before the fixes. Line numbers there are the old ones.
 
@@ -205,7 +205,7 @@ Add animal and its errors, Add health record, Add breeding record, New task, Add
 | Headings | Page 28 px, section 21 px, card 18 px. Dashboard and Analytics may keep their smaller sizes. |
 | Page title | Always in `page-head`, with buttons on the right |
 | Filter | Always in a card: fields, Filter, Clear, then the count |
-| Tables | All cells start at the top, text and links wrap, numbers on the right. Below 700 px, one card per row. |
+| Tables | All cells start at the top, text and links wrap, numbers on the right. Wide lists show one card per row up to 1100 px, the others when their own box is narrow (phones). |
 
 ## 6. Fix plan
 
@@ -349,3 +349,280 @@ The Animals list and the weekday boxes were always visible before, because the C
 - On the animal form, a field can still pass behind the Save bar while you scroll with the mouse or finger. With Tab and Shift+Tab, the field you are in is always fully visible.
 - In pictures of a whole page, the sticky Save bar shows in the middle of the animal form. On a real screen it is at the bottom of the window.
 - If "Choose at least one weekday" comes back as an error, the form now opens on "chosen weekdays", so the boxes are in view.
+
+## 8. Result of Part 2
+
+**All 45 problems are fixed, and so are N1, N2 and N3.** Things left as they are on purpose are listed below with the reason.
+
+Before/after pictures: `C:\Users\niran\cattle-app-ui-pictures\part2`. "Before" is Part 1.
+
+No database change was needed, and `.env` was not touched.
+
+### What works differently now
+
+- **Lists are cards** on phones and tablets (wide lists up to 1100 px).
+- **After an error, the form keeps what you typed**, with the message beside the field. Passwords and chosen files are never kept.
+- **"Back to top" no longer floats.** It is a link at the end of long pages.
+- **Words:** "Approved" and "Rejected" in place of "Accepted" and "Declined" on milk requests, "Delete" where data is lost. The saved values are the same as before.
+- **Cart:** pressing Enter in a box updates the quantities. Before, it removed the first product.
+
+### How it was checked
+
+| Check | Result |
+|---|---|
+| Full test suite on the local database | 552 passed (started 22:45 on the final code). Before Part 2: 521 |
+| Same task and milk forms saved with the old and the new code | 8 of 8 cases: the saved rows are the same |
+| A wrong value in every form inside a page, in a real browser | 45 of 45: typed values there, message beside the field, nothing saved |
+| Payments: double click, lost reply, an error and then the corrected payment | 18 of 18: exactly one payment saved each time |
+| Remembered values: other record, other user, other tab, after success, after log out, after 10 minutes, busy page | 16 of 16: nothing is filled in where it should not be, passwords never |
+| JavaScript off | Every form tried saves and shows its message |
+| Cards against tables, row by row | 35 lists: every link, button, box and choice of the table is on the card |
+| Open menu with real Tab, Shift+Tab and Esc | 16 of 16, at 1024, 768, 390 and 844×390 px, for all roles |
+| Real Tab and Shift+Tab on every form and the main lists | 508 runs: no field covered. One animal panel is higher than the window itself, so its top edge passes under the menu |
+| Parts that show and hide | 26 of 26 |
+| Print, 18 pages in both languages | 34 of 36 have the same number of pages, see "What got worse" |
+| Lists at 1024 px, customer menu at 1101 and 1280 px | Nothing cut, nothing out of its card, nothing scrolls sideways |
+
+All 406 page results of Part 1 (each page, role and language, at up to 6 sizes) were measured again:
+
+| Measured on all pages | After Part 1 | After Part 2 |
+|---|---|---|
+| Required fields without `*` | 720 | 0 |
+| Lists and tables that scroll sideways | 208 | 8 (import check) |
+| Parts under "Back to top" | 49 | 0 |
+| Parts that run out of their card | 1 | 0 |
+| Pages that scroll sideways as a whole | 1 | 0 |
+| Fields covered by a sticky part, by the script | 136 | 52. With real keys: 0 |
+| Status words, help texts and boxes with cut text | 73 | 0 |
+
+### The 45 problems, final
+
+"Before" is the state before Part 2.
+
+| No. | Problem | Before | After | Status |
+|---|---|---|---|---|
+| 1 | Save bar covers fields | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 2 | Field under the top menu with Shift+Tab | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 3 | Phone cart: bar hides the address box | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 4 | Milk bills on a tablet | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 5 | Import check: Problems out of view | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 6 | Long task titles | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 7 | Coming up: Given is cut off | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 8 | Order page: date box out of its card | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 9 | Calendar on a tablet | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 10 | Analytics date popup on a tablet | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 11 | Forms stop at 1100 px | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 12 | Task form: Item lower than What | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 13 | Whole herd tick box above its text | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 14 | Required fields without * | 720 places | 0. Also the dates in the Analytics popup and the delivery date of an order | Fixed in Part 2 |
+| 15 | Error only at the top | 9 pages, after Part 1 still 8 | Every form shows each message beside its field. With JavaScript off, forms inside a page show it at the top | Fixed in Part 2 |
+| 16 | Lists scroll sideways on phones and tablets | 208 places | 8, all on the import check, see "Not changed". Every action of the table is on the card too | Fixed in Part 2 |
+| 17 | Text in one row not on one line | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 18 | Milk bill and Users on a phone | Narrow column, scrolls sideways | Cards, nothing scrolls sideways | Fixed in Part 2 |
+| 19 | Back to top covers buttons | 49 places after Part 1 | 0. It is now a normal link at the end of long pages | Fixed in Part 2 |
+| 20 | Typed values lost after an error | Task form empty after an error | Every form keeps what was typed, except passwords and chosen files | Fixed in Part 2 |
+| 21 | Menu on two uneven lines | 1920 (farm), 1366 (customer) | The farm menu always has its own row. The customer menu has its own row up to 1365 px, and fits beside the logo from 1366 px | Fixed in Part 2 |
+| 22 | Milk price box higher than the date box | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 23 | Milk settings: Save drops after an error | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 24 | Milk bills: Excel button lower than Show | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 25 | Filters differ from page to page | Three button names, no card on Milk customers | One filter bar on 7 lists: card, Filter, Clear, count | Fixed in Part 2 |
+| 26 | Customer sheet: status words cut | 48 places cut | 0. Only the icon, explained in the key below | Fixed in Part 2 |
+| 27 | Different words for the same action | Excel, Accept, Remove and others | Export to Excel, Approve, Reject, Delete. Remove stays for the cart and a pause | Fixed in Part 2 |
+| 28 | Forms without Cancel | Profile and both subscription forms | All have Cancel | Fixed in Part 2 |
+| 29 | Analytics, Herd box text cut | 10 places cut | 0, on two lines | Fixed in Part 2 |
+| 30 | Order page: Status beside, date above | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 31 | Badges as wide as the card | Shop and website products | As wide as their text | Fixed in Part 2 |
+| 32 | File box height and hints | Hints in three places on other forms | All hints below the box, file box 46 px | Fixed in Part 2 |
+| 33 | Amount box narrow in the payment form | 130 px | The boxes fill the row | Fixed in Part 2 |
+| 34 | Heading sizes | 14 to 22 px mixed | Page 28, section 21, card 18 px | Fixed in Part 2 |
+| 35 | Title jumps up or down between pages | 183 to 195 px from the top at 1366 px | 195 px on all farm pages, 148 px on all customer pages (their menu is one row). Analytics (185 px) and the error page (213 px) have their own layout | Fixed in Part 2 |
+| 36 | Button heights | 46, 44 and 34 px mixed | 46 px beside titles and boxes, 44 px in tables. 34 px only on the dashboard and Analytics with a mouse | Fixed in Part 2 |
+| 37 | Grey help text cut | 15 places | 0 | Fixed in Part 2 |
+| 38 | Shop: title and Cart button | Not on one line, two message shapes | One line, one shape | Fixed in Part 2 |
+| 39 | Phone cart: buttons inside the scrolling box | 100 px sideways | 0. Remove is on the card of its product | Fixed in Part 2 |
+| 40 | Milk forms: label colour, round buttons, 48 px | Mixed | Same grey labels, brown round buttons, 46 px | Fixed in Part 2 |
+| 41 | Start a subscription: two names | Two names | One name in title and path | Fixed in Part 2 |
+| 42 | Calendar: no space between button rows | 0 px | 14 px | Fixed in Part 2 |
+| 43 | Path drops below Back on phones | 2 lines | One line: the page above and this page. A long name ends with "…" | Fixed in Part 2 |
+| 44 | Very long name in a title | See section 7 | Still fixed, measured again | Fixed in Part 1 |
+| 45 | Unit hint not in Marathi | English | Marathi | Fixed in Part 2 |
+
+### The new problems from Part 1
+
+| No. | Problem | After | Status |
+|---|---|---|---|
+| N1 | Back to top covers other buttons | 0 places, see 19 | Fixed |
+| N2 | Tab goes behind the open menu | Tab stays inside the menu. Esc closes it. A long menu scrolls, so Log out can always be reached | Fixed |
+| N3 | Reports menu makes the page 2 px too wide | 0 px, it opens to the left | Fixed |
+
+### Found and fixed during Part 2
+
+| Where | Problem |
+|---|---|
+| Cart | Enter in the phone or quantity box removed the first product |
+| Analytics | The page was 52 px higher than the window at 1366 and 1920 px. Now it fits |
+| Task lists at 768 px | Still scrolled sideways by up to 243 px. They are cards now |
+| Customer orders on a phone | The delivery date box ran out of its card |
+| Payment form | My own change had removed the space between its boxes. It is back |
+
+### What got worse
+
+| What | Why it stays |
+|---|---|
+| The 27 Nakshatras in Marathi print on 4 pages, before 3 | The heading row is now repeated on every page, and that pushes the last note to a new page |
+| Lists are longer on phones and tablets | One card per row needs more height than a table row |
+| Going back to the top of a long page takes more scrolling | The link is only at the end of the page |
+| The path on phones shows only the page above and this page | So it stays on one line |
+
+One animal page in Marathi changed too, but for the better: 4 printed pages, before 5.
+
+### Not changed, with the reason
+
+| What | Reason |
+|---|---|
+| Import check scrolls sideways on phones and tablets | Up to 23 columns, like a spreadsheet. Row and Problems are always first and readable |
+| A chosen photo or file is lost after an error | Browsers do not allow keeping it. The form says so |
+| Website, login, sign-up and error pages keep their own title style | They have another layout than the app pages |
+| Changing the language after an error empties the form | The language link opens the page again |
+| Animal tabs, Analytics charts and Top 5 can be swiped on phones | Made that way on purpose |
+| The short message at the bottom of the Milk page covers things for 5 seconds | It goes away by itself |
+| A photo of a wrong type does not stop the save | Your decision. The message now says that the animal is saved and the photo is not |
+| On the animal form, a field can pass behind the Save bar while scrolling | The bar sticks there on purpose. With Tab, the field in use is always visible |
+| Very long texts inside one-line boxes run out of view | Normal for a text box. The whole text is still there |
+| Two people saving the same new username or tag number in the same second: one of them can get the error page | Not a layout problem and very rare. It was like this before. Nothing wrong is saved |
+
+Not checked: real phones, and browsers other than Chrome.
+
+### Changed tests, old and new lines
+
+These tests checked the old look or words. No check on what is saved was made weaker. `-` is the old line, `+` the new one. `tests/test_forms.py` is new and has 31 tests.
+
+```diff
+# tests/conftest.py
+@ line 7
++import html
+@ line 8
++import re
+@ line 209
++
++
++def beside(page, name):
++    """The problem drawn beside the field `name` ('' if there is none): in the page right after that field, with no
++    other field in between, and tied to it for screen readers (a group of boxes: its message is in the group)."""
++    m = re.search(rf'<span class="field-error" id="err-{re.escape(name)}" role="alert">(.*?)</span>', page, re.S)
++    if m is None:
++        return ""
++    before = page[:m.start()]
++    field = before.rindex(f'name="{name}"')
++    assert set(re.findall(r'(?<![-\w])name="([^"]*)"', before[field:])) == {name}, f"{name}: the message is beside another field"
++    tag = before[before.rindex("<", 0, field):]
++    if not re.match(r'<input[^>]*type="(checkbox|radio)"', tag):
++        assert f'aria-invalid="true" aria-describedby="err-{name}' in tag[:tag.index(">")], f"{name}: not tied to its message"
++    return html.unescape(m[1])
+
+# tests/test_app.py
+@ line 13
+-from conftest import Browser, farm_today, login
++from conftest import Browser, beside, farm_today, login
+@ line 167
+-    assert f"<td>{datetime.now(ZoneInfo('Asia/Kolkata')).date():%d %b %Y}</td>" in users  # Joined, as other dates
++    assert f'<td data-label="Joined">{datetime.now(ZoneInfo("Asia/Kolkata")).date():%d %b %Y}</td>' in users  # Joined, as other dates
+@ line 169
+-    assert f"<td>{T - timedelta(days=1):%d %b %Y}, 8:15 AM</td>" in orders  # farm time, 12-hour clock
++    assert re.search(rf'<td[^>]*data-label="Date"[^>]*>{T - timedelta(days=1):%d %b %Y}, 8:15 AM</td>', orders)  # farm time, 12-hour clock
+@ line 189
+-    assert "Temp Worker removed." in page
++    assert "Account of Temp Worker deleted." in page
+@ line 422
+-    assert r.status_code == 200 and "Please enter a phone number" in html
++    phone_bad, address_bad = phone != "98220 00000", not address.strip()  # each problem beside its own field
++    assert r.status_code == 200 and phone_bad == ("Please enter a phone number of 10 to 13 digits." in beside(html, "phone"))
++    assert address_bad == ("Please enter the delivery address." in beside(html, "address"))
+@ line 442
+-    assert "Remove" not in staff.get("/cattle").get_data(as_text=True)  # only admins may delete
++    assert "Delete" not in staff.get("/cattle").get_data(as_text=True)  # only admins may delete
+@ line 447
+-    assert f'action="/cattle/{cid}/delete"' in html and 'aria-label="Remove DEL-1"' in html
+-    assert "Remove DEL-1 (Shyama) and delete all its" in html.replace("&#34;", '"')
++    assert f'action="/cattle/{cid}/delete"' in html and 'aria-label="Delete DEL-1"' in html
++    assert "Delete DEL-1 (Shyama) and all its" in html.replace("&#34;", '"')
+
+# tests/test_customers.py
+@ line 8
+-from conftest import Browser, farm_today, login
++from conftest import Browser, beside, farm_today, login
+@ line 34
+-    return re.findall(r"<tr><td>([A-Z][a-z]+ [A-Z][a-z]+)</td>", page)
++    return re.findall(r'<tr><td class="title">([A-Z][a-z]+ [A-Z][a-z]+)</td>', page)
+@ line 63
+-    ({"city": ""}, "Please enter your address, city and pincode."),
+-    ({"pincode": ""}, "Please enter your address, city and pincode."),
+-    ({"address": "  "}, "Please enter your address, city and pincode."),
++    ({"city": ""}, "Please enter your city."),
++    ({"pincode": ""}, "Please enter your pincode."),
++    ({"address": "  "}, "Please enter your address."),
+@ line 74
+-    assert message in page and user(fresh_db, "wrong") is None
++    assert message in beside(page, *fields) and user(fresh_db, "wrong") is None
+@ line 83
+-    assert "Please enter your address, city and pincode." in text(r) and user(fresh_db, "esha")["city"] is None
++    assert "Please enter your city." in beside(text(r), "city") and "Please enter your pincode." in beside(text(r), "pincode")
++    assert user(fresh_db, "esha")["city"] is None
+@ line 206
+-    assert '<td class="nw">Delivery unavailable</td>' in text(customer.get("/orders"))
++    assert re.search(r'<td class="nw" data-label="[^"]+">Delivery unavailable</td>', text(customer.get("/orders")))
+
+# tests/test_flows.py
+@ line 10
+-from conftest import Browser, farm_today, login
++from conftest import Browser, beside, farm_today, login
+@ line 199
+-    assert "Wrong username or password, or the account is disabled." in page
++    assert "Wrong username or password, or the account is disabled." in beside(page, "password")
+@ line 201
+-    assert re.search(r'<input name="password" type="password" required autofocus>', page)  # straight to the password
++    assert re.search(r'<input name="password" type="password" required autofocus[^>]*>', page)  # straight to the password
+
+# tests/test_milk.py
+@ line 22
+-from conftest import login
++from conftest import beside, login
+@ line 201
+-    assert "Price not set yet for Buffalo milk" in text(bala.get(r.headers["Location"]))
++    assert r.status_code == 200 and "Price not set yet for Buffalo milk" in beside(text(r), "product_id")
+@ line 205
+-    r = bala.post("/milk/new", {**form, "start_date": "2026-12-11", "frequency": "weekdays", "back": "/milk/new"})
+-    assert r.headers["Location"] == "/milk/new?frequency=weekdays"  # no weekday chosen: the boxes are in view again
+-    page = text(bala.get(r.headers["Location"]))
+-    assert "Choose at least one weekday." in page and '<option value="weekdays" selected>' in page
++    r = bala.post("/milk/new", {**form, "start_date": "2026-12-11", "frequency": "weekdays"})
++    assert r.status_code == 200  # no weekday chosen: the form comes back as it was filled in
++    page = text(r)
++    assert "Choose at least one weekday." in beside(page, "weekdays") and "Gaonbhag, Sangli</textarea>" in page and '<option value="weekdays" selected>' in page
+@ line 329
+-    assert "Complaint accepted" in page and "Delivered at 6:10, photo taken" in page
++    assert "Complaint approved" in page and "Delivered at 6:10, photo taken" in page
+@ line 850
+-    assert 'data-confirm="Remove the payment of ₹500.00 on 13 Jan 2027? The balance due goes up by ₹500.00."' in bill
++    assert 'data-confirm="Delete the payment of ₹500.00 on 13 Jan 2027? The balance due goes up by ₹500.00."' in bill
+@ line 852
+-    assert re.search(r'data-confirm="Remove the price of ₹[\d,.]+ per litre from \d\d \w{3} \d{4}\? Deliveries from that'
++    assert re.search(r'data-confirm="Delete the price of ₹[\d,.]+ per litre from \d\d \w{3} \d{4}\? Deliveries from that'
+@ line 868
+-    assert "चा ₹500.00 भरणा काढायचा? भरायची बाकी ₹500.00 ने वाढेल." in bill
++    assert "चा ₹500.00 भरणा हटवायचा? भरायची बाकी ₹500.00 ने वाढेल." in bill
+@ line 1041
+-        return re.search(r'<td class="where">(.*?)</td>', page, re.S)[1]
++        return re.search(r'<td class="where" data-label="Area">(.*?)</td>', page, re.S)[1]
+
+# tests/test_ui.py
+@ line 254
++    assert re.search(r'<span class="field-error" id="err-password" role="alert">Wrong username', page)
++    b.get("/register")
++    page = text(b.post("/register", {"username": "nobody", "password": "abc", "full_name": "Nobody"}))
+@ line 363
+-    assert three.startswith('<td title="A-000, B-001, B-002">') and re.sub(r"<[^>]+>", "", three).strip() == "A-000, B-001, B-002"
+-    assert cell("Five animals") == '<td title="A-000, B-001, B-002, B-003, B-004">5 animals</td>'
++    assert three.startswith('<td title="A-000, B-001, B-002" data-label="Animals">') and re.sub(r"<[^>]+>", "", three).strip() == "A-000, B-001, B-002"
++    assert cell("Five animals") == '<td title="A-000, B-001, B-002, B-003, B-004" data-label="Animals">5 animals</td>'
+```

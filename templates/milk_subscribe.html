@@ -1,11 +1,11 @@
 {% extends "base.html" %}{% import "_milk.html" as m with context %}
-{% block title %}{{ _('Start a milk subscription') }}{% endblock %}
+{% block title %}{{ _('Start a milk subscription') if offer.first else _('Add another kind of milk') }}{% endblock %}
 {% block content %}
-<h1>{{ _('Add another kind of milk') }}</h1>
-{% if form.products %}
+<div class="row spread page-head"><h1>{{ _('Start a milk subscription') if offer.first else _('Add another kind of milk') }}</h1></div>
+{% if offer.products %}
 <section class="card">
   <p class="small muted">{{ _('Milk comes on your delivery days and you pay one bill a month for what was delivered.') }}</p>
   {% include "_milk_subscribe.html" %}
 </section>
-{% else %}<div class="card"><p class="muted">{{ _('You already get every kind of milk we have.') }}</p></div>{% endif %}
+{% else %}<div class="card"><p class="muted">{{ _('Milk subscriptions are not available yet.') if offer.first else _('You already get every kind of milk we have.') }}</p></div>{% endif %}
 {% endblock %}

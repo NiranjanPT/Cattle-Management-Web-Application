@@ -15,7 +15,7 @@
       {% for k, l in kinds %}<a href="{{ url_for('record_form', kind=k, back=request.path) }}">{{ _(l) }}</a>{% endfor %}</div></details>
     <a class="btn sm ghost" href="{{ url_for('import_page') }}">⬆ {{ _('Import CSV') }}</a>
     <details class="menu"><summary class="btn sm ghost">📊 {{ _('Reports') }} <span aria-hidden="true">▾</span></summary><div class="menu-items">
-      <span class="menu-note">{{ _('Download as Excel') }}</span>
+      <span class="menu-note">{{ _('Export to Excel') }}</span>
       <a href="{{ url_for('cattle_export', status='') }}">{{ _('Cattle register') }}</a>
       {% for k, l in kinds %}<a href="{{ url_for('records_export', kind=k) }}">{{ _(l) }}</a>{% endfor %}
       {% if user.role == 'admin' %}<a href="{{ url_for('tasks_export', tab='all') }}">{{ _('Tasks') }}</a>{% endif %}</div></details>

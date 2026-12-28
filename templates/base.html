@@ -19,9 +19,9 @@
 {% macro navlink(url, label, on, extra='') -%}
   <a href="{{ url }}" class="{{ 'on' if on }}"{% if on %} aria-current="page"{% endif %}>{{ label }}{{ extra }}</a>
 {%- endmacro %}
-<body class="{% block body_class %}{% endblock %}" data-t-net="{{ _('Not saved: check your connection, or log in again, and try once more.') }}">
+<body class="{% block body_class %}{% endblock %}" data-user="{{ user.id if user }}" data-t-net="{{ _('We could not confirm that this was saved. Please check before trying again.') }}" data-t-fields="{{ _('Please correct the fields marked below.') }}" data-t-big="{{ _('The file is too big: the limit is 5 MB.') }}">
 <a class="skip" href="#content">{{ _('Skip to content') }}</a>
-<header class="top{{ ' long' if user and user.role in ('admin', 'staff') }}" id="top"><div class="top-inner">
+<header class="top{{ (' long' if user.role in ('admin', 'staff') else ' mid') if user }}" id="top"><div class="top-inner">
   <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='brand/logo-mark.svg') }}" alt="" width="40" height="40"><span>{{ _(BRAND) }}</span></a>
   <div class="menu-area" id="menu">
   <nav class="main" aria-label="{{ _('Main menu') }}">
@@ -91,8 +91,9 @@
 {% include "_pagebar.html" %}
 {% include "_flashes.html" %}
 {% block content %}{% endblock %}
+{# not on Analytics: it fits one screen (the home page has its own main) #}
+{% if ep != 'admin_analytics' %}{% include "_to_top.html" %}{% endif %}
 </main>
 {% endblock %}
-<a class="to-top" href="#top" hidden>↑ {{ _('Back to top') }}</a>
 </body>
 </html>

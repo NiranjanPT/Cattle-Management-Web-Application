@@ -335,7 +335,9 @@ MR = {
     "Pincode": "पिनकोड",
     "e.g. Sangli": "उदा. सांगली",
     "6 digits, like 416416": "6 अंक, उदा. 416416",
-    "Please enter your address, city and pincode.": "कृपया तुमचा पत्ता, शहर आणि पिनकोड भरा.",
+    "Please enter your address.": "कृपया तुमचा पत्ता भरा.",
+    "Please enter your city.": "कृपया तुमचे शहर भरा.",
+    "Please enter your pincode.": "कृपया तुमचा पिनकोड भरा.",
     "The pincode must be 6 digits, like 416416.": "पिनकोड 6 अंकी असावा, उदा. 416416.",
     "All cities": "सर्व शहरे",
     "e.g. 416 or 416416": "उदा. 416 किंवा 416416",
@@ -347,6 +349,14 @@ MR = {
     "Clear": "साफ करा",
     "{n} accounts": "{n} खाती",
     "{n} account": "{n} खाते",
+    "{n} orders": "{n} ऑर्डर",
+    "{n} order": "{n} ऑर्डर",
+    "{n} products": "{n} उत्पादने",
+    "{n} product": "{n} उत्पादन",
+    "{n} tasks": "{n} कामे",
+    "{n} task": "{n} काम",
+    "{n} subscriptions": "{n} सदस्यता",
+    "{n} subscription": "{n} सदस्यता",
     "Everyone in {city}": "{city} मधील सर्व",
     "No orders found.": "ऑर्डर सापडल्या नाहीत.",
     "{date}, {time}": "{date}, {time}",
@@ -450,9 +460,9 @@ MR = {
     "Sex": "लिंग",
     "Age": "वय",
     "Weight (kg)": "वजन (किलो)",
-    "Remove {animal} and delete all its health, vaccination, feeding, breeding and milk records? "
+    "Delete {animal} and all its health, vaccination, feeding, breeding and milk records? "
     "This cannot be undone.":
-        "{animal} काढायचे आणि त्याच्या सर्व आरोग्य, लसीकरण, चारा, प्रजनन व दूध नोंदी हटवायच्या? "
+        "{animal} आणि त्याच्या सर्व आरोग्य, लसीकरण, चारा, प्रजनन व दूध नोंदी हटवायच्या? "
         "हे परत करता येणार नाही.",
     "No animals found.": "जनावरे सापडली नाहीत.",
     "Edit {tag}": "{tag} संपादित करा",
@@ -484,7 +494,10 @@ MR = {
     "Another animal already has that tag number.": "हा टॅग क्रमांक दुसऱ्या जनावराला आधीच दिला आहे.",
     "Animal saved.": "जनावर जतन केले.",
     "Animal and all its records deleted.": "जनावर आणि त्याच्या सर्व नोंदी हटवल्या.",
-    "Photo must be a JPG, PNG, WEBP or GIF image.": "फोटो JPG, PNG, WEBP किंवा GIF प्रकारचा असावा.",
+    "The animal is saved. The photo is not: use a JPG, PNG, WebP or GIF picture.":
+        "जनावराची नोंद जतन झाली. फोटो जतन झाला नाही: JPG, PNG, WebP किंवा GIF प्रकारचा फोटो वापरा.",
+    "Choose the file again: the browser does not keep it after an error.":
+        "फाइल पुन्हा निवडा: चूक झाल्यावर ब्राउझर ती लक्षात ठेवत नाही.",
     # types, sexes, statuses, sources (app.py)
     "Cow": "गाय", "Buffalo": "म्हैस", "Bull": "वळू", "Ox": "बैल", "Calf": "वासरू", "Heifer": "कालवड",
     "Female": "मादी", "Male": "नर",
@@ -593,8 +606,7 @@ MR = {
     "Added {product} to your cart.": "{product} कार्टमध्ये टाकले.",
     "Removed {product} from your cart.": "{product} कार्टमधून काढले.",
     "the item": "ही वस्तू",
-    "Please enter a phone number (at least 10 digits) and a delivery address.":
-        "कृपया फोन नंबर (किमान 10 अंक) आणि पोहोचवण्याचा पत्ता भरा.",
+    "Please enter a phone number of 10 to 13 digits.": "कृपया 10 ते 13 अंकी फोन नंबर भरा.",
     "Not enough stock for: {products}": "पुरेसा साठा नाही: {products}",
     "Order #{id} placed. We will confirm it soon.": "ऑर्डर #{id} दिली. आम्ही लवकरच ती निश्चित करू.",
     "Order #{id} marked {status}.": "ऑर्डर #{id}: {status}.",
@@ -637,10 +649,11 @@ MR = {
     "Profile saved.": "प्रोफाइल जतन केले.",
     "You cannot remove your own admin access.": "तुम्ही स्वतःचा प्रशासक प्रवेश काढू शकत नाही.",
     "User saved.": "वापरकर्ता जतन केला.",
-    "Remove user": "वापरकर्ता काढा",
-    "Remove the account of {name}? This cannot be undone.": "{name} यांचे खाते काढायचे? हे परत करता येणार नाही.",
-    "{name} removed.": "{name} यांचे खाते काढले.",
-    "You cannot remove your own account.": "तुम्ही स्वतःचे खाते काढू शकत नाही.",
+    "Delete user": "वापरकर्ता हटवा",
+    "Delete the account of {name}? This cannot be undone.": "{name} यांचे खाते हटवायचे? हे परत करता येणार नाही.",
+    "litre, kg, 500 g jar": "लिटर, किलो, 500 ग्रॅम बरणी",
+    "Account of {name} deleted.": "{name} यांचे खाते हटवले.",
+    "You cannot delete your own account.": "तुम्ही स्वतःचे खाते हटवू शकत नाही.",
     "Please log in to continue.": "पुढे जाण्यासाठी कृपया लॉग इन करा.",
     # the milk cutoff on Milk Settings
     "Cutoff for tomorrow's changes": "उद्याच्या बदलांची अंतिम वेळ",
@@ -660,8 +673,8 @@ MR = {
     "Untick 'Account active' to stop them logging in.":
         "{name} यांच्या {n} ऑर्डर आहेत, म्हणून ऑर्डरच्या इतिहासासाठी खाते ठेवले आहे. "
         "लॉग इन थांबवण्यासाठी «खाते सक्रिय» मधील खूण काढा.",
-    "A customer with orders cannot be removed, so the order history stays complete; untick Account active instead.":
-        "ऑर्डर असलेल्या ग्राहकाचे खाते काढता येत नाही, जेणेकरून ऑर्डरचा इतिहास पूर्ण राहील; त्याऐवजी "
+    "A customer with orders cannot be deleted, so the order history stays complete; untick Account active instead.":
+        "ऑर्डर असलेल्या ग्राहकाचे खाते हटवता येत नाही, जेणेकरून ऑर्डरचा इतिहास पूर्ण राहील; त्याऐवजी "
         "«खाते सक्रिय» मधील खूण काढा.",
 
     # ---------------------------------------------------------------- errors
@@ -779,7 +792,6 @@ MR = {
     "Add cattle": "जनावर जोडा",
     "Add record": "नोंद जोडा",
     "Reports": "अहवाल",
-    "Download as Excel": "Excel मध्ये डाउनलोड करा",
     "About this animal": "या जनावराविषयी",
     "Overview": "सारांश",
     "No photo": "फोटो नाही",
@@ -938,7 +950,7 @@ MR = {
     "Not a delivery day": "वितरणाचा दिवस नाही",
     "Not started yet": "अजून सुरू झाले नाही",
     "Request pending: regular for now": "विनंती प्रलंबित: सध्या नेहमीचे",
-    "Request declined: regular": "विनंती नाकारली: नेहमीचे",
+    "Request rejected: regular": "विनंती नामंजूर: नेहमीचे",
     "Not answered before delivery": "वितरणापूर्वी उत्तर दिले नाही",
     "8:30 PM": "रात्री 8:30",
     "Under review": "तपासणी सुरू",
@@ -1029,7 +1041,6 @@ MR = {
     "The change can start on {date} or later.": "बदल {date} किंवा नंतर सुरू होऊ शकतो.",
     "This subscription stops before that date.": "ही सदस्यता त्या तारखेपूर्वीच बंद होते.",
     "From {date}: {qty} L, {how}.": "{date} पासून: {qty} लि., {how}.",
-    "Choose morning or evening and enter the delivery address.": "सकाळ किंवा संध्याकाळ निवडा आणि वितरणाचा पत्ता भरा.",
     "Delivery details saved.": "वितरणाचे तपशील जतन झाले.",
     "The pause can start on {date} or later.": "विराम {date} किंवा नंतर सुरू होऊ शकतो.",
     "Choose the last day you are away.": "बाहेर असण्याचा शेवटचा दिवस निवडा.",
@@ -1043,7 +1054,6 @@ MR = {
         "{name} यांच्या दूध सदस्यतेच्या आणि बिलांच्या नोंदी आहेत, म्हणून खाते ठेवले आहे. लॉग इन थांबवण्यासाठी «खाते सक्रिय» वरील खूण काढा.",
     # the bill
     "Download PDF": "PDF डाउनलोड करा",
-    "Excel": "एक्सेल",
     "Show": "दाखवा",
     "Period": "कालावधी",
     "Previous balance": "मागील बाकी",
@@ -1057,14 +1067,14 @@ MR = {
     "Rate": "दर",
     "Amount": "रक्कम",
     "Note": "टीप",
-    "Complaint accepted": "तक्रार स्वीकारली",
+    "Complaint approved": "तक्रार मंजूर",
     "Complaint rejected": "तक्रार नामंजूर",
     "Report a problem": "अडचण कळवा",
     "No milk this month.": "या महिन्यात दूध नाही.",
     "Products delivered with the milk": "दुधासोबत पोहोचवलेली उत्पादने",
     "Payments this month": "या महिन्यातील भरणा",
     "Mode": "प्रकार",
-    "Remove payment": "भरणा काढा",
+    "Delete payment": "भरणा हटवा",
     "No payments recorded this month.": "या महिन्यात भरणा नोंदलेला नाही.",
     "Date received": "मिळाल्याची तारीख",
     "Amount (₹)": "रक्कम (₹)",
@@ -1115,13 +1125,13 @@ MR = {
     "Price history": "दरांचा इतिहास",
     "Per litre": "प्रति लिटर",
     "Set by": "ठरवणारे",
-    "Remove price": "दर काढा",
+    "Delete price": "दर हटवा",
     "Current password is wrong.": "सध्याचा पासवर्ड चुकीचा आहे.",
     "Nothing was saved: please correct the fields marked below.": "काहीही जतन झाले नाही: खाली खूण केलेल्या जागा दुरुस्त करा.",
-    "Remove the price of {price} per litre from {date}? Deliveries from that date are billed at the price before it.":
-        "{date} पासूनचा प्रति लिटर {price} दर काढायचा? त्या दिवसापासूनच्या वितरणाला आधीचा दर लागेल.",
-    "Remove the payment of {amount} on {date}? The balance due goes up by {amount}.":
-        "{date} चा {amount} भरणा काढायचा? भरायची बाकी {amount} ने वाढेल.",
+    "Delete the price of {price} per litre from {date}? Deliveries from that date are billed at the price before it.":
+        "{date} पासूनचा प्रति लिटर {price} दर हटवायचा? त्या दिवसापासूनच्या वितरणाला आधीचा दर लागेल.",
+    "Delete the payment of {amount} on {date}? The balance due goes up by {amount}.":
+        "{date} चा {amount} भरणा हटवायचा? भरायची बाकी {amount} ने वाढेल.",
     "Stop the milk from {from}? The last delivery day is {last}. Bills and payments are kept.":
         "{from} पासून दूध बंद करायचे? शेवटचा वितरण दिवस: {last}. बिले आणि भरणा जपून ठेवले जातात.",
     "No prices yet.": "अजून दर नाहीत.",
@@ -1129,26 +1139,25 @@ MR = {
     "Choose the date the price applies from.": "दर कोणत्या तारखेपासून लागू आहे ते निवडा.",
     "Price saved: {price} per litre from {date}.": "दर जतन झाला: {date} पासून प्रति लिटर {price}.",
     "Deliveries from {date} have been billed again at the new price.": "{date} पासूनच्या वितरणाचे बिल नवीन दराने पुन्हा केले.",
-    "Price removed. Deliveries from {date} use the price before it.": "दर काढला. {date} पासूनच्या वितरणाला आधीचा दर लागेल.",
+    "Price deleted. Deliveries from {date} use the price before it.": "दर हटवला. {date} पासूनच्या वितरणाला आधीचा दर लागेल.",
     "Accepting all needs": "सर्व स्वीकारल्यास लागेल",
     "Request": "विनंती",
     "Wants": "हवे",
     "Answer": "उत्तर",
     "Remark (optional)": "शेरा (ऐच्छिक)",
-    "Accept": "स्वीकारा",
     "Decline": "नाकारा",
     "No requests waiting for this day.": "या दिवसासाठी कोणतीही विनंती प्रलंबित नाही.",
     "Answered recently": "अलीकडे उत्तर दिलेल्या",
     "This request has already been answered.": "या विनंतीला आधीच उत्तर दिले आहे.",
-    "Accepted: {qty} L on {date}.": "स्वीकारले: {date} रोजी {qty} लि.",
-    "Declined: the regular milk applies on {date}.": "नाकारले: {date} रोजी नेहमीचे दूध.",
+    "Approved: {qty} L on {date}.": "मंजूर: {date} रोजी {qty} लि.",
+    "Rejected: the regular milk applies on {date}.": "नामंजूर: {date} रोजी नेहमीचे दूध.",
     "Customer says": "ग्राहक म्हणतात",
     "Not recorded yet": "अजून नोंद नाही",
     "Remark for the customer": "ग्राहकासाठी शेरा",
     "Reject": "नामंजूर करा",
     "No complaints.": "तक्रारी नाहीत.",
     "This report has already been answered.": "या तक्रारीला आधीच उत्तर दिले आहे.",
-    "Report accepted: {date} is now billed at {qty} L.": "तक्रार स्वीकारली: {date} चे बिल आता {qty} लि. चे.",
+    "Report approved: {date} is now billed at {qty} L.": "तक्रार मंजूर: {date} चे बिल आता {qty} लि. चे.",
     "Report rejected: {date} stays on the bill as recorded.": "तक्रार नामंजूर: {date} नोंदीप्रमाणे बिलात राहील.",
     "Quantity and frequency": "प्रमाण आणि वारंवारता",
     "Area": "भाग",
@@ -1167,7 +1176,7 @@ MR = {
     "Enter the amount received, like 1500 or 1499.50.": "मिळालेली रक्कम भरा, उदा. 1500 किंवा 1499.50.",
     "Choose how it was paid.": "पैसे कसे दिले ते निवडा.",
     "Payment of {amount} recorded.": "{amount} चा भरणा नोंदवला.",
-    "Payment removed.": "भरणा काढला.",
+    "Payment deleted.": "भरणा हटवला.",
     # typed text with a fixed meaning (the machine got these wrong: "chhaas" is ताक, curd is "set", not "kept")
     "Masala chhaas": "मसाला ताक",
     "Set overnight in clay pots.": "मातीच्या भांड्यांत रात्रभर लावलेले दही.",
@@ -1220,8 +1229,8 @@ MR = {
     "Regular: {qty} L": "नेहमीचे: {qty} लि.",
     "{qty} L × {price} = {amount}": "{qty} लि. × {price} = {amount}",
     "{qty} L · {amount}": "{qty} लि. · {amount}",
-    "More than {qty} L waits for the farm to accept it.": "{qty} लि. पेक्षा जास्त दूध फार्मच्या मंजुरीची वाट पाहील.",
-    "Not a delivery day: milk on this day waits for the farm to accept it.":
+    "More than {qty} L waits for the farm to approve it.": "{qty} लि. पेक्षा जास्त दूध फार्मच्या मंजुरीची वाट पाहील.",
+    "Not a delivery day: milk on this day waits for the farm to approve it.":
         "हा वितरणाचा दिवस नाही: या दिवशीचे दूध फार्मच्या मंजुरीची वाट पाहील.",
     "You asked for {qty} L: {status}": "तुम्ही {qty} लि. मागितले: {status}",
     "Farm: {remark}": "फार्म: {remark}",
@@ -1241,8 +1250,8 @@ MR = {
     "{date}: your regular milk.": "{date}: तुमचे नेहमीचे दूध.",
     "No milk on {date}.": "{date} रोजी दूध नाही.",
     "Done: {qty} L on {date}.": "झाले: {date} रोजी {qty} लि.",
-    "Asked for {qty} L on {date}. The farm will accept or decline it; until then your regular milk applies.":
-        "{date} साठी {qty} लि. मागितले. फार्म ते स्वीकारेल किंवा नाकारेल; तोपर्यंत तुमचे नेहमीचे दूध लागू आहे.",
+    "Asked for {qty} L on {date}. The farm will approve or reject it; until then your regular milk applies.":
+        "{date} साठी {qty} लि. मागितले. फार्म ते मंजूर किंवा नामंजूर करेल; तोपर्यंत तुमचे नेहमीचे दूध लागू आहे.",
     "Day-by-day changes from {date} were cleared: set them again on the calendar if you still need them.":
         "{date} पासूनचे दिवसवार बदल काढले: अजून हवे असल्यास कॅलेंडरवर पुन्हा करा.",
     "Choose a day.": "दिवस निवडा.",
@@ -1267,15 +1276,15 @@ MR = {
     "Gave (L)": "दिले (लि.)",
     "Gave {qty} L": "{qty} लि. दिले",
     "As planned": "ठरल्याप्रमाणे",
-    "Fixed by an accepted report": "स्वीकारलेल्या तक्रारीने ठरलेला दिवस",
+    "Fixed by an approved report": "मंजूर तक्रारीने ठरलेला दिवस",
     "Delivered is assumed. Note anything not delivered on the day itself, on the Today list.":
         "दूध पोहोचवले असे गृहीत धरले जाते. जे पोहोचवले नाही ते त्याच दिवशी «आज» यादीत नोंदवा.",
     "Order #{id} delivered": "ऑर्डर #{id} पोहोचवली",
     "Order #{id} delivered: it goes on the milk bill.": "ऑर्डर #{id} पोहोचवली: ती दुधाच्या बिलात जाईल.",
     "Order #{id} can't be marked delivered now.": "ऑर्डर #{id} आता पोहोचवली म्हणून नोंदवता येत नाही.",
     "No milk was planned for this customer on {date}.": "{date} रोजी या ग्राहकासाठी दूध ठरलेले नव्हते.",
-    "A report the farm accepted has fixed this day: only the owner can change it.":
-        "फार्मने स्वीकारलेल्या तक्रारीने हा दिवस ठरला आहे: फक्त मालक तो बदलू शकतात.",
+    "A report the farm approved has fixed this day: only the owner can change it.":
+        "फार्मने मंजूर केलेल्या तक्रारीने हा दिवस ठरला आहे: फक्त मालक तो बदलू शकतात.",
     "{name}: not delivered on {date}.": "{name}: {date} रोजी पोहोचवले नाही.",
     "{name}: {qty} L on {date}.": "{name}: {date} रोजी {qty} लि.",
     "{name}: delivered as planned on {date}.": "{name}: {date} रोजी ठरल्याप्रमाणे पोहोचवले.",
@@ -1285,8 +1294,6 @@ MR = {
         "रक्कम: या महिन्यातील बिलावरील दूध आणि उत्पादने. बाकी: आधीच्या महिन्यांसह अजून भरायचे.",
     "Today: {price} per litre": "आज: प्रति लिटर {price}",
     "Not for sale": "विक्रीसाठी नाही",
-    "Not saved: check your connection, or log in again, and try once more.":
-        "जतन झाले नाही: इंटरनेट तपासा किंवा पुन्हा लॉग इन करा, आणि पुन्हा प्रयत्न करा.",
 
     # ---------------------------------------------------------------- Analytics (the admin: sales and cattle)
     "Analytics": "विश्लेषण",

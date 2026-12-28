@@ -5,14 +5,23 @@ document.addEventListener('DOMContentLoaded', () => {
   const menu = document.getElementById('menu');
   if (toggle && menu) {
     const close = () => { menu.classList.remove('open'); toggle.setAttribute('aria-expanded', 'false'); };
+    const stops = () => [...menu.querySelectorAll('a, button, summary')].filter(x => x.getClientRects().length).concat(toggle);
     toggle.addEventListener('click', () => {
       const open = menu.classList.toggle('open');
       toggle.setAttribute('aria-expanded', String(open));
       if (open) { const first = menu.querySelector('a, summary'); if (first) first.focus(); }
     });
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && menu.classList.contains('open')) { close(); toggle.focus(); }
+      if (!menu.classList.contains('open')) return;
+      if (e.key === 'Escape') { close(); toggle.focus(); return; }
+      // Tab goes round inside the open menu, with ☰ as the last stop; never to the page behind it
+      if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return;
+      const list = stops(), at = list.indexOf(document.activeElement);
+      e.preventDefault();
+      const next = at < 0 ? (e.shiftKey ? list.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + list.length) % list.length;
+      list[next].focus();
     });
+    matchMedia('(min-width: 1101px)').addEventListener('change', w => { if (w.matches) close(); });  // the menu is a row again
   }
 
   // ---- drop-down menus (Records, Shop, Add record, Reports): one open at a time; Escape or a click outside closes
@@ -228,6 +237,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const openDay = (day, button) => {
       if (button) lastCell = button;
+      dialog.querySelectorAll('form[data-remember]').forEach(f => {  // a form of this day: see "typed values" below
+        f.dataset.base = f.dataset.base || f.dataset.remember;
+        f.dataset.remember = f.dataset.base + ':' + day.date;
+        f.dataset.day = day.date;
+        clearErrors(f);
+      });
       document.getElementById('mday-title').textContent = day.title;
       dialog.querySelectorAll('[data-date]').forEach(i => { i.value = day.date; });
       dialog.querySelectorAll('[data-date-min]').forEach(i => { i.min = day.date; i.value = day.date; });
@@ -277,8 +292,11 @@ document.addEventListener('DOMContentLoaded', () => {
       },
     });
     loaded.then(() => {  // ?day=…: open that day (from the shop's "Tomorrow" line or the bill)
-      const day = state.month && cal.dataset.open && state.month.days.find(d => d.date === cal.dataset.open);
-      if (day) openDay(day);
+      const open = kept && kept.day ? kept.day : cal.dataset.open;  // a day's form came back with a problem: that day
+      const day = state.month && open && state.month.days.find(d => d.date === open);
+      if (!day) return;
+      openDay(day);
+      if (kept && kept.day && !comeBack()) dialog.close();  // that form is not on this day any more: the message on top
     });
   }
 
@@ -333,6 +351,63 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }, true);
 
+  // ---- a problem beside its field, as templates/_fields.html draws it: for forms inside a page (after an error, see
+  // "typed values" below, or an inline form's answer) and a file that is too big. A field that isn't there or can't
+  // be seen: at the top of the form. Forms in one row have it under the row, so their boxes stay in line.
+  let errorCount = 0;
+  const seen = el => el && el.type !== 'hidden' && el.getClientRects().length > 0;
+  const clearErrors = form => {
+    form.querySelectorAll('.field-error[data-js]').forEach(m => m.remove());
+    [...form.elements].forEach(el => {
+      if (el.dataset.described === undefined) return;
+      el.removeAttribute('aria-invalid');
+      if (el.dataset.described) el.setAttribute('aria-describedby', el.dataset.described);
+      else el.removeAttribute('aria-describedby');
+      delete el.dataset.described;
+    });
+  };
+  const showError = (form, name, text) => {
+    const found = name ? form.elements.namedItem(name) : null;
+    const box = found instanceof RadioNodeList ? found[0] : found;
+    const msg = document.createElement('span');
+    msg.className = 'field-error';
+    msg.dataset.js = '';
+    msg.id = `err-js-${++errorCount}-${name || 'form'}`;
+    msg.setAttribute('role', 'alert');
+    msg.textContent = text;
+    if (!seen(box)) {
+      msg.classList.add('full');
+      form.prepend(msg);
+      return null;
+    }
+    const place = form.matches('.row, .mark-form') ? form
+      : box.closest('fieldset, .stepper-field, label, td') || form;
+    place.append(msg);
+    if (box.dataset.described === undefined) box.dataset.described = box.getAttribute('aria-describedby') || '';
+    box.setAttribute('aria-invalid', 'true');
+    box.setAttribute('aria-describedby', (msg.id + ' ' + box.dataset.described).trim());
+    return box;
+  };
+
+  // ---- a photo or file that is too big is stopped before it is sent (input[data-max-bytes]); the server checks it too
+  const tooBig = form => {
+    const box = [...form.elements].find(el => el.type === 'file' && el.dataset.maxBytes && el.files[0]
+      && el.files[0].size > Number(el.dataset.maxBytes));
+    if (!box) return null;
+    clearErrors(form);
+    return showError(form, box.name, document.body.dataset.tBig);
+  };
+  document.querySelectorAll('input[type=file][data-max-bytes]').forEach(box => box.addEventListener('change', () => {
+    if (!tooBig(box.form)) clearErrors(box.form);
+  }));
+  document.addEventListener('submit', e => {
+    const box = e.target instanceof HTMLFormElement && tooBig(e.target);
+    if (!box) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    box.focus();
+  }, true);
+
   // ---- forms that save (form[data-once], POST only): while one press is being sent, another is ignored, so a
   // double click can't send it twice. The form works again when the page comes back from the browser's Back
   // button, and an inline form when its answer has come (or failed, or took longer than 20 s). Registered after
@@ -352,6 +427,72 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.persisted) document.querySelectorAll('form[data-once]').forEach(f => sending.delete(f));
   });
 
+  // ---- typed values of a form inside a page (form[data-remember="form:record"]). The server answers a mistake with
+  // the page again and a message; the form then opens as it was filled in, with the message beside its field.
+  // Kept in this browser tab only, from the moment the form is sent until the next page is there (read once, then
+  // forgotten: after a success, at logout, or on any other page), at most 10 minutes. Put back only into the same form
+  // of the same record, for the same user, when that page shows an error (data-remember-always, the cart's delivery
+  // details: also without one). Never kept: passwords, hidden fields (so never a payment's one-time id), files,
+  // [data-forget]. Nothing is ever sent from here.
+  const KEPT = 'typed-values', KEPT_MS = 10 * 60 * 1000;
+  const NEVER = ['password', 'hidden', 'file', 'submit', 'button', 'reset', 'image', 'fieldset', 'output'];
+  const typedFields = form => [...form.elements].filter(el => el.name && !NEVER.includes(el.type)
+                                                              && !el.hasAttribute('data-forget'));
+  const forget = () => { try { sessionStorage.removeItem(KEPT); } catch (err) { /* no storage: nothing kept */ } };
+  document.addEventListener('submit', e => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement) || form.method !== 'post' || form.hasAttribute('data-inline')) return;
+    forget();
+    if (!form.dataset.remember) return;
+    const values = typedFields(form).map(el => [el.name, el.type === 'select-multiple'
+      ? [...el.selectedOptions].map(o => o.value) : el.value, el.checked === true]);
+    try {
+      sessionStorage.setItem(KEPT, JSON.stringify({ user: document.body.dataset.user, path: location.pathname,
+                                                    form: form.dataset.remember, day: form.dataset.day || '',
+                                                    time: Date.now(), values }));
+    } catch (err) { /* no storage: the form comes back empty, with the message on top */ }
+  }, true);
+  const kept = (() => {
+    let k = null;
+    try { k = JSON.parse(sessionStorage.getItem(KEPT)); } catch (err) { /* nothing kept */ }
+    forget();
+    const age = k ? Date.now() - k.time : -1;
+    return k && k.user === document.body.dataset.user && k.path === location.pathname && age >= 0 && age < KEPT_MS
+      ? k : null;
+  })();
+  // the kept form as it was filled in, opened, with the page's messages beside its fields; false if it isn't there
+  const comeBack = () => {
+    const form = [...document.querySelectorAll('form[data-remember]')].find(f => f.dataset.remember === kept.form);
+    const errors = [...document.querySelectorAll('.flashes .flash.error')];
+    if (!form || !(errors.length || form.hasAttribute('data-remember-always'))) return false;
+    for (let d = form.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+    if (!form.id && !seen(form)) return false;  // (a row of the orders list has its fields outside the form)
+    const left = [...kept.values], changed = [];
+    typedFields(form).forEach(el => {
+      const choice = el.type === 'checkbox' || el.type === 'radio';
+      const i = left.findIndex(([name, value]) => name === el.name && (!choice || value === el.value));
+      if (i < 0) return;
+      const [[, value, checked]] = left.splice(i, 1);
+      if (choice) el.checked = checked;
+      else if (Array.isArray(value)) [...el.options].forEach(o => { o.selected = value.includes(o.value); });
+      else el.value = value;
+      changed.push(el);
+    });
+    changed.forEach(el => ['input', 'change'].forEach(t => el.dispatchEvent(new Event(t, { bubbles: true }))));
+    let first = null, moved = null;
+    errors.forEach(m => {
+      if (m.dataset.field) {
+        first = showError(form, m.dataset.field, m.textContent) || first;
+        if (moved) { m.dataset.gone = ''; m.remove(); } else moved = m;
+      } else if (form.closest('dialog')) {  // the page's own messages are behind the window
+        showError(form, '', m.textContent);
+      }
+    });
+    if (moved) moved.textContent = document.body.dataset.tFields;
+    if (first) first.focus();
+    return true;
+  };
+
   // ---- inline forms (form[data-inline]): sent without leaving the page; the server answers with JSON. Then the
   // row goes (data-inline-remove), shows a word (data-inline-done) or gets its new values ([data-cell] by name).
   // Without JavaScript they are ordinary forms that come back to the page.
@@ -359,6 +500,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // moves into the side sheet; two handlers would send the form twice (a payment recorded twice).
   const inline = form => !form.dataset.inlineBound && (form.dataset.inlineBound = '1') && form.addEventListener('submit', async e => {
     e.preventDefault();
+    clearErrors(form);
     const body = new FormData(form);
     if (e.submitter && e.submitter.name) body.append(e.submitter.name, e.submitter.value);
     const buttons = [...form.querySelectorAll('button')];
@@ -382,7 +524,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // a form saved once (a payment): the next payment from it is a new one, whatever this answer was
     const newId = () => { if (answer.request_id && form.elements.request_id) form.elements.request_id.value = answer.request_id; };
     newId();
-    if (!answer.ok) return;
+    if (!answer.ok) {
+      if (answer.field) showError(form, answer.field, answer.message);
+      return;
+    }
     if ('waiting' in answer) setWaiting(answer.waiting, answer.waiting_text);
     const row = form.closest('[data-row]') || form.closest('.sheet, .sheet-inline') || document;
     Object.entries(answer.cells || {}).forEach(([name, text]) => {
@@ -422,6 +567,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const table = document.getElementById(input.dataset.filter);
     const rows = [...table.querySelectorAll('tbody tr[data-search]')];
     const empty = table.parentElement.querySelector('[data-filter-empty]');
+    const count = input.form.querySelector('[data-filter-count]');
     input.addEventListener('input', () => {
       const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
       let shown = 0;
@@ -431,6 +577,7 @@ document.addEventListener('DOMContentLoaded', () => {
         shown += on ? 1 : 0;
       });
       if (empty) empty.hidden = shown > 0;
+      if (count) count.textContent = (shown === 1 ? count.dataset.one : count.dataset.filterCount).replace('{n}', shown);
     });
   });
 
@@ -483,20 +630,26 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  // ---- a form that came back with a problem (a day's form: once its calendar is drawn, above)
+  if (kept && !kept.day) comeBack();
+
   // ---- messages: put in again after loading, so screen readers announce them
   document.querySelectorAll('.flashes').forEach(box => {
-    const html = box.innerHTML.trim();
-    if (!html) return;
-    box.innerHTML = '';
-    setTimeout(() => { box.innerHTML = html; }, 150);
+    const messages = [...box.children];
+    if (!messages.length) return;
+    setTimeout(() => {
+      box.replaceChildren();
+      setTimeout(() => box.append(...messages.filter(m => !m.dataset.gone)), 0);
+    }, 150);
   });
 
-  // ---- "Back to top", once the page has been scrolled a screen down
+  // ---- "Back to top": a link at the end of a page that is much longer than the window
   const top = document.querySelector('.to-top');
   if (top) {
-    const show = () => { top.hidden = window.scrollY < window.innerHeight * 0.8; };
-    window.addEventListener('scroll', show, { passive: true });
-    show();
+    const main = top.closest('main');
+    const show = () => { top.hidden = main.offsetHeight - (top.hidden ? 0 : top.offsetHeight + 16) < window.innerHeight * 1.5; };
+    window.addEventListener('resize', show);
+    new ResizeObserver(show).observe(main);
     top.addEventListener('click', e => {
       e.preventDefault();
       window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });

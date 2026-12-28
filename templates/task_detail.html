@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}{{ t.title|dv }}{% endblock %}
+{% extends "base.html" %}{% import "_fields.html" as fx with context %}{% block title %}{{ t.title|dv }}{% endblock %}
 {% block content %}
 {# One task: its details, the admin's remark when it was sent back, the next step for this user, and its history. #}
 <div class="row spread page-head"><h1>{{ t.title|dv }} <span class="badge {{ TASKFLOW.STATUS_BADGES[t.status] }}">{{ _(TASKFLOW.STATUS_LABELS[t.status]) }}</span></h1>
@@ -27,10 +27,10 @@
     <p><a class="btn" href="{{ url_for('record_form', kind=t.kind, task=t.id, back=url_for('task_detail', tid=t.id)) }}">{{ _('Submit') }} →</a></p>
     <p class="muted small">{{ _('Opens the record form, filled in; saving it submits the task for approval') }}</p>
     {% else %}
-    <form method="post" action="{{ url_for('task_submit', tid=t.id) }}" class="stack">
+    <form method="post" action="{{ url_for('task_submit', tid=t.id) }}" class="stack" data-once data-remember="task-submit:{{ t.id }}">
       <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ url_for('task_detail', tid=t.id) }}">
       {% if t.status == 'Rework' and t.kind in RECORD_KINDS %}<p class="full small">{{ _('Put the record right first if needed (Records → Edit), then submit again.') }} <a href="{{ url_for('records', kind=t.kind) }}">{{ _('Records') }} →</a></p>{% endif %}
-      <label class="full">{{ _('Note for the admin (optional)') }} <textarea name="note"></textarea></label>
+      {{ fx.field('note', _('Note for the admin (optional)'), '', 'textarea', full=true) }}
       <div class="full actions"><button>{{ _('Submit again') if t.status == 'Rework' else _('Submit') }}</button></div>
     </form>
     {% endif %}
@@ -39,14 +39,14 @@
 
   {% if can_review %}
   <div class="no-print review">
-    <form method="post" action="{{ url_for('task_approve', tid=t.id) }}" class="stack">
+    <form method="post" action="{{ url_for('task_approve', tid=t.id) }}" class="stack" data-once data-remember="task-approve:{{ t.id }}">
       <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ url_for('task_detail', tid=t.id) }}">
-      <label class="full">{{ _('Note (optional)') }} <input name="note"></label>
+      {{ fx.field('note', _('Note (optional)'), full=true) }}
       <div class="full actions"><button>✓ {{ _('Approve') }}</button></div>
     </form>
-    <form method="post" action="{{ url_for('task_rework', tid=t.id) }}" class="stack">
+    <form method="post" action="{{ url_for('task_rework', tid=t.id) }}" class="stack" data-once data-remember="task-rework:{{ t.id }}">
       <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ url_for('task_detail', tid=t.id) }}">
-      <label class="full">{{ _('Remark: what should be put right?') }} * <textarea name="remark" required></textarea></label>
+      {{ fx.field('remark', _('Remark: what should be put right?'), '', 'textarea', true, full=true) }}
       <div class="full actions"><button class="danger">↩ {{ _('Needs rework') }}</button></div>
     </form>
   </div>

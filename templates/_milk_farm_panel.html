@@ -2,7 +2,7 @@
    sees, read-only here: tapping a day shows that day in one line), the forms to change the plan, pause or stop
    (_milk_sub_card.html, which come back to this sheet) and a payment. The page loads it into a side sheet; with
    ?open= the server puts it on the page itself. Needs: r, earliest, bill, month, pay_modes, back_url. #}
-{% import "_milk.html" as m with context %}{% set s = r.sub %}
+{% import "_milk.html" as m with context %}{% import "_fields.html" as fx with context %}{% set s = r.sub %}
 <div class="sheet-head"><h2 id="sheet-title">{{ s.full_name|dn }} · {{ s.milk|dv }}</h2>
   <button type="button" class="ghost sm" data-close aria-label="{{ _('Close') }}">✕</button></div>
 <p class="milk-line">{{ m.terms(r.now_terms) }} · {{ _(s.slot) }} · {{ m.sub_state(r) }}</p>
@@ -30,12 +30,12 @@
 
 {% set admin = true %}{% include "_milk_sub_card.html" %}
 <details class="milk-forms"><summary>₹ {{ _('Record payment') }}</summary>
-  <form method="post" action="{{ url_for('milk_payment_add') }}" class="stack" data-inline data-inline-done="✓" data-once>
+  <form method="post" action="{{ url_for('milk_payment_add') }}" class="stack" data-inline data-inline-done="✓" data-once data-remember="payment:{{ s.customer_id }}">
     <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="request_id" value="{{ new_request_id() }}"><input type="hidden" name="back" value="{{ back_url }}">
     <input type="hidden" name="customer_id" value="{{ s.customer_id }}"><input type="hidden" name="month" value="{{ month }}">
-    <label>{{ _('Amount (₹)') }} <input type="number" name="amount" min="0.01" step="0.01" inputmode="decimal" required></label>
-    <label>{{ _('Mode') }} <select name="mode">{% for md in pay_modes %}<option value="{{ md }}">{{ _(md) }}</option>{% endfor %}</select></label>
-    <label>{{ _('Date received') }} <input type="date" name="date" value="{{ today }}" max="{{ today }}" required></label>
-    <label>{{ _('Note') }} <input type="text" name="note" maxlength="500"></label>
+    {{ fx.field('amount', _('Amount (₹)'), '', 'number', true, min='0.01', step='0.01', inputmode='decimal') }}
+    {% call fx.field('mode', _('Mode')) %}<select name="mode">{% for md in pay_modes %}<option value="{{ md }}">{{ _(md) }}</option>{% endfor %}</select>{% endcall %}
+    {{ fx.field('date', _('Date received'), today, 'date', true, max=today) }}
+    {{ fx.field('note', _('Note'), '', 'text', maxlength='500') }}
     <div class="full actions"><button>{{ _('Record payment') }}</button></div>
   </form></details>

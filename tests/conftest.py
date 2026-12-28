@@ -5,7 +5,9 @@ The tests WIPE their database. By default they use only DATABASE_URL_TEST_LOCAL:
 instead, for a last check before going live. Either way the run stops before touching anything if the setting is
 missing or points anywhere else; it never falls back to another database, and never uses DATABASE_URL (main).
 """
+import html
 import os
+import re
 import sys
 from urllib.parse import urlsplit
 
@@ -207,3 +209,18 @@ def login(app_module, username, password):
     r = b.post("/login", {"username": username, "password": password})
     assert r.status_code == 302, f"login failed for {username}"
     return b
+
+
+def beside(page, name):
+    """The problem drawn beside the field `name` ('' if there is none): in the page right after that field, with no
+    other field in between, and tied to it for screen readers (a group of boxes: its message is in the group)."""
+    m = re.search(rf'<span class="field-error" id="err-{re.escape(name)}" role="alert">(.*?)</span>', page, re.S)
+    if m is None:
+        return ""
+    before = page[:m.start()]
+    field = before.rindex(f'name="{name}"')
+    assert set(re.findall(r'(?<![-\w])name="([^"]*)"', before[field:])) == {name}, f"{name}: the message is beside another field"
+    tag = before[before.rindex("<", 0, field):]
+    if not re.match(r'<input[^>]*type="(checkbox|radio)"', tag):
+        assert f'aria-invalid="true" aria-describedby="err-{name}' in tag[:tag.index(">")], f"{name}: not tied to its message"
+    return html.unescape(m[1])

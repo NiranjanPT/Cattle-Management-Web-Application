@@ -19,7 +19,7 @@ import pytest
 from openpyxl import load_workbook
 from werkzeug.security import generate_password_hash
 
-from conftest import login
+from conftest import beside, login
 
 IST = __import__("zoneinfo").ZoneInfo("Asia/Kolkata")
 D = Decimal
@@ -198,14 +198,14 @@ def test_customer_sets_up_their_own_subscription(fresh_db, farm, clock):
     form = {"product_id": farm["buffalo"], "qty": "1", "frequency": "every_2", "slot": "Evening",
             "address": "Gaonbhag, Sangli"}
     r = bala.post("/milk/new", {**form, "start_date": "2026-12-11"})  # no buffalo price: refused
-    assert "Price not set yet for Buffalo milk" in text(bala.get(r.headers["Location"]))
+    assert r.status_code == 200 and "Price not set yet for Buffalo milk" in beside(text(r), "product_id")
     assert one(a, "SELECT COUNT(*) n FROM milk_subscriptions WHERE customer_id=%s", (farm["bala"],))["n"] == 0
     admin.post("/admin/milk/prices", {"product_id": farm["buffalo"], "price": "75", "effective_from": "2026-12-01"})
     assert "Buffalo milk</b> – <span data-price-text>₹75.00 / litre" in text(bala.get("/milk"))
-    r = bala.post("/milk/new", {**form, "start_date": "2026-12-11", "frequency": "weekdays", "back": "/milk/new"})
-    assert r.headers["Location"] == "/milk/new?frequency=weekdays"  # no weekday chosen: the boxes are in view again
-    page = text(bala.get(r.headers["Location"]))
-    assert "Choose at least one weekday." in page and '<option value="weekdays" selected>' in page
+    r = bala.post("/milk/new", {**form, "start_date": "2026-12-11", "frequency": "weekdays"})
+    assert r.status_code == 200  # no weekday chosen: the form comes back as it was filled in
+    page = text(r)
+    assert "Choose at least one weekday." in beside(page, "weekdays") and "Gaonbhag, Sangli</textarea>" in page and '<option value="weekdays" selected>' in page
     bala.post("/milk/new", {**form, "start_date": "2026-12-10"})  # today: too soon
     assert one(a, "SELECT COUNT(*) n FROM milk_subscriptions WHERE customer_id=%s", (farm["bala"],))["n"] == 0
     r = bala.post("/milk/new", {**form, "start_date": "2026-12-11"})
@@ -326,7 +326,7 @@ def test_complaints(fresh_db, farm, clock):
     assert (d17["qty"], d17["amount"]) == (2, 200)
     assert bill(a, farm["kiran"])["totals"]["milk"] == milk_before - 200
     page = text(kiran.get("/milk/bill"))
-    assert "Complaint accepted" in page and "Delivered at 6:10, photo taken" in page
+    assert "Complaint approved" in page and "Delivered at 6:10, photo taken" in page
     # answered: final
     kiran.post("/milk/complaint", {"day": f"{sid}:2026-12-17", "qty": "0"})
     assert one(a, "SELECT status FROM milk_complaints WHERE id=%s", (ids[17],))["status"] == "Rejected"
@@ -847,9 +847,9 @@ def test_remove_payment_remove_price_and_stop_ask_first(fresh_db, farm, clock):
     admin.post("/admin/milk/payments", {"customer_id": farm["meera"], "amount": "500", "mode": "UPI",
                                         "date": "2027-01-13", "month": "2027-01"})
     bill = html.unescape(text(admin.get(f"/admin/milk/bills/{farm['meera']}?month=2027-01")))
-    assert 'data-confirm="Remove the payment of ₹500.00 on 13 Jan 2027? The balance due goes up by ₹500.00."' in bill
+    assert 'data-confirm="Delete the payment of ₹500.00 on 13 Jan 2027? The balance due goes up by ₹500.00."' in bill
     settings = html.unescape(text(admin.get("/farm/milk/settings")))
-    assert re.search(r'data-confirm="Remove the price of ₹[\d,.]+ per litre from \d\d \w{3} \d{4}\? Deliveries from that'
+    assert re.search(r'data-confirm="Delete the price of ₹[\d,.]+ per litre from \d\d \w{3} \d{4}\? Deliveries from that'
                      r' date are billed at the price before it\."', settings)
     def months_of(raw):  # the attribute as sent (quotes escaped), then read as the browser does
         return json.loads(html.unescape(re.search(r'data-months="([^"]+)"', raw)[1]))
@@ -865,7 +865,7 @@ def test_remove_payment_remove_price_and_stop_ask_first(fresh_db, farm, clock):
     assert "पासून दूध बंद करायचे? शेवटचा वितरण दिवस: {last}." in html.unescape(raw)
     assert months_of(raw) == [a.i18n.MONTHS_MR[i] for i in range(12)]
     bill = html.unescape(text(admin.get(f"/admin/milk/bills/{farm['meera']}?month=2027-01")))
-    assert "चा ₹500.00 भरणा काढायचा? भरायची बाकी ₹500.00 ने वाढेल." in bill
+    assert "चा ₹500.00 भरणा हटवायचा? भरायची बाकी ₹500.00 ने वाढेल." in bill
     admin.get("/lang/en")
 
 
@@ -1038,7 +1038,7 @@ def test_the_delivery_list_shows_the_pincode_once(fresh_db, farm, clock):
 
     def area():
         page = text(admin.get("/farm/milk"))
-        return re.search(r'<td class="where">(.*?)</td>', page, re.S)[1]
+        return re.search(r'<td class="where" data-label="Area">(.*?)</td>', page, re.S)[1]
     with a.app.app_context():
         old = a.q("SELECT address FROM milk_subscriptions WHERE id=%s", (sid,), one=True)["address"]
         a.ex("UPDATE milk_subscriptions SET address='Rajwada, Sangli - 416416' WHERE id=%s", (sid,))

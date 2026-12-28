@@ -1,5 +1,7 @@
-{# A form's problems beside their fields. `errors`: {field: message} from app.field_errors. Use as
-   {% import "_fields.html" as fx with context %} ... <input name="x"{{ fx.inv('x') }}>{{ fx.err('x') }} #}
+{# The shared pieces of a form. Every field is drawn the same way: label, * when it must be filled in, the box, its
+   hint, its error. `errors`: {field: message} from app.field_errors (own-page forms); a form inside a page gets its
+   message from static/app.js instead, in the same place. Use as
+   {% import "_fields.html" as fx with context %} ... {{ fx.field('phone', _('Phone'), fx.val('phone')) }} #}
 {% macro err(name) -%}
   {%- if errors and errors.get(name) %}<span class="field-error" id="err-{{ name }}" role="alert">{{ errors[name] }}</span>{% endif -%}
 {%- endmacro %}
@@ -15,4 +17,20 @@
 {# a form's value: what was typed (after a problem) or what is saved; '' for none #}
 {% macro val(name) -%}
   {{- form[name] if form and form.get(name) is not none else '' -}}
+{%- endmacro %}
+{# One whole field. `label` and `hint`: already translated. `type`: an input type, or 'textarea'. More attributes of
+   the box are given by name (min='0', autocomplete='tel'). A drop-down or another box of its own comes as the call's
+   body: {% call fx.field('sex', _('Sex')) %}<select name="sex"{{ fx.inv('sex') }}>...</select>{% endcall %}
+   A password never gets a value. show_error=false: the page puts fx.err itself (a form in one row: under the row). #}
+{% macro field(name, label, value='', type='', required=false, full=false, hint='', autofocus=false, show_error=true) -%}
+<label{% if full %} class="full"{% endif %}>{{ label }}{{ ' *' if required }}
+  {% if caller %}{{ caller() }}
+  {%- elif type == 'textarea' %}<textarea name="{{ name }}"{{ kwargs|xmlattr }}{{ ' required' if required }}{{ inv(name) }}>{{ value if value is not none }}</textarea>
+  {%- else %}<input name="{{ name }}"{% if type not in ('password', 'file') %} value="{{ value if value is not none }}"{% endif %}{% if type %} type="{{ type }}"{% endif %}{{ kwargs|xmlattr }}{{ ' required' if required }}{{ ' autofocus' if autofocus }}{{ inv(name) }}>
+  {%- endif %}{% if hint %}
+  <span class="small muted">{{ hint }}</span>{% endif %}{{ err(name) if show_error }}</label>
+{%- endmacro %}
+{# under a file box after a problem: a browser never keeps the chosen file #}
+{% macro file_lost(name) -%}
+  {%- if errors and request.files.get(name) and request.files[name].filename %}{{ _('Choose the file again: the browser does not keep it after an error.') }}{% endif -%}
 {%- endmacro %}

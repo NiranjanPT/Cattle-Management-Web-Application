@@ -252,6 +252,9 @@ def test_messages_are_announced(fresh_db, place):
     b = Browser(fresh_db.app.test_client())
     b.get("/login")
     page = text(b.post("/login", {"username": "admin", "password": "wrong"}))
+    assert re.search(r'<span class="field-error" id="err-password" role="alert">Wrong username', page)
+    b.get("/register")
+    page = text(b.post("/register", {"username": "nobody", "password": "abc", "full_name": "Nobody"}))
     assert re.search(r'<div class="flashes" role="status" aria-live="polite"><div class="flash error" role="alert">', page)
     assert '<a class="skip" href="#content">Skip to content</a>' in page and '<html lang="en">' in page
 
@@ -360,8 +363,8 @@ def test_a_task_with_many_animals_shows_how_many(fresh_db, place):
         return re.search(rf"<b>{title}</b>.*?</td>.*?(<td.*?</td>)", text(b.get("/tasks?tab=all")), re.S)[1]
 
     three = cell("Three animals")
-    assert three.startswith('<td title="A-000, B-001, B-002">') and re.sub(r"<[^>]+>", "", three).strip() == "A-000, B-001, B-002"
-    assert cell("Five animals") == '<td title="A-000, B-001, B-002, B-003, B-004">5 animals</td>'
+    assert three.startswith('<td title="A-000, B-001, B-002" data-label="Animals">') and re.sub(r"<[^>]+>", "", three).strip() == "A-000, B-001, B-002"
+    assert cell("Five animals") == '<td title="A-000, B-001, B-002, B-003, B-004" data-label="Animals">5 animals</td>'
     assert "B-004" in text(b.get(f"/tasks/{tid}"))  # the task's page still names them all
     b.get("/lang/mr")
     assert "5 जनावरे" in cell("Five animals")

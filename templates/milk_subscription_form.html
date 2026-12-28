@@ -1,21 +1,21 @@
-{% extends "base.html" %}{% import "_milk.html" as m with context %}
+{% extends "base.html" %}{% import "_milk.html" as m with context %}{% import "_fields.html" as fx with context %}
 {% block title %}{{ _('New subscription') }}{% endblock %}
 {% block content %}
-<h1>{{ _('New subscription') }}</h1>
+<div class="row spread page-head"><h1>{{ _('New subscription') }}</h1></div>
 {% if not products %}<div class="card"><p>{{ _('Add your milk (Cow A2, Buffalo...) as products in the Milk category first.') }} <a href="{{ url_for('product_form') }}">{{ _('Add product') }}</a></p></div>
 {% elif not customers %}<div class="card"><p class="muted">{{ _('No customer accounts yet. Customers sign up on the website.') }}</p></div>
 {% else %}
-<form method="post" class="card stack two">
+<form method="post" class="card stack two" data-once>
+  {# form: what was typed after a problem (its weekdays a list of numbers); errors: the problems beside their fields #}
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   {% set chosen = (form.get('customer_id') or pre_customer or 0)|int %}
-  <label>{{ _('Customer') }} <select name="customer_id" required><option value="">{{ _('Choose') }}</option>{% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if chosen == c.id }}>{{ c.full_name|dn }} ({{ c.username }}){% if c.city %}, {{ c.city|dn }}{% endif %}</option>{% endfor %}</select></label>
-  <label>{{ _('Milk') }} <select name="product_id" required>{% for p in products %}<option value="{{ p.id }}" {{ 'selected' if (form.get('product_id') or 0)|int == p.id }}>{{ p.name|dv }}</option>{% endfor %}</select></label>
-  {{ m.terms_fields() }}
+  {% call fx.field('customer_id', _('Customer'), required=true) %}<select name="customer_id" required{{ fx.inv('customer_id') }}><option value="">{{ _('Choose') }}</option>{% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if chosen == c.id }}>{{ c.full_name|dn }} ({{ c.username }}){% if c.city %}, {{ c.city|dn }}{% endif %}</option>{% endfor %}</select>{% endcall %}
+  {% call fx.field('product_id', _('Milk'), required=true) %}<select name="product_id" required{{ fx.inv('product_id') }}>{% for p in products %}<option value="{{ p.id }}" {{ 'selected' if (form.get('product_id') or 0)|int == p.id }}>{{ p.name|dv }}</option>{% endfor %}</select>{% endcall %}
+  {{ m.terms_fields(typed=form) }}
   {{ m.slot_field(form.get('slot', 'Morning')) }}
-  <label>{{ _('First delivery day') }} <input type="date" name="start_date" min="{{ today }}" value="{{ form.get('start_date') or today }}" required></label>
-  <label class="full">{{ _('Delivery address') }} <textarea name="address">{{ form.get('address', '') }}</textarea></label>
-  <p class="full small muted">{{ _("Leave the address blank to use the one on the customer's account.") }}</p>
-  <div class="full actions"><button>{{ _('Save subscription') }}</button></div>
+  {{ fx.field('start_date', _('First delivery day'), form.get('start_date') or today, 'date', true, min=today) }}
+  {{ fx.field('address', _('Delivery address'), form.get('address', ''), 'textarea', full=true, hint=_("Leave the address blank to use the one on the customer's account.")) }}
+  <div class="full actions"><button>{{ _('Save subscription') }}</button> <a class="btn ghost" href="{{ url_for('farm_milk_customers') }}">{{ _('Cancel') }}</a></div>
 </form>
 {% endif %}
 {% endblock %}

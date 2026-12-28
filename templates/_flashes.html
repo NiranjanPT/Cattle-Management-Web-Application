@@ -1,5 +1,6 @@
 {# Messages after an action. A live region, so screen readers announce them (app.js puts them in after the page
-   loads, which is when a screen reader notices); errors are alerts. #}
+   loads, which is when a screen reader notices); errors are alerts. "error:qty" is an error about the field qty of
+   the form just sent: app.js moves it beside that field; without JavaScript it is read here. #}
 <div class="flashes" role="status" aria-live="polite">
-{%- for cat, msg in get_flashed_messages(with_categories=true) %}<div class="flash {{ cat }}"{% if cat == 'error' %} role="alert"{% endif %}>{{ msg }}</div>{% endfor -%}
+{%- for cat, msg in get_flashed_messages(with_categories=true) %}{% set field = cat.partition(':')[2] %}<div class="flash {{ cat.partition(':')[0] }}"{% if field %} data-field="{{ field }}"{% endif %}{% if cat.startswith('error') %} role="alert"{% endif %}>{{ msg }}</div>{% endfor -%}
 </div>

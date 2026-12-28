@@ -1,6 +1,7 @@
 {# The Milk page's heading and tabs: plain links, each tab its own address. Staff see only Today, so no tab bar.
    Needs: tab (today, customers, bills or settings). #}
-<div class="row spread page-head"><h1>{{ _('Milk') }}</h1></div>
+<div class="row spread page-head"><h1>{{ _('Milk') }}</h1>
+  {% if tab == 'customers' %}<a class="btn no-print" href="{{ url_for('milk_sub_new') }}">+ {{ _('New subscription') }}</a>{% endif %}</div>
 {% if user.role == 'admin' %}
 <nav class="tabs milk-tabs no-print" aria-label="{{ _('Milk') }}">
   {% for key, ep, label in [('today', 'farm_milk', 'Today'), ('customers', 'farm_milk_customers', 'Customers'), ('bills', 'farm_milk_bills', 'Bills'), ('settings', 'farm_milk_settings', 'Settings')] %}

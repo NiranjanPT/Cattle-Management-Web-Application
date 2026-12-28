@@ -10,7 +10,7 @@ import psycopg
 import pytest
 from werkzeug.security import generate_password_hash
 
-from conftest import Browser, farm_today, login
+from conftest import Browser, beside, farm_today, login
 
 
 
@@ -164,9 +164,9 @@ def test_dates_and_numbers_render(fresh_db, farm):
     assert "410.5 kg" in profile
     assert "₹450.50" in b.get("/shop").get_data(as_text=True)
     users = b.get("/admin/users").get_data(as_text=True)
-    assert f"<td>{datetime.now(ZoneInfo('Asia/Kolkata')).date():%d %b %Y}</td>" in users  # Joined, as other dates
+    assert f'<td data-label="Joined">{datetime.now(ZoneInfo("Asia/Kolkata")).date():%d %b %Y}</td>' in users  # Joined, as other dates
     orders = b.get("/admin/orders").get_data(as_text=True)
-    assert f"<td>{T - timedelta(days=1):%d %b %Y}, 8:15 AM</td>" in orders  # farm time, 12-hour clock
+    assert re.search(rf'<td[^>]*data-label="Date"[^>]*>{T - timedelta(days=1):%d %b %Y}, 8:15 AM</td>', orders)  # farm time, 12-hour clock
     assert "+0" not in orders
 
 
@@ -186,7 +186,7 @@ def test_admin_removes_users(fresh_db, farm):
                           (T, uid))
     assert f"/admin/users/{uid}/delete" in admin.get("/admin/users").get_data(as_text=True)
     page = admin.post(f"/admin/users/{uid}/delete", follow_redirects=True).get_data(as_text=True)
-    assert "Temp Worker removed." in page
+    assert "Account of Temp Worker deleted." in page
     with fresh_db.app.app_context():
         assert fresh_db.q("SELECT 1 FROM users WHERE id=%s", (uid,)) == []
         assert fresh_db.q("SELECT assigned_to FROM tasks WHERE id=%s", (tid,), one=True)["assigned_to"] is None
@@ -419,7 +419,9 @@ def test_checkout_needs_phone_and_address(fresh_db, farm, phone, address):
     r = shopper.post("/cart", {f"qty_{pid}": "1", "action": "checkout", "phone": phone, "address": address,
                                "notes": "after 6 pm"})
     html = r.get_data(as_text=True)
-    assert r.status_code == 200 and "Please enter a phone number" in html
+    phone_bad, address_bad = phone != "98220 00000", not address.strip()  # each problem beside its own field
+    assert r.status_code == 200 and phone_bad == ("Please enter a phone number of 10 to 13 digits." in beside(html, "phone"))
+    assert address_bad == ("Please enter the delivery address." in beside(html, "address"))
     assert "after 6 pm" in html  # what was typed is kept
     assert stock(fresh_db, pid) == before and cart_qty(shopper, pid) == 1
     with fresh_db.app.app_context():
@@ -439,13 +441,13 @@ def test_remove_animal_from_register(fresh_db, farm):
         cid = fresh_db.ex("INSERT INTO cattle (tag_no, name, sex) VALUES ('DEL-1', 'Shyama', 'Female')")
         fresh_db.ex("INSERT INTO milk_records (cattle_id, date, session, litres) VALUES (%s, %s, 'Morning', 3)", (cid, T))
     staff = login(fresh_db, "staff", "staff123")
-    assert "Remove" not in staff.get("/cattle").get_data(as_text=True)  # only admins may delete
+    assert "Delete" not in staff.get("/cattle").get_data(as_text=True)  # only admins may delete
     assert staff.post(f"/cattle/{cid}/delete").status_code == 403
 
     admin = login(fresh_db, "admin", "admin123")
     html = admin.get("/cattle?status=Active&q=del").get_data(as_text=True)
-    assert f'action="/cattle/{cid}/delete"' in html and 'aria-label="Remove DEL-1"' in html
-    assert "Remove DEL-1 (Shyama) and delete all its" in html.replace("&#34;", '"')
+    assert f'action="/cattle/{cid}/delete"' in html and 'aria-label="Delete DEL-1"' in html
+    assert "Delete DEL-1 (Shyama) and all its" in html.replace("&#34;", '"')
     r = admin.post(f"/cattle/{cid}/delete", {"back": "/cattle?status=Active&q=del"})
     assert r.status_code == 302 and r.headers["Location"] == "/cattle?status=Active&q=del"
     assert "Animal and all its records deleted" in admin.get(r.headers["Location"]).get_data(as_text=True)

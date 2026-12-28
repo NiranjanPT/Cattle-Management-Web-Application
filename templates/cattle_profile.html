@@ -81,9 +81,9 @@
     <span class="row no-print"><a class="btn sm" href="{{ url_for('record_form', kind=kind, cattle_id=c.id, back=request.path ~ '#' ~ kind) }}">+ {{ _('Add') }}</a>
     <a class="view-all" href="{{ url_for('records', kind=kind, cattle_id=c.id) }}" aria-label="{{ _('View all') }}: {{ _(cfg.title) }}">{{ _('View all') }} →</a></span></div>
   {% set rows = data[kind] %}
-  {% if rows %}<div class="table-wrap"><table>
+  {% if rows %}<div class="table-wrap cards-box"><table class="cards">
     <thead><tr>{% for f in cfg.fields if f[0] in cfg.list %}<th class="{{ 'n' if f[2] == 'number' }}">{{ _(f[1]|replace(' (blank = auto)', '')) }}</th>{% endfor %}</tr></thead>
-    <tbody>{% for r in rows %}<tr>{% for f in cfg.fields if f[0] in cfg.list %}<td class="{{ 'n' if f[2] == 'number' }}{{ ' nw' if f[2] == 'date' }}">{% if f[2] == 'number' %}{{ r[f[0]]|num }}{% elif f[2] == 'date' and r[f[0]] %}{{ r[f[0]]|fdate }}{% elif r[f[0]] is not none %}{{ r[f[0]]|dv }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    <tbody>{% for r in rows %}<tr>{% for f in cfg.fields if f[0] in cfg.list %}<td class="{{ 'n' if f[2] == 'number' }}{{ ' nw' if f[2] == 'date' }}{{ ' title' if loop.first }}" data-label="{{ _(f[1]|replace(' (blank = auto)', '')) }}">{% if f[2] == 'number' %}{{ r[f[0]]|num }}{% elif f[2] == 'date' and r[f[0]] %}{{ r[f[0]]|fdate }}{% elif r[f[0]] is not none %}{{ r[f[0]]|dv }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
   {% if rows|length == 10 %}<p class="small muted">{{ _('The latest 10.') }} <a href="{{ url_for('records', kind=kind, cattle_id=c.id) }}">{{ _('View all') }}</a></p>{% endif %}
   {% else %}<p class="muted small">{{ _('No records yet.') }}</p>{% endif %}

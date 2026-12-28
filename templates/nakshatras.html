@@ -1,12 +1,14 @@
 {% extends "base.html" %}{% block title %}{{ _('Nakshatras') }}{% endblock %}
 {% block content %}
-<h1>{{ _('The 27 Nakshatras') }}</h1>
+<div class="row spread page-head"><h1>{{ _('The 27 Nakshatras') }}</h1></div>
 <div class="card">{{ _('Today ({day}, at sunrise)', day=today.date|fdate('%d %b %Y')) }}: <b>{{ _(today.paksha) }} {{ _(today.tithi) }}</b>,
   {{ _('Moon in {rashi}', rashi=_(today.moon_rashi)) }}, {{ _('nakshatra') }} <b>{{ today.nakshatra_dev if lang == 'mr' else today.nakshatra }}</b>{% if lang != 'mr' %} ({{ today.nakshatra_dev }}){% endif %} {{ _('pada') }} {{ today.pada }}.</div>
-<div class="card table-wrap"><table>
-<tr><th>#</th><th>{{ _('Nakshatra') }}</th><th></th><th>{{ _('Span (sidereal)') }}</th><th>{{ _('Rashi') }}</th><th>{{ _('Ruling planet') }}</th><th>{{ _('Deity') }}</th><th>{{ _('Symbol') }}</th></tr>
-{% for r in rows %}<tr {% if r.no - 1 == today.nakshatra_index %}style="background:var(--accent-soft)"{% endif %}><td>{{ r.no }}</td><td><b>{{ r.dev if lang == 'mr' else r.name }}</b></td><td>{{ r.name if lang == 'mr' else r.dev }}</td>
-<td>{{ r.from }} – {{ r.to }}</td><td>{{ _(r.rashi) }}</td><td>{{ _(r.lord) }}</td><td>{{ _(r.deity) }}</td><td>{{ _(r.symbol) }}</td></tr>{% endfor %}
+<div class="card table-wrap"><table class="cards wide">
+<thead><tr><th>#</th><th>{{ _('Nakshatra') }}</th><th></th><th>{{ _('Span (sidereal)') }}</th><th>{{ _('Rashi') }}</th><th>{{ _('Ruling planet') }}</th><th>{{ _('Deity') }}</th><th>{{ _('Symbol') }}</th></tr></thead>
+<tbody>
+{% for r in rows %}<tr {% if r.no - 1 == today.nakshatra_index %}style="background:var(--accent-soft)"{% endif %}><td class="nr">{{ r.no }}</td><td class="title"><b>{{ r.dev if lang == 'mr' else r.name }}</b></td><td class="title-more">{{ r.name if lang == 'mr' else r.dev }}</td>
+<td data-label="{{ _('Span (sidereal)') }}">{{ r.from }} – {{ r.to }}</td><td data-label="{{ _('Rashi') }}">{{ _(r.rashi) }}</td><td data-label="{{ _('Ruling planet') }}">{{ _(r.lord) }}</td><td data-label="{{ _('Deity') }}">{{ _(r.deity) }}</td><td data-label="{{ _('Symbol') }}">{{ _(r.symbol) }}</td></tr>{% endfor %}
+</tbody>
 </table></div>
 <p class="small muted">{{ _('Each nakshatra spans 13°20′ of the zodiac and has four padas of 3°20′. Some nakshatras cross from one rashi into the next; the rashi shown is where it begins.') }}</p>
 {% endblock %}

@@ -7,7 +7,7 @@ import re
 import pytest
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from conftest import Browser, farm_today, login
+from conftest import Browser, beside, farm_today, login
 
 
 def text(r):
@@ -196,7 +196,7 @@ def test_a_failed_login_keeps_the_username(fresh_db, farm):
     b = Browser(fresh_db.app.test_client())
     b.get("/login")
     page = text(b.post("/login", {"username": " staff ", "password": "nope"}))
-    assert "Wrong username or password, or the account is disabled." in page
+    assert "Wrong username or password, or the account is disabled." in beside(page, "password")
     assert '<input name="username" value="staff" required>' in page
-    assert re.search(r'<input name="password" type="password" required autofocus>', page)  # straight to the password
+    assert re.search(r'<input name="password" type="password" required autofocus[^>]*>', page)  # straight to the password
     assert '<input name="username" value="" required autofocus>' in text(b.get("/login"))

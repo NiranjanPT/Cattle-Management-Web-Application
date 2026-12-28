@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 from werkzeug.security import generate_password_hash
 
-from conftest import Browser, farm_today, login
+from conftest import Browser, beside, farm_today, login
 
 
 @pytest.fixture(scope="module")
@@ -31,7 +31,7 @@ def text(r):
 
 def names(page):
     """Customer names in the order the Users list shows them."""
-    return re.findall(r"<tr><td>([A-Z][a-z]+ [A-Z][a-z]+)</td>", page)
+    return re.findall(r'<tr><td class="title">([A-Z][a-z]+ [A-Z][a-z]+)</td>', page)
 
 
 def sign_up(b, **fields):
@@ -60,9 +60,9 @@ def test_sign_up_takes_address_city_and_pincode(fresh_db, town):
 
 
 @pytest.mark.parametrize("fields, message", [
-    ({"city": ""}, "Please enter your address, city and pincode."),
-    ({"pincode": ""}, "Please enter your address, city and pincode."),
-    ({"address": "  "}, "Please enter your address, city and pincode."),
+    ({"city": ""}, "Please enter your city."),
+    ({"pincode": ""}, "Please enter your pincode."),
+    ({"address": "  "}, "Please enter your address."),
     ({"pincode": "12345"}, "The pincode must be 6 digits, like 416416."),
     ({"pincode": "041641"}, "The pincode must be 6 digits, like 416416."),
     ({"pincode": "41641a"}, "The pincode must be 6 digits, like 416416."),
@@ -71,7 +71,7 @@ def test_sign_up_refuses_a_missing_or_wrong_address(fresh_db, town, fields, mess
     b = Browser(fresh_db.app.test_client())
     b.get("/register")
     page = text(sign_up(b, username="wrong", **fields))
-    assert message in page and user(fresh_db, "wrong") is None
+    assert message in beside(page, *fields) and user(fresh_db, "wrong") is None
     assert 'value="Kiran Patil"' in page  # what was typed stays
     assert ("Plot 4, Vishrambag" in page) == ("address" not in fields)
 
@@ -80,7 +80,8 @@ def test_a_customer_keeps_city_and_pincode_on_the_profile(fresh_db, town):
     b = login(fresh_db, "esha", "esha123")
     profile = {"full_name": "Esha Shah", "address": "Main road"}
     r = b.post("/profile", profile, follow_redirects=True)
-    assert "Please enter your address, city and pincode." in text(r) and user(fresh_db, "esha")["city"] is None
+    assert "Please enter your city." in beside(text(r), "city") and "Please enter your pincode." in beside(text(r), "pincode")
+    assert user(fresh_db, "esha")["city"] is None
     b.post("/profile", {**profile, "city": "kolhapur", "pincode": "416 003"})
     assert (user(fresh_db, "esha")["city"], user(fresh_db, "esha")["pincode"]) == ("Kolhapur", "416003")
     staff = login(fresh_db, "staff", "staff123")  # staff may leave them blank
@@ -203,7 +204,7 @@ def test_an_order_can_be_confirmed_with_delivery_unavailable(fresh_db, town):
     assert f"Order #{oid} confirmed: delivery unavailable." in text(r)
     assert order_row(a, oid) == {"status": "Confirmed", "expected_delivery": None}
     assert "Expected delivery</dt><dd><b>Delivery unavailable</b>" in text(customer.get(f"/orders/{oid}"))
-    assert '<td class="nw">Delivery unavailable</td>' in text(customer.get("/orders"))
+    assert re.search(r'<td class="nw" data-label="[^"]+">Delivery unavailable</td>', text(customer.get("/orders")))
     when = farm_today() + timedelta(days=4)  # later a date is given: it replaces "unavailable"
     staff.post(url, {"status": "Confirmed", "expected_delivery": str(when)})
     assert order_row(a, oid)["expected_delivery"] == when

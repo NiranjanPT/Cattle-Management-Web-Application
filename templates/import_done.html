@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}{{ _('Import finished') }}{% endblock %}
 {% block content %}
-<h1>{{ _('Import finished') }}: {{ _(spec.title) }}</h1>
+<div class="row spread page-head"><h1>{{ _('Import finished') }}: {{ _(spec.title) }}</h1></div>
 <div class="card">
   <p class="import-result"><b>{{ _('{n} imported, {m} skipped', n=imported, m=skipped) }}</b> <span class="muted">({{ file }})</span></p>
   <div class="actions">

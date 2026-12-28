@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_milk.html" as m with context %}
+{% extends "base.html" %}{% import "_milk.html" as m with context %}{% import "_fields.html" as fx with context %}
 {% block title %}{{ _('Milk bill') }} · {{ first|fdate('%b %Y') }}{% endblock %}
 {% block content %}
 {# A customer's monthly bill: the customer sees their own (My bill), the admin anyone's (Monthly bills). "Download PDF"
@@ -7,13 +7,13 @@
 <div class="print-only bill-brand"><b>{{ _(COMPANY) }}</b> · {{ _(TAGLINE) }}</div>
 <div class="row spread page-head"><h1>{{ _('Milk bill') }} · {{ first|fdate('%b %Y') }}</h1>
   <div class="row no-print">
-    <button type="button" class="ghost sm" data-print hidden>⬇ {{ _('Download PDF') }}</button>
-    <a class="btn ghost sm" href="{{ url_for('milk_bill_admin_export', uid=customer.id, month=first.strftime('%Y-%m')) if admin else url_for('milk_bill_export', month=first.strftime('%Y-%m')) }}">📊 {{ _('Excel') }}</a>
+    <button type="button" class="ghost" data-print hidden>⬇ {{ _('Download PDF') }}</button>
+    <a class="btn ghost" href="{{ url_for('milk_bill_admin_export', uid=customer.id, month=first.strftime('%Y-%m')) if admin else url_for('milk_bill_export', month=first.strftime('%Y-%m')) }}">⬇ {{ _('Export to Excel') }}</a>
   </div></div>
 <nav class="row month-nav no-print" aria-label="{{ _('Month') }}">
-  <a class="btn ghost sm" href="{{ month_url(prev.strftime('%Y-%m')) }}">← {{ prev|fdate('%b %Y') }}</a>
-  <form method="get" class="row"><label>{{ _('Month') }} <input type="month" name="month" value="{{ first.strftime('%Y-%m') }}" max="{{ today.strftime('%Y-%m') }}"></label><button class="sm">{{ _('Show') }}</button></form>
-  {% if nxt %}<a class="btn ghost sm" href="{{ month_url(nxt.strftime('%Y-%m')) }}">{{ nxt|fdate('%b %Y') }} →</a>{% endif %}
+  <a class="btn ghost" href="{{ month_url(prev.strftime('%Y-%m')) }}">← {{ prev|fdate('%b %Y') }}</a>
+  <form method="get" class="row"><label>{{ _('Month') }} <input type="month" name="month" value="{{ first.strftime('%Y-%m') }}" max="{{ today.strftime('%Y-%m') }}"></label><button>{{ _('Show') }}</button></form>
+  {% if nxt %}<a class="btn ghost" href="{{ month_url(nxt.strftime('%Y-%m')) }}">{{ nxt|fdate('%b %Y') }} →</a>{% endif %}
 </nav>
 
 <div class="card bill-head">
@@ -32,18 +32,18 @@
   {% if bill.missing_price %}<p class="flash error">{{ _('Some days have no milk price yet, so they show no amount. The farm will add it.') }}</p>{% endif %}
 </div>
 
-<section class="card table-wrap" aria-labelledby="days-title">
+<section class="card table-wrap cards-box" aria-labelledby="days-title">
   <h2 id="days-title">{{ _('Milk, day by day') }}</h2>
-  <table class="compact bill-days">
+  <table class="compact cards bill-days">
     <thead><tr><th>{{ _('Date') }}</th><th>{{ _('Milk') }}</th><th class="n">{{ _('Litres') }}</th><th class="n">{{ _('Rate') }}</th><th class="n">{{ _('Amount') }}</th><th>{{ _('Note') }}</th>{% if not admin %}<th class="no-print"><span class="sr-only">{{ _('Actions') }}</span></th>{% endif %}</tr></thead>
     <tbody>
     {% for d in bill.days %}<tr class="{{ 'muted-row' if d.status == 'Not delivered' }}">
-      <td class="nw">{{ d.date|fdate('%a %d %b') }}</td><td>{{ d.milk|dv }}</td><td class="n">{{ d.qty|num }}</td>
-      <td class="n">{{ d.rate|money if d.rate is not none else '—' }}</td><td class="n">{{ d.amount|money if d.amount is not none else '—' }}</td>
-      <td>{% if d.status == 'Not delivered' %}{{ _('Not delivered') }}{% endif %}
-        {% if d.complaint == 'Open' %}{{ m.badge('Under review') }}
-        {% elif d.complaint == 'Accepted' %}<span class="badge ok">{{ _('Complaint accepted') }}</span>
-        {% elif d.complaint == 'Rejected' %}<span class="badge bad">{{ _('Complaint rejected') }}</span>{% if d.complaint_remark %} <span class="remark">{{ d.complaint_remark|dv }}</span>{% endif %}{% endif %}</td>
+      <td class="nw title">{{ d.date|fdate('%a %d %b') }}</td><td data-label="{{ _('Milk') }}">{{ d.milk|dv }}</td><td class="n" data-label="{{ _('Litres') }}">{{ d.qty|num }}</td>
+      <td class="n{{ ' none' if d.rate is none }}" data-label="{{ _('Rate') }}">{{ d.rate|money if d.rate is not none else '—' }}</td><td class="n{{ ' none' if d.amount is none }}" data-label="{{ _('Amount') }}">{{ d.amount|money if d.amount is not none else '—' }}</td>
+      <td data-label="{{ _('Note') }}">{% if d.status == 'Not delivered' %}{{ _('Not delivered') }}{% endif %}
+        {%- if d.complaint == 'Open' %} {{ m.badge('Under review') }}
+        {%- elif d.complaint == 'Accepted' %}<span class="badge ok">{{ _('Complaint approved') }}</span>
+        {%- elif d.complaint == 'Rejected' %}<span class="badge bad">{{ _('Complaint rejected') }}</span>{% if d.complaint_remark %} <span class="remark">{{ d.complaint_remark|dv }}</span>{% endif %}{% endif %}</td>
       {% if not admin %}<td class="acts no-print">{% if win_first <= d.date <= win_last and d.qty > 0 and d.complaint in (none, 'Open') %}<a class="btn ghost sm" href="{{ url_for('milk_my', sub=d.subscription_id, day=d.date.isoformat()) }}">{{ _('Report a problem') }}</a>{% endif %}</td>{% endif %}
     </tr>{% else %}<tr><td colspan="7" class="muted">{{ _('No milk this month.') }}</td></tr>{% endfor %}
     </tbody>
@@ -51,29 +51,30 @@
 </section>
 
 {% if bill.orders %}
-<section class="card table-wrap" aria-labelledby="orders-title">
+<section class="card table-wrap cards-box" aria-labelledby="orders-title">
   <h2 id="orders-title">{{ _('Products delivered with the milk') }}</h2>
-  <table class="compact">
+  <table class="compact cards">
     <thead><tr><th>{{ _('Date') }}</th><th>{{ _('Order') }}</th><th>{{ _('Product') }}</th><th class="n">{{ _('Qty') }}</th><th class="n">{{ _('Amount') }}</th></tr></thead>
-    {% for o in bill.orders %}{% for i in o.lines %}<tr><td class="nw">{{ o.day|fdate('%d %b') if loop.first }}</td><td>{% if loop.first %}<a href="{{ url_for('order_detail', oid=o.id) }}">#{{ o.id }}</a>{% endif %}</td>
-      <td>{{ i.name|dv }}</td><td class="n">{{ i.qty|num }}</td><td class="n">{{ (i.price * i.qty)|money }}</td></tr>{% endfor %}{% endfor %}
+    {% for o in bill.orders %}{% for i in o.lines %}{# the order's date and number once in the table, but on each card #}
+      <tr><td class="nw" data-label="{{ _('Date') }}"><span{{ ' class="card-only"'|safe if not loop.first }}>{{ o.day|fdate('%d %b') }}</span></td><td data-label="{{ _('Order') }}"><span{{ ' class="card-only"'|safe if not loop.first }}><a href="{{ url_for('order_detail', oid=o.id) }}">#{{ o.id }}</a></span></td>
+      <td class="title">{{ i.name|dv }}</td><td class="n" data-label="{{ _('Qty') }}">{{ i.qty|num }}</td><td class="n" data-label="{{ _('Amount') }}">{{ (i.price * i.qty)|money }}</td></tr>{% endfor %}{% endfor %}
   </table>
 </section>{% endif %}
 
-<section class="card table-wrap" aria-labelledby="pay-title">
+<section class="card table-wrap cards-box" aria-labelledby="pay-title">
   <h2 id="pay-title">{{ _('Payments this month') }}</h2>
-  {% if bill.payments %}<table class="compact">
+  {% if bill.payments %}<table class="compact cards">
     <thead><tr><th>{{ _('Date') }}</th><th>{{ _('Mode') }}</th><th class="n">{{ _('Amount') }}</th><th>{{ _('Note') }}</th>{% if admin %}<th class="no-print"><span class="sr-only">{{ _('Actions') }}</span></th>{% endif %}</tr></thead>
-    {% for p in bill.payments %}<tr><td class="nw">{{ p.date|fdate('%d %b %Y') }}</td><td>{{ _(p.mode) }}</td><td class="n">{{ p.amount|money }}</td><td>{{ p.note|dv if p.note }}</td>
-      {% if admin %}<td class="acts no-print"><form method="post" action="{{ url_for('milk_payment_delete', pid=p.id, back=request.full_path) }}" data-confirm="{{ _('Remove the payment of {amount} on {date}? The balance due goes up by {amount}.', amount=p.amount|money, date=p.date|fdate('%d %b %Y')) }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="danger sm" aria-label="{{ _('Remove payment') }} {{ p.amount|money }}">{{ _('Remove') }}</button></form></td>{% endif %}</tr>{% endfor %}
+    {% for p in bill.payments %}<tr><td class="nw title">{{ p.date|fdate('%d %b %Y') }}</td><td data-label="{{ _('Mode') }}">{{ _(p.mode) }}</td><td class="n" data-label="{{ _('Amount') }}">{{ p.amount|money }}</td><td data-label="{{ _('Note') }}">{{ p.note|dv if p.note }}</td>
+      {% if admin %}<td class="acts no-print"><form method="post" action="{{ url_for('milk_payment_delete', pid=p.id, back=request.full_path) }}" data-confirm="{{ _('Delete the payment of {amount} on {date}? The balance due goes up by {amount}.', amount=p.amount|money, date=p.date|fdate('%d %b %Y')) }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="danger sm" aria-label="{{ _('Delete payment') }} {{ p.amount|money }}">{{ _('Delete') }}</button></form></td>{% endif %}</tr>{% endfor %}
   </table>{% else %}<p class="muted">{{ _('No payments recorded this month.') }}</p>{% endif %}
   {% if admin %}
-  <form method="post" action="{{ url_for('milk_payment_add', back=request.full_path) }}" class="stack two no-print" data-once>
+  <form method="post" action="{{ url_for('milk_payment_add', back=request.full_path) }}" class="stack two no-print" data-once data-remember="payment:{{ customer.id }}">
     <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="request_id" value="{{ new_request_id() }}"><input type="hidden" name="customer_id" value="{{ customer.id }}">
-    <label>{{ _('Date received') }} <input type="date" name="date" value="{{ today }}" max="{{ today }}" required></label>
-    <label>{{ _('Amount (₹)') }} <input type="number" name="amount" min="0.01" step="0.01" inputmode="decimal" required></label>
-    <label>{{ _('Mode') }} <select name="mode">{% for md in pay_modes %}<option value="{{ md }}">{{ _(md) }}</option>{% endfor %}</select></label>
-    <label>{{ _('Note') }} <input type="text" name="note" maxlength="500"></label>
+    {{ fx.field('date', _('Date received'), today, 'date', true, max=today) }}
+    {{ fx.field('amount', _('Amount (₹)'), '', 'number', true, min='0.01', step='0.01', inputmode='decimal') }}
+    {% call fx.field('mode', _('Mode')) %}<select name="mode">{% for md in pay_modes %}<option value="{{ md }}">{{ _(md) }}</option>{% endfor %}</select>{% endcall %}
+    {{ fx.field('note', _('Note'), '', 'text', maxlength='500') }}
     <div class="full actions"><button>{{ _('Record payment') }}</button></div>
   </form>{% endif %}
 </section>

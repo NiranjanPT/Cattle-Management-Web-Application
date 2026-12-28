@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block title %}{{ _(cfg.title) }}{% endblock %}
-{% block content %}
+{% block content %}{% import "_filters.html" as fl with context %}
 <div class="row spread page-head"><h1>{{ _(cfg.title) }}</h1><div class="actions no-print">
   <a class="btn ghost" href="{{ url_for('import_page', kind=kind) }}">⬆ {{ _('Import CSV') }}</a>
   <a class="btn ghost" href="{{ url_for('records_export', kind=kind, cattle_id=cid, **{'from': d_from or None, 'to': d_to or None}) }}">⬇ {{ _('Export to Excel') }}</a>
@@ -8,24 +8,22 @@
   {% for k, l in [('health', 'Health'), ('vaccinations', 'Vaccinations'), ('feeding', 'Feeding'), ('breeding', 'Breeding'), ('milk', 'Milk')] %}
   <a href="{{ url_for('records', kind=k) }}" class="{{ 'on' if kind == k }}"{% if kind == k %} aria-current="page"{% endif %}>{{ _(l) }}</a>{% endfor %}
 </nav>
-<form class="row card filters no-print" method="get">
+{% call fl.bar(url_for('records', kind=kind), cid or d_from or d_to, plural(pager.total, '{n} record', '{n} records', shown='{:,}'.format(pager.total))) %}
   <label>{{ _('Animal') }} <select name="cattle_id"><option value="">{{ _('All animals') }}</option>
     {% for a in animals %}<option value="{{ a.id }}" {{ 'selected' if cid == a.id }}>{{ a.tag_no }} {{ a.name|dn }}</option>{% endfor %}</select></label>
   <label>{{ _('From') }} <input type="date" name="from" value="{{ d_from }}"></label>
   <label>{{ _('To') }} <input type="date" name="to" value="{{ d_to }}"></label>
-  <button>{{ _('Filter') }}</button>
-  <span class="muted small">{{ plural(pager.total, '{n} record', '{n} records', shown='{:,}'.format(pager.total)) }}</span>
-</form>
-<div class="card table-wrap scroll" tabindex="0" role="region" aria-label="{{ _(cfg.title) }}"><table>
+{% endcall %}
+<div class="card table-wrap scroll" tabindex="0" role="region" aria-label="{{ _(cfg.title) }}"><table class="cards wide">
 <thead><tr><th>{{ _('Animal') }}</th>{% for f in cfg.fields if f[0] != 'notes' %}<th class="{{ 'n' if f[2] == 'number' }}">{{ _(f[1]|replace(' (blank = auto)', '')) }}</th>{% endfor %}<th><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead>
 <tbody>
 {% for r in rows %}
-<tr><td><a href="{{ url_for('cattle_profile', cid=r.cattle_id) }}">{{ r.tag_no }}</a> <span class="muted small">{{ r.cname|dn }}</span></td>
-{% for f in cfg.fields if f[0] != 'notes' %}<td class="{{ 'n' if f[2] == 'number' }}{{ ' nw' if f[2] == 'date' }}">
+<tr><td class="title"><a href="{{ url_for('cattle_profile', cid=r.cattle_id) }}">{{ r.tag_no }}</a> <span class="muted small">{{ r.cname|dn }}</span></td>
+{% for f in cfg.fields if f[0] != 'notes' %}<td class="{{ 'n' if f[2] == 'number' }}{{ ' nw' if f[2] == 'date' }}" data-label="{{ _(f[1]|replace(' (blank = auto)', '')) }}">
   {%- set val = r[f[0]] -%}
   {%- if f[0] == 'next_due' and val and r.given_later -%}<span class="badge ok" title="{{ _('Given: a later dose is recorded') }}">✓ {{ val|fdate }}</span>
   {%- elif f[0] == 'next_due' and val -%}<span class="badge {{ 'bad' if val < today else '' }}">{{ val|fdate }}</span>
-  {%- elif f[0] == 'pregnancy' -%}<span class="badge {{ 'ok' if val == 'Confirmed' else 'bad' if val == 'Not pregnant' else 'warn' }}">{{ _(val) if val else '' }}</span>
+  {%- elif f[0] == 'pregnancy' and val -%}<span class="badge {{ 'ok' if val == 'Confirmed' else 'bad' if val == 'Not pregnant' else 'warn' }}">{{ _(val) }}</span>
   {%- elif val is none -%}{%- elif f[2] == 'number' -%}{{ val|num }}{%- elif f[2] == 'date' -%}{{ val|fdate }}{%- else -%}{{ val|dv }}{%- endif -%}</td>{% endfor %}
 {% set which = r.tag_no ~ ' ' ~ r[cfg.date]|fdate %}
 <td class="no-print acts">{% if kind == 'vaccinations' and r.next_due and not r.given_later and r.next_due <= due_by %}<a class="btn sm" href="{{ url_for('record_form', kind='vaccinations', given=r.id, back=request.full_path) }}" aria-label="{{ _('Mark as given') }} {{ r.tag_no }} {{ r.vaccine|dv }}">💉 {{ _('Mark as given') }}</a>{% endif %}<a href="{{ url_for('record_form', kind=kind, rid=r.id, back=request.full_path) }}" aria-label="{{ _('Edit') }} {{ which }}">{{ _('Edit') }}</a>

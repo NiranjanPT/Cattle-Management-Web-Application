@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}{{ _('Shop') }}{% endblock %}
 {% block content %}
-<div class="row spread"><h1>{{ _('Farm-fresh dairy shop') }}</h1><a class="btn ghost" href="{{ url_for('cart') }}">🛒 {{ _('Cart') }} ({{ cart_count }})</a></div>
+<div class="row spread page-head"><h1>{{ _('Farm-fresh dairy shop') }}</h1><a class="btn ghost" href="{{ url_for('cart') }}">🛒 {{ _('Cart') }} ({{ cart_count }})</a></div>
 {% for r in milk_next %}<p class="milk-next"><a href="{{ url_for('milk_my', sub=r.sub.id, day=milk_date.isoformat()) }}">🥛 {{ _('Tomorrow: {qty} L', qty=r.qty|num) }} · {{ r.sub.milk|dv }} ›</a></p>{% endfor %}
 {% include "_delivery_note.html" %}
 <div class="tabs">
@@ -15,7 +15,7 @@
     <p class="small muted" style="margin:0">{{ p.description|dv }}</p>
     <div class="price">{{ p.price|money }} <span class="small muted">/ {{ p.unit|dv }}</span></div>
     {% if p.stock > 0 %}<span class="small muted">{{ _('{n} in stock', n=p.stock|num) }}</span>
-    <form method="post" action="{{ url_for('cart_add', pid=p.id) }}">
+    <form method="post" action="{{ url_for('cart_add', pid=p.id) }}" data-remember="add:{{ p.id }}">
       <input type="hidden" name="csrf" value="{{ csrf_token }}">
       <input type="number" name="qty" value="1" min="1" max="{{ p.stock|int }}" aria-label="{{ _('Quantity') }}"><button>{{ _('Add to cart') }}</button></form>
     {% else %}<span class="badge bad">{{ _('Out of stock') }}</span>{% endif %}

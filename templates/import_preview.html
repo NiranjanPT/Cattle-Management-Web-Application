@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}{{ _('Check the import') }}{% endblock %}
 {% block content %}
-<h1>{{ _('Check the import') }}: {{ _(spec.title) }}</h1>
+<div class="row spread page-head"><h1>{{ _('Check the import') }}: {{ _(spec.title) }}</h1></div>
 <div class="card">
   <p><b>{{ file }}</b>: {{ plural(total, '{n} row', '{n} rows') }}.
     <span class="badge ok">{{ _('{n} ready to import', n=good) }}</span>

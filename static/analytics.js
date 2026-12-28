@@ -30,10 +30,12 @@
   const charts = {};
 
   // the page fills the window under the header on a desktop (style.css .an-page)
-  const header = document.getElementById('top');
-  const fit = () => root.style.setProperty('--an-head', (header ? header.offsetHeight : 0) + 'px');
+  // everything above it counts: the menu, Back and the path, a message
+  const fit = () => root.style.setProperty('--an-head', Math.ceil(root.getBoundingClientRect().top + window.scrollY) + 'px');
   fit();
   window.addEventListener('resize', fit);
+  new ResizeObserver(fit).observe(document.body);
+  if (document.fonts) document.fonts.ready.then(fit);
 
   // ---- period chips and the custom range
   const custom = $('.an-custom');
