@@ -21,8 +21,8 @@
     <tbody>
     {% for r in rows %}{% set s = r.sub %}{% set t = r.now_terms %}
     <tr data-row data-search="{{ [s.full_name, s.username, s.phone, s.city, s.pincode, s.address]|select|join(' ')|lower }}">
-      <td class="fm-who"><a href="{{ url_for('farm_milk_customers', open=s.id, q=q or None, status=status or None) }}" data-panel="{{ url_for('farm_milk_panel', sid=s.id) }}"><b>{{ s.full_name|dv }}</b></a>
-        <br><span class="small muted">{{ s.city|dv if s.city }} {{ s.pincode or '' }}</span></td>
+      <td class="fm-who"><a href="{{ url_for('farm_milk_customers', open=s.id, q=q or None, status=status or None) }}" data-panel="{{ url_for('farm_milk_panel', sid=s.id) }}"><b>{{ s.full_name|dn }}</b></a>
+        <br><span class="small muted">{{ s.city|dn if s.city }} {{ s.pincode or '' }}</span></td>
       <td>{{ s.milk|dv }}</td>
       <td class="n">{{ (t.qty|num ~ ' L') if t else '—' }}</td>
       <td>{% if t %}{% if t.frequency == 'weekdays' %}{% for w in t.weekdays or [] %}{{ _(MILK.WEEKDAY_LABELS[w]) }}{{ ', ' if not loop.last }}{% endfor %}{% else %}{{ _(MILK.FREQUENCIES[t.frequency]) }}{% endif %}{% endif %}</td>

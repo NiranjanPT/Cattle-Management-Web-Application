@@ -16,9 +16,9 @@
       {% if animals %}<ul class="nak-animals">
         {% for a in animals %}<li>
           {% if a.photo %}<img src="{{ url_for('static', filename='uploads/' + a.photo) }}" alt="" width="64" height="64" loading="lazy">
-          {% else %}<span class="nak-thumb" aria-hidden="true">{{ '🐂' if a.sex == 'Male' else '🐄' }}</span>{% endif %}
-          <span><b>{{ a.name|dv if a.name else a.tag_no }}</b>
-            <span class="muted">{{ (a.breed|dv ~ ' · ') if a.breed }}{{ _('Bull') if a.sex == 'Male' else _('Cow') }}</span></span>
+          {% else %}<span class="nak-thumb" aria-hidden="true">{{ '🐃' if a.species == 'Buffalo' else '🐂' if a.sex == 'Male' else '🐄' }}</span>{% endif %}
+          <span><b>{{ a.name|dn if a.name else a.tag_no }}</b>
+            <span class="muted">{{ (a.breed|dv ~ ' · ') if a.breed }}{{ _('Buffalo') if a.species == 'Buffalo' else _('Bull') if a.sex == 'Male' else _('Cow') }}</span></span>
         </li>{% endfor %}
       </ul>
       {% else %}<p>{{ _('No animals in this nakshatra yet.') }}</p>{% endif %}

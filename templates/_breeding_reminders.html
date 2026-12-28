@@ -5,7 +5,7 @@
 <tbody>
 {% for r in breeding_rows %}{% set b = r.b %}
 <tr{% if one_animal %} class="one"{% endif %}>
-  {% if not one_animal %}<td><a href="{{ url_for('cattle_profile', cid=b.cattle_id) }}">{{ b.tag_no }}</a><div class="muted small">{{ b.cname|dv }}</div></td>{% endif %}
+  {% if not one_animal %}<td><a href="{{ url_for('cattle_profile', cid=b.cattle_id) }}">{{ b.tag_no }}</a><div class="muted small">{{ b.cname|dn }}</div></td>{% endif %}
   <td><b>{{ _(r.title) }}</b>
     {% if r.kind == 'heat' %}
       <div class="small">{{ _('Day {n} after service ({date})', n=r.day_no, date=b.date|fdate('%d %b')) }}{% if r.main %} · <span class="badge warn">{{ _('Main day') }}</span>{% endif %}</div>

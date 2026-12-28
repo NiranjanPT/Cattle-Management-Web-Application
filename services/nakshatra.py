@@ -64,11 +64,14 @@ def from_birth_date(d):
     return KEYS[int(moon // (360 / 27)) % 27]
 
 
-def counts_text(female, male, tr):
-    """"5 cows · 1 bull" in the visitor's language (tr translates); "No animals" when both are 0."""
+def counts_text(female, male, tr, buffalo=0):
+    """"5 cows · 2 buffaloes · 1 bull" in the visitor's language (tr translates); "No animals" when all are 0.
+    female and male leave out buffaloes, which are counted on their own."""
     parts = []
     if female:
         parts.append(tr("{n} cow", n=female) if female == 1 else tr("{n} cows", n=female))
+    if buffalo:
+        parts.append(tr("{n} buffalo", n=buffalo) if buffalo == 1 else tr("{n} buffaloes", n=buffalo))
     if male:
         parts.append(tr("{n} bull", n=male) if male == 1 else tr("{n} bulls", n=male))
     return " · ".join(parts) or tr("No animals")
@@ -106,7 +109,8 @@ def geometry():
 
 
 def counts_by_key(rows):
-    """{key: {"Female": n, "Male": n}} from rows of (nakshatra, sex, n)."""
+    """{key: {"Female": n, "Male": n, "Buffalo": n}} from rows of (nakshatra, sex, n); sex is 'Buffalo' for every
+    buffalo (app._NAKSHATRA_COUNTS_SQL), so Female and Male are the other animals. A key only when there are some."""
     out = {}
     for r in rows:
         out.setdefault(r["nakshatra"], {}).setdefault(r["sex"], 0)
@@ -117,15 +121,16 @@ def counts_by_key(rows):
 def wheel(counts, link, lang, tr, selected=None):
     """The 27 segments for templates/_nakshatra_wheel.html, in order.
 
-    counts: {key: {"Female": n, "Male": n}} (active animals); link(key) gives the address a segment opens.
+    counts: {key: {"Female": n, "Male": n, "Buffalo": n}} (active animals); link(key) gives the address a segment
+    opens.
     """
     segments = []
     for i, (n, g) in enumerate(zip(NAKSHATRAS, geometry())):
         c = counts.get(n.key, {})
-        female, male = c.get("Female", 0), c.get("Male", 0)
+        female, male, buffalo = c.get("Female", 0), c.get("Male", 0), c.get("Buffalo", 0)
         label = n.mr if lang == "mr" else n.en
-        text = counts_text(female, male, tr)
+        text = counts_text(female, male, tr, buffalo)
         segments.append({**g, "no": i + 1, "key": n.key, "name": label, "female": female, "male": male,
-                         "total": female + male, "text": text, "aria": f"{label}: {text}", "href": link(n.key),
+                         "buffalo": buffalo, "total": female + male + buffalo, "text": text, "aria": f"{label}: {text}", "href": link(n.key),
                          "on": n.key == selected})
     return segments

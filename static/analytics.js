@@ -121,7 +121,9 @@
       sales: [k.sales.fmt, fill(T.sales_sub, { m: k.sales.milk_fmt, s: k.sales.shop_fmt }), k.sales.prev_fmt],
       milk_sold: [k.milk_sold.fmt + ' L', fill(T.billed, { x: k.milk_sold.amount_fmt }), k.milk_sold.prev_fmt + ' L'],
       outstanding: [k.outstanding.fmt, '', k.outstanding.prev_fmt],
-      customers: [k.customers.fmt, fill(T.customers_sub, { n: k.customers.started, s: k.customers.stopped }), k.customers.prev_fmt],
+      // a sign only on a count above 0: "+2 new · 0 stopped", never "−0 stopped"
+      customers: [k.customers.fmt, fill(T.customers_sub, { n: k.customers.started ? `+${k.customers.started}` : '0',
+                                                           s: k.customers.stopped ? `−${k.customers.stopped}` : '0' }), k.customers.prev_fmt],
       produced: [k.produced.fmt + ' L', fill(T.per_cow, { x: k.produced.per_cow_fmt }), k.produced.prev_fmt + ' L'],
       herd: [k.herd.fmt, fill(T.herd_sub, { m: k.herd.milking, p: k.herd.pregnant, d: k.herd.dry, h: k.herd.heifer, c: k.herd.calf }), ''],
     };
@@ -352,6 +354,13 @@
     datasets.forEach(d => Object.assign(d, { borderRadius: 3, borderSkipped: 'start', borderColor: css('--surface'),
                                              borderWidth: herdMode === 'breed' ? { right: 2 } : 0, maxBarThickness: 26 }));
     const canvas = $('canvas[data-chart=herd]');
+    // by breed the legend takes room, so the six stage names never overlap: on a wide chart (the one-screen
+    // desktop) it goes to the right; on a narrow one it stays below and the box, and its card, grow with it
+    const sideLegend = canvas.parentElement.clientWidth > 520;
+    const grow = herdMode === 'breed' && !sideLegend;
+    canvas.parentElement.style.minHeight = grow
+      ? `${Math.max(190, STAGES.length * 34 + Math.ceil(h.breeds.length / 3) * 24 + 30)}px` : '';
+    canvas.closest('.an-chart').classList.toggle('is-breed', grow);
     canvas.setAttribute('aria-label', `${T.herd_label}: ` + STAGES.map(k => `${T['stage_' + k]} ${h.stages[k]}`).join(', '));
     place('herd', {
       type: 'bar',
@@ -359,7 +368,7 @@
       options: {
         indexAxis: 'y',
         plugins: {
-          legend: { display: herdMode === 'breed', position: 'bottom', labels: { boxWidth: 10, boxHeight: 10 } },
+          legend: { display: herdMode === 'breed', position: sideLegend ? 'right' : 'bottom', labels: { boxWidth: 10, boxHeight: 10, padding: 10 } },
           tooltip: { callbacks: { label: ctx => `${herdMode === 'breed' ? ctx.dataset.label + ': ' : ''}${nf0.format(ctx.parsed.x)}` } },
         },
         scales: { x: { stacked: herdMode === 'breed', beginAtZero: true, ticks: { precision: 0, maxTicksLimit: 6 } },

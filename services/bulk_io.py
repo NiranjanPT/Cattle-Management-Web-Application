@@ -64,6 +64,7 @@ class Column:
     options: tuple = ()   # choice: the allowed values. A blank optional choice means the first one
     example: object = ""  # the template's example row; a timedelta means today plus that
     examples: tuple = ()  # text: suggestions shown in the instructions (breeds)
+    blank_is_first: bool = True  # choice: a blank cell means the first option; False: a blank stays blank
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,14 @@ def make_specs(records, species, breeds):
         Column("sire", "Father (sire / semen)", "text"),
         Column("status", "Status", "choice", options=("Active", "Sold", "Dead"), example="Active"),
         Column("notes", "Notes", "text"),
+        # Genetics, as on the cattle form; all optional, so files made before these columns still import
+        Column("breed_purity", "Breed purity", "choice", options=tuple(checks.PURITY), blank_is_first=False),
+        Column("cross_percent", "Cross %", "number"),
+        Column("a2_status", "A2 status", "choice", options=tuple(checks.A2_STATUSES), blank_is_first=False),
+        Column("a2_test_date", "A2 test date", "date"),
+        Column("a2_test_lab", "A2 test lab", "text"),
+        Column("inaph_id", "INAPH / Pashu Aadhaar no.", "text"),
+        Column("registration_no", "Registration no.", "text"),
     ))}
     for kind, cfg in records.items():
         cols = [Column("tag_no", "Tag number", "tag", True, example="GIR-101")]
@@ -283,7 +292,9 @@ def _check(col, text):
     if not text:
         if col.required:
             return None, msg("{col}: required.", col=col.label)
-        return (col.options[0] if col.type == "choice" else None), None  # a blank nakshatra: see validate()
+        if col.type == "choice" and col.blank_is_first:
+            return col.options[0], None
+        return None, None  # a blank nakshatra: see validate()
     if len(text) > MAX_TEXT:
         return None, msg("{col}: longer than {n} characters.", col=col.label, n=MAX_TEXT)
     if text.startswith("=") or (col.type not in ("number", "date") and text.startswith(FORMULA_START)):
@@ -410,6 +421,7 @@ def _check_new_animals(results, animal, today, labels):
         tag = r.values.get("tag_no")
         _add(r, checks.cattle_problems(r.values, today, {**labels, "dam_id": labels.get("mother_tag", "Mother (dam)")},
                                        self_tag=tag))
+        _add(r, checks.genetics_problems(r.values, labels))  # cross % 0-100 (Cross only), INAPH 12 digits
         if not tag:
             continue
         if animal(tag):
@@ -590,7 +602,8 @@ def _explain(col, tr):
     elif col.type == "choice":
         parts.append(tr("One of: {options}.", options=", ".join(tr(o) for o in col.options)))
         if not col.required:
-            parts.append(tr("Blank means {value}.", value=tr(col.options[0])))
+            parts.append(tr("Blank means {value}.", value=tr(col.options[0])) if col.blank_is_first
+                         else tr("Blank: not recorded."))
     elif col.type == "nakshatra":
         parts.append(tr("One of the 27 nakshatras, in English or Marathi, for example {example}.", example=col.example))
         parts.append(tr("Blank: worked out from the date of birth."))

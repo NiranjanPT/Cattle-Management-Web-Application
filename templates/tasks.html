@@ -11,7 +11,7 @@
 <form class="row card filters no-print" method="get">
   <input type="hidden" name="tab" value="{{ tab }}">
   <label>{{ _('Staff member') }} <select name="staff"><option value="">{{ _('All staff') }}</option>
-    {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if staff_id == s.id }}>{{ s.full_name|dv }}{{ (' (' ~ _('disabled') ~ ')') if not s.active }}</option>{% endfor %}</select></label>
+    {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if staff_id == s.id }}>{{ s.full_name|dn }}{{ (' (' ~ _('disabled') ~ ')') if not s.active }}</option>{% endfor %}</select></label>
   <button>{{ _('Filter') }}</button>
   <span class="muted small">{{ _('Staff submit their tasks; approve them here, or send them back with a remark. A task is done only once approved.') }}</span>
 </form>

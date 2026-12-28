@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ _('Analytics') }}{% endblock %}
 {% block body_class %}an-body{% endblock %}
 {% block head %}<script src="{{ url_for('static', filename='analytics.js') }}" defer></script>{% endblock %}
-{% macro tile(key, label) %}<a class="an-tile" data-kpi="{{ key }}" href="#"><span class="an-k">{{ label }}</span><span class="an-v an-skel" data-v></span><span class="an-s" data-s></span><span class="an-c" data-c></span><svg class="an-spark" data-spark viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true" focusable="false"></svg></a>{% endmacro %}
+{% macro tile(key, label) %}<a class="an-tile" data-kpi="{{ key }}" href="{{ kpi_links[key] }}"><span class="an-k">{{ label }}</span><span class="an-v an-skel" data-v></span><span class="an-s" data-s></span><span class="an-c" data-c></span><svg class="an-spark" data-spark viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true" focusable="false"></svg></a>{% endmacro %}
 {% block content %}
 {# The admin's Analytics: every number comes from one JSON request (/admin/analytics.json), drawn by
    static/analytics.js. Texts the script needs are here, translated. Charts: Chart.js, loaded only on this page. #}
@@ -12,7 +12,7 @@
   'yesterday': _('yesterday: {x}'), 'prev': _('Before ({range}): {x}'), 'new': _('new'), 'no_change': _('no change'),
   'milk': _('Milk'), 'shop': _('Shop'), 'produced': _('Produced'), 'sold': _('Sold'),
   'surplus': _('Surplus (produced − sold)'),
-  'sales_sub': _('Milk {m} · Shop {s}'), 'billed': _('{x} billed'), 'customers_sub': _('+{n} new · −{s} stopped'),
+  'sales_sub': _('Milk {m} · Shop {s}'), 'billed': _('{x} billed'), 'customers_sub': _('{n} new · {s} stopped'),
   'per_cow': _('{x} L per cow a day'), 'added': _('+{n} added in this period'),
   'herd_sub': _('Milking {m} · Pregnant {p} · Dry {d} · Heifers {h} · Calves {c}'),
   'stage_milking': _('Milking|cow'), 'stage_pregnant': _('Pregnant'), 'stage_dry': _('Dry'),

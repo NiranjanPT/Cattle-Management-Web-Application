@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import threading
+import weakref
 import time
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -77,9 +78,105 @@ def _configure(conn):
 # A request waits at most POOL_WAIT_SECONDS for a free connection, then gets the "busy, please try again" page
 # (db_busy below) instead of hanging; the pool keeps trying to connect in the background, so the next request works
 # as soon as Neon answers again. The pool is not made bigger: every copy of the app on Vercel has its own.
+# A dead or very slow connection is given up on quickly, instead of waiting for the operating system's own TCP
+# give-up (about 21 s on Windows, many minutes on Linux): a new connection may take DB_CONNECT_TIMEOUT seconds to
+# open (the pool keeps trying in the background); an idle one Neon dropped silently is noticed by TCP keepalive
+# (idle 10 s, then probes 3 s apart) and replaced by check_connection before a request uses it; and data that goes
+# unanswered for DB_TCP_USER_TIMEOUT_MS ends the connection (Linux, as on Vercel; other systems ignore it).
+# On top of that, a time limit while a web request runs (scripts, migrations and the seed have none): a statement
+# with no answer in DB_STATEMENT_LIMIT seconds is cut (its connection closed, never reused), and a page may spend
+# DB_PAGE_LIMIT seconds on the database in all, its one repeated read included. A server that stays connected but
+# silent otherwise makes a page wait until it answers. A route that needs more says so with @db_limits.
 POOL_WAIT_SECONDS = 5
+DB_STATEMENT_LIMIT = 8.0
+DB_PAGE_LIMIT = 15.0
+DB_CONNECT_TIMEOUT = 5
+DB_TCP_USER_TIMEOUT_MS = 5000
+DB_KEEPALIVE = {"keepalives": 1, "keepalives_idle": 10, "keepalives_interval": 3, "keepalives_count": 3}
+_cut_connections = weakref.WeakSet()  # connections cut by the time limit: closed, never handed out again
+
+
+def db_limits(statement=None, page=None):
+    """A route that can need more time than DB_STATEMENT_LIMIT / DB_PAGE_LIMIT. Measured on two years of a large farm
+    (Neon, 28 Dec): all 292,000 milk records exported in 42 s (one statement 24 s); 5,000 animals imported in 49 s
+    (one statement 47 s); 5,000 milk rows imported in 15 s; Analytics for two years 12 s."""
+    def deco(fn):
+        @wraps(fn)
+        def wrapper(*a, **kw):
+            g.db_limits = wrapper.db_limits
+            return fn(*a, **kw)
+        wrapper.db_limits = (statement or DB_STATEMENT_LIMIT, page or DB_PAGE_LIMIT)
+        return wrapper
+    return deco
+
+
+def _db_time_left():
+    """Seconds this page may still spend on the database; None outside a web request (no limit)."""
+    if not has_request_context() or "started" not in g:
+        return None
+    return g.get("db_limits", (DB_STATEMENT_LIMIT, DB_PAGE_LIMIT))[1] - (time.perf_counter() - g.started)
+
+
+_WaitTimeout = getattr(psycopg.errors, "_WaitTimeout", None)  # psycopg 3.2+: Connection.wait(timeout=) ran out
+
+
+def _note_saving(conn, query):
+    """A POST that has begun to change data can't be sure it wasn't saved if the database then fails (db_busy)."""
+    if has_request_context() and (conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE or (
+            isinstance(query, str) and query.lstrip()[:6].upper() in ("INSERT", "UPDATE", "DELETE"))):
+        g.saving = True
+
+
+class _LimitedCursor(psycopg.Cursor):
+    def execute(self, query, params=None, **kw):
+        _note_saving(self.connection, query)
+        return super().execute(query, params, **kw)
+
+    def executemany(self, query, params_seq, **kw):
+        _note_saving(self.connection, query)
+        return super().executemany(query, params_seq, **kw)
+
+
+class _LimitedConnection(psycopg.Connection):
+    """The app's connections. Every wait for the server's answer (a statement, a pipeline, BEGIN, COMMIT, the pool's
+    check) is limited while a web request runs: DB_STATEMENT_LIMIT, or less if the page's DB_PAGE_LIMIT is nearer.
+    When it runs out the connection is closed (the pool never hands it out again) and the statement fails as a lost
+    connection: a read may be repeated once, a save never is (db_busy then says it may have been saved)."""
+
+    def wait(self, gen, interval=0.1, timeout=None):
+        left = _db_time_left()
+        if left is None or _WaitTimeout is None:
+            return super().wait(gen, interval=interval, timeout=timeout)
+        limit = max(min(g.get("db_limits", (DB_STATEMENT_LIMIT,))[0], left), 0.5)
+        if timeout is not None and timeout <= limit:
+            return super().wait(gen, interval=interval, timeout=timeout)
+        try:
+            return super().wait(gen, interval=interval, timeout=limit)
+        except _WaitTimeout:
+            g.db_cut = g.get("db_cut", 0) + 1
+            _cut_connections.add(self)
+            self.pgconn.finish()  # mid-statement: its state is unknown, so it is not used again
+            raise psycopg.OperationalError(f"no answer from the database within {limit:.1f} s (time limit)") from None
+
+    def transaction(self, *args, **kw):
+        if has_request_context():
+            g.saving = True
+        return super().transaction(*args, **kw)
+
+
+def _give_back(conn):
+    """Return a connection to the pool; one cut by the time limit is closed first, so it is never reused."""
+    if conn in _cut_connections:
+        conn.close()
+    pool.putconn(conn)
+
+
 pool = ConnectionPool(_env("DATABASE_URL"), min_size=1, max_size=int(os.environ.get("DB_POOL_SIZE", 5)),
-                      kwargs={"row_factory": dict_row, "autocommit": True, "prepare_threshold": None},
+                      connection_class=_LimitedConnection,
+                      kwargs={"row_factory": dict_row, "autocommit": True, "prepare_threshold": None,
+                              "cursor_factory": _LimitedCursor,
+                              "connect_timeout": DB_CONNECT_TIMEOUT, "tcp_user_timeout": DB_TCP_USER_TIMEOUT_MS,
+                              **DB_KEEPALIVE},
                       configure=_configure, check=ConnectionPool.check_connection, timeout=POOL_WAIT_SECONDS,
                       open=True)
 atexit.register(pool.close)
@@ -88,7 +185,8 @@ QUERY_STATS = os.environ.get("QUERY_STATS") == "1"  # a Server-Timing header wit
 
 def get_db():
     if "db" not in g:
-        g.db = pool.getconn()
+        left = _db_time_left()
+        g.db = pool.getconn(timeout=POOL_WAIT_SECONDS if left is None else max(min(POOL_WAIT_SECONDS, left), 0.5))
     return g.db
 
 
@@ -100,7 +198,7 @@ def give_back_db():
         return True
     if db.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
         return False
-    pool.putconn(g.pop("db"))
+    _give_back(g.pop("db"))
     return True
 
 
@@ -108,7 +206,7 @@ def give_back_db():
 def close_db(exc):
     db = g.pop("db", None)
     if db is not None:
-        pool.putconn(db)  # also after an error: the pool rolls back anything left open before reusing it
+        _give_back(db)  # also after an error: the pool rolls back anything left open before reusing it
 
 
 def _timed(run):
@@ -127,11 +225,11 @@ def q(sql, args=(), one=False):
     try:
         rows = _timed(lambda: db.execute(sql, args).fetchall())
     except psycopg.OperationalError:
-        # Neon occasionally drops a connection mid-query. A read outside a transaction is
-        # safe to repeat once on a fresh connection; writes (ex) are never retried.
-        if in_transaction:
+        # Neon occasionally drops a connection mid-query, or the time limit cut it. A read outside a transaction
+        # is safe to repeat once on a fresh connection, if the page still has time; writes (ex) never are.
+        if in_transaction or not _time_for_a_repeat():
             raise
-        pool.putconn(g.pop("db"))  # the pool discards it if it is no longer usable
+        _give_back(g.pop("db"))  # the pool discards it if it is no longer usable
         rows = _timed(lambda: get_db().execute(sql, args).fetchall())
     return (rows[0] if rows else None) if one else rows
 
@@ -147,14 +245,19 @@ def q_many(*queries):
     in_transaction = db.info.transaction_status != psycopg.pq.TransactionStatus.IDLE
     try:
         out = _timed(lambda: run(db))
-    except psycopg.OperationalError:  # as in q(): reads outside a transaction are repeated once
-        if in_transaction:
+    except psycopg.OperationalError:  # as in q(): reads outside a transaction are repeated once, if time is left
+        if in_transaction or not _time_for_a_repeat():
             raise
-        pool.putconn(g.pop("db"))
+        _give_back(g.pop("db"))
         out = _timed(lambda: run(get_db()))
     if has_request_context():
         g.qcount = g.get("qcount", 0) + len(queries) - 1  # each statement counts, as with q()
     return out
+
+
+def _time_for_a_repeat():
+    left = _db_time_left()
+    return left is None or left > 1.0
 
 
 def ex(sql, args=()):
@@ -243,18 +346,32 @@ def fdate(d, fmt="%d %b %Y"):
     return i18n.date_text(d, fmt, lang()) if d else ""
 
 
+REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
+
+
+def new_request_id():
+    """A one-time id for a form that must be saved once (a payment): drawn with the page, sent with the form."""
+    return secrets.token_urlsafe(16)
+
+
 def short_months():
     """Jan … Dec in the visitor's language, as fdate writes them (for dates the browser writes, e.g. a confirm)."""
     return [fdate(date(2001, m, 1), "%b") for m in range(1, 13)]
 
 
-app.jinja_env.globals.update(_=tr, short_months=short_months, LANGS=i18n.LANGS, BRAND=i18n.BRAND, COMPANY=i18n.COMPANY,
+def plural(n, one, many, shown=None, **kw):
+    """Templates: {{ plural(total, '{n} animal', '{n} animals') }} (i18n.plural, in the visitor's language)."""
+    return i18n.plural(n, one, many, lang(), shown=shown, **kw)
+
+
+app.jinja_env.globals.update(_=tr, plural=plural, cutoff_text=lambda: cutoff_text(), short_months=short_months, new_request_id=new_request_id, LANGS=i18n.LANGS, BRAND=i18n.BRAND, COMPANY=i18n.COMPANY,
                              TAGLINE=i18n.TAGLINE, NAKSHATRAS=nak.NAKSHATRAS, nakshatra_name=nak.name)
 
 # Text people type (animal names, notes, product names...) is stored as typed. In Marathi it is shown
 # machine-translated (i18n.machine_translate), each text once: the result is kept in text_translations.
 DATA_TRANSLATION = os.environ.get("DATA_TRANSLATION", "on") != "off"
 _translation_paused_until = 0.0  # after a failed attempt, so a slow or unreachable service doesn't slow pages
+_names_paused_until = 0.0  # the same for Google Input Tools (names written by sound); each service has its own pause
 
 
 def _saved_translations():
@@ -285,47 +402,125 @@ def data_text(text):
     return saved.get(text, text)
 
 
-_translating = set()  # texts some request is translating right now
+def _saved_names():
+    """word -> its Marathi letters (lang 'mr-name'; Google Input Tools or an admin's correction), once per request."""
+    if "mr_names" not in g:
+        try:
+            g.mr_names = {} if g.get("db_down") else {
+                r["source"]: r["translated"] for r in q("SELECT source, translated FROM text_translations"
+                                                        " WHERE lang='mr-name'")}
+        except psycopg.errors.UndefinedTable:
+            g.mr_names = None
+    return g.mr_names
+
+
+@app.template_filter("dn")
+def data_name(text):
+    """A name someone typed (a person, an animal, a place, an address), in Marathi written by sound, not translated:
+    Patil is पाटील. Phones, emails, pincodes, tags and other numbers stay as typed (i18n.keep_as_typed). A word not
+    yet written: as typed, and noted, so the page asks Google Input Tools (render_template)."""
+    if not isinstance(text, str) or lang() != "mr" or not re.search("[A-Za-z]", text):
+        return "" if text is None else text
+    if text in i18n.MR:  # a place from the lists (Sangli)
+        return i18n.MR[text]
+    saved = _saved_names()
+    if saved is None:
+        return text
+    local = g.get("mr_local_names", {})
+
+    def look(word):
+        if word in saved:
+            return saved[word]
+        if word in local:
+            return local[word]
+        g.setdefault("mr_missing_names", set()).add(word)
+        return None
+    return i18n.by_sound(text, look)
+
+
+_translating = set()  # (kind, text) some request is sending to a service right now
 _translating_lock = threading.Lock()
 
 
-def _translate_new(texts):
-    """Translate texts no page has needed before and save them. True if any were saved.
+def _ask_other_service(kind, texts, call):
+    """call(texts not yet in flight) with this request's database connection given back meanwhile: the answer, or
+    None when nothing was asked (all in flight, or inside a transaction, which never lets its connection go).
 
-    A text another request is already translating is not sent again: that page shows it as typed and the next
-    one in Marathi. Without this, many pages showing the same new text all waited on the service together and
-    then all wanted a database connection back at the same moment."""
+    A text another request is already sending is not sent again: that page shows it as typed and the next one in
+    Marathi. Without this, many pages showing the same new text all waited on the service together and then all
+    wanted a database connection back at the same moment."""
+    with _translating_lock:
+        mine = sorted(t for t in set(texts) if (kind, t) not in _translating)[:40]
+        if not mine or not give_back_db():
+            return None
+        _translating.update((kind, t) for t in mine)
+    asked = time.perf_counter()
+    try:
+        return call(mine)
+    finally:
+        with _translating_lock:
+            _translating.difference_update((kind, t) for t in mine)
+        if "started" in g:  # the page's database time limit doesn't count the wait for the other service
+            g.started += time.perf_counter() - asked
+
+
+def _save_found(lang_code, found):
+    """Automatic translations are added, never written over a row already there (an admin's correction stays)."""
+    with get_db().cursor() as cur:
+        cur.executemany("INSERT INTO text_translations (source, lang, translated) VALUES (%s, %s, %s)"
+                        " ON CONFLICT DO NOTHING", [(src, lang_code, out) for src, out in found.items()])
+
+
+def _translate_new(texts):
+    """Translate texts no page has needed before and save them. True if any were saved."""
     global _translation_paused_until
     if not DATA_TRANSLATION or time.monotonic() < _translation_paused_until:
         return False
-    with _translating_lock:
-        mine = sorted(set(texts) - _translating)[:40]
-        if not mine:
-            return False
-        if not give_back_db():  # inside a transaction: never let its connection go; the next page translates it
-            return False
-        _translating.update(mine)
-    try:
-        found = i18n.machine_translate(mine, "mr", email=os.environ.get("MYMEMORY_EMAIL") or None)
-    finally:
-        with _translating_lock:
-            _translating.difference_update(mine)
+    found = _ask_other_service("mr", texts, lambda mine: i18n.machine_translate(
+        mine, "mr", email=os.environ.get("MYMEMORY_EMAIL") or None))
+    if found is None:
+        return False
     if not found:
         _translation_paused_until = time.monotonic() + 600
         return False
-    with get_db().cursor() as cur:
-        cur.executemany("INSERT INTO text_translations (source, lang, translated) VALUES (%s, 'mr', %s)"
-                        " ON CONFLICT DO NOTHING", list(found.items()))
+    _save_found("mr", found)
     g.pop("mr_saved", None)
     return True
 
 
+def _transliterate_new(words):
+    """Names' words no page has needed before, written by sound: Google Input Tools first, saved. When it can't be
+    reached (it is then left alone for 10 minutes), i18n.translit_local's rules write them for this page only, not
+    saved, so Google is asked again later. True if the page should be drawn again."""
+    global _names_paused_until
+    if not DATA_TRANSLATION:
+        return False
+    if time.monotonic() < _names_paused_until:
+        found = {}
+    else:
+        found = _ask_other_service("mr-name", words, i18n.transliterate)
+        if found is None:
+            return False
+        if found:
+            _save_found("mr-name", found)
+            g.pop("mr_names", None)
+        else:
+            _names_paused_until = time.monotonic() + 600
+    rest = {w: i18n.translit_local(w) for w in words if w not in found}
+    g.mr_local_names = {**g.get("mr_local_names", {}), **{w: t for w, t in rest.items() if t != w}}
+    return bool(found) or bool(g.mr_local_names)
+
+
 def render_template(name, **context):
-    """flask.render_template; a Marathi page showing newly typed text is drawn again once it is translated."""
+    """flask.render_template; a Marathi page showing newly typed text is drawn again once it is translated (and
+    once its new names are written by sound)."""
     page = flask.render_template(name, **context)
-    missing = g.pop("mr_missing", None)
-    if missing and _translate_new(missing):
+    missing, names = g.pop("mr_missing", None), g.pop("mr_missing_names", None)
+    redraw = bool(missing) and _translate_new(missing)
+    redraw = (bool(names) and _transliterate_new(names)) or redraw
+    if redraw:
         page = flask.render_template(name, **context)
+        g.pop("mr_missing", None), g.pop("mr_missing_names", None)
     return page
 
 
@@ -335,6 +530,23 @@ def set_lang(code):
     if code in i18n.LANGS:
         resp.set_cookie("lang", code, max_age=365 * 24 * 3600, samesite="Lax", httponly=True)
     return resp
+
+
+def milk_cutoff():
+    """Until when customers can change tomorrow's milk: the time set on Milk Settings (settings 'milk_cutoff'),
+    8:30 PM until it is set. Read once per request."""
+    if "milk_cutoff" not in g:
+        try:
+            row = None if g.get("db_down") else q("SELECT value FROM settings WHERE key='milk_cutoff'", one=True)
+        except psycopg.errors.UndefinedTable:
+            row = None
+        g.milk_cutoff = (msub.parse_cutoff(row["value"]) if row else None) or msub.CUTOFF
+    return g.milk_cutoff
+
+
+def cutoff_text():
+    """The cutoff as the page says it: 8:30 PM, in Marathi रात्री 8:30."""
+    return i18n.clock_text(milk_cutoff(), lang())
 
 
 def home_delivery():
@@ -378,7 +590,7 @@ def inject():
 
 SITE_PAGES = {"site_about": "About us", "site_nakshatra": "Nakshatra cattle", "site_products": "Products",
               "site_order": "How to order", "site_contact": "Contact"}
-TOP_PAGES = {"index", "website", "login", "dashboard", "admin_analytics"}  # no Back button on these
+TOP_PAGES = {"index", "website", "login", "dashboard"}  # no Back button on these (Analytics has one: to the dashboard)
 
 
 def _home_of(user):
@@ -416,7 +628,8 @@ def _parent(ep, args, user):
         "import_page": ("records", {"kind": kind}) if kind in RECORDS else ("cattle_list", {}),
         "import_confirm": ("import_page", {}), "tasks": ("dashboard", {}), "task_form": ("tasks", {}), "task_detail": ("tasks", {}),
         "products": ("dashboard", {}), "product_form": ("products", {}), "manage_orders": ("dashboard", {}),
-        "users": ("dashboard", {}), "user_form": ("users", {}), "nakshatras": ("calendar", {}),
+        "users": ("dashboard", {}), "user_form": ("users", {}), "translations": ("users", {}),
+        "nakshatras": ("calendar", {}),
         "shop": site_home if customer else ("dashboard", {}), "cart": ("shop", {}), "my_orders": ("shop", {}),
         "order_detail": ("my_orders", {}) if customer else ("manage_orders", {}),
         "register": ("login", {}), **{p: site_home for p in SITE_PAGES},
@@ -439,6 +652,7 @@ def _page_label(ep, args):
     return tr({"index": "Home", "website": "Home", "dashboard": "Dashboard", "admin_analytics": "Analytics",
                "cattle_list": "Cattle", "tasks": "Tasks",
                "products": "Products and stock", "manage_orders": "Customer orders", "users": "Users",
+               "translations": "Marathi words",
                "calendar": "Calendar", "shop": "Shop", "my_orders": "My orders", "login": "Log in",
                "import_page": "Import from a file", "milk_my": "My milk", "milk_bill": "My bill",
                "milk_settings": "Milk settings", "milk_new": "Start a milk subscription",
@@ -576,12 +790,14 @@ def parse_date(s, default=None):
 
 # ---------------------------------------------------------------- login, register, profile
 
-_NAKSHATRA_COUNTS_SQL = ("SELECT nakshatra, sex, COUNT(*) AS n FROM cattle WHERE status='Active'"
-                         " AND nakshatra IS NOT NULL GROUP BY nakshatra, sex")
+# buffaloes on their own ('Buffalo' in place of the sex), so the website says "2 buffaloes", not "2 cows"
+_NAKSHATRA_COUNTS_SQL = ("SELECT nakshatra, CASE WHEN species='Buffalo' THEN 'Buffalo' ELSE sex END AS sex,"
+                         " COUNT(*) AS n FROM cattle WHERE status='Active' AND nakshatra IS NOT NULL GROUP BY 1, 2")
 
 
 def nakshatra_counts():
-    """Active animals in each nakshatra, cows and bulls apart, in one query: {key: {"Female": n, "Male": n}}."""
+    """Active animals in each nakshatra, cows, buffaloes and bulls apart, in one query:
+    {key: {"Female": n, "Male": n, "Buffalo": n}} (nak.counts_by_key)."""
     return nak.counts_by_key(q(_NAKSHATRA_COUNTS_SQL))
 
 
@@ -608,7 +824,7 @@ def site_nakshatra(key=None):
     """
     if key is not None and nak.by_key(key) is None:
         abort(404)
-    animals = q("SELECT tag_no, name, photo, breed, sex FROM cattle WHERE status='Active' AND nakshatra=%s"
+    animals = q("SELECT tag_no, name, photo, breed, sex, species FROM cattle WHERE status='Active' AND nakshatra=%s"
                 " ORDER BY sex, name NULLS LAST, tag_no", (key,)) if key else []
     counts = nakshatra_counts()
     wheel = nakshatra_wheel(counts, lambda k: url_for("site_nakshatra", key=k) + "#animals", key)
@@ -856,8 +1072,58 @@ def user_password(uid):
     else:
         ex("UPDATE users SET password_hash=%s WHERE id=%s", (generate_password_hash(pw), uid))
         flash(tr("Password reset for {name}. Give them the new password; they can change it on My profile.",
-                 name=data_text(u["full_name"])), "ok")
+                 name=data_name(u["full_name"])), "ok")
     return redirect(url_for("user_form", uid=uid))
+
+
+TRANSLATION_KINDS = {"mr": "Meaning", "mr-name": "Name by sound"}
+
+
+@app.route("/admin/translations", methods=["GET", "POST"])
+@login_required("admin")
+def translations():
+    """Marathi words: what typed text is shown as in Marathi (meanings, lang 'mr'; names written by sound, lang
+    'mr-name', one word each). The admin corrects a row or adds one: it is then manual, with who and when, and an
+    automatic save never writes over it. "Clear automatic ones" removes the rest; pages ask for them again."""
+    f = request.form
+    if request.method == "POST":
+        back = safe_local_url(f.get("back"), url_for("translations"))
+        if f.get("action") == "clear":
+            n = get_db().execute("DELETE FROM text_translations WHERE NOT manual").rowcount
+            flash(tr("Removed {n} automatic translations. Pages ask for them again when they need them.", n=n), "ok")
+            return redirect(back)
+        kind = f.get("lang") if f.get("lang") in TRANSLATION_KINDS else None
+        source, marathi = (f.get("source") or "").strip(), (f.get("translated") or "").strip()
+        if kind == "mr-name":
+            source = source.lower()  # names are looked up word by word, in small letters (data_name)
+        if not kind or not source or not marathi or len(source) > 500 or len(marathi) > 500:
+            flash(tr("Fill in the English text, the kind and the Marathi (up to 500 characters each)."), "error")
+            return redirect(back)
+        if kind == "mr-name" and not re.fullmatch(r"[a-z]+", source):
+            flash(tr("A name is corrected one word at a time, in English letters only (like patil)."), "error")
+            return redirect(back)
+        _timed(lambda: get_db().execute(  # no id column: not through ex(), which asks for one
+            "INSERT INTO text_translations (source, lang, translated, manual, updated_by, updated_at)"
+            " VALUES (%s, %s, %s, TRUE, %s, now()) ON CONFLICT (source, lang) DO UPDATE SET"
+            " translated=EXCLUDED.translated, manual=TRUE, updated_by=EXCLUDED.updated_by, updated_at=now()",
+            (source, kind, marathi, current_user()["id"])))
+        flash(tr("Saved: {source} is shown as {marathi}. Automatic translations never change it.", source=source,
+                 marathi=marathi), "ok")
+        return redirect(back)
+    s, kind = request.args.get("q", "").strip(), request.args.get("kind", "")
+    sql, args = ("SELECT t.*, u.full_name AS by_name FROM text_translations t"
+                 " LEFT JOIN users u ON u.id=t.updated_by WHERE TRUE"), []
+    if kind in TRANSLATION_KINDS:
+        sql += " AND t.lang=%s"
+        args.append(kind)
+    if s:
+        sql += " AND (t.source ILIKE %s OR t.translated ILIKE %s)"
+        args += [f"%{s}%"] * 2
+    rows, pager = paged(sql, args, order="t.manual DESC, lower(t.source), t.lang")
+    manual = q("SELECT count(*) FILTER (WHERE manual) AS manual, count(*) FILTER (WHERE NOT manual) AS auto"
+               " FROM text_translations", one=True)
+    return render_template("translations.html", rows=rows, pager=pager, s=s, kind=kind, kinds=TRANSLATION_KINDS,
+                           counts=manual)
 
 
 @app.route("/admin/users/<int:uid>/delete", methods=["POST"])
@@ -873,19 +1139,19 @@ def user_delete(uid):
     elif milk_history:
         # subscriptions, deliveries and payments make up the customer's bills, so they are kept
         flash(tr("{name} has milk subscription and billing records, so the account is kept. "
-                 "Untick 'Account active' to stop them logging in.", name=data_text(u["full_name"])), "error")
+                 "Untick 'Account active' to stop them logging in.", name=data_name(u["full_name"])), "error")
         return redirect(url_for("user_form", uid=uid))
     elif orders:
         # orders keep the customer's name and address, so the sales history stays complete
         flash(tr("{name} has {n} orders, so the account is kept for the order history. "
-                 "Untick 'Account active' to stop them logging in.", name=data_text(u["full_name"]), n=orders),
+                 "Untick 'Account active' to stop them logging in.", name=data_name(u["full_name"]), n=orders),
               "error")
         return redirect(url_for("user_form", uid=uid))
     else:
         with get_db().transaction():
             unassign_tasks_of(uid)  # their open tasks go back to To assign; the others keep their history
             ex("DELETE FROM users WHERE id=%s", (uid,))
-        flash(tr("{name} removed.", name=data_text(u["full_name"])), "ok")
+        flash(tr("{name} removed.", name=data_name(u["full_name"])), "ok")
     return redirect(url_for("users"))
 
 
@@ -1365,7 +1631,7 @@ def _milk_taken(cattle_ids, day, session, rid=None):
 
 
 def _milk_dup_msg(dup):
-    return bulk_io.msg("{tag} already has a {session} milk record for {date}.", tag=dup["tag_no"],
+    return bulk_io.msg("{tag} already has the {session} milk record for {date}.", tag=dup["tag_no"],
                        session=tr(dup["session"]), date=fdate(dup["date"]))
 
 
@@ -1507,6 +1773,7 @@ def import_page():
 
 @app.route("/import/confirm", methods=["POST"])
 @login_required(*FARM)
+@db_limits(statement=60, page=120)  # up to bulk_io.MAX_ROWS rows in one transaction (cut: nothing kept)
 def import_confirm():
     data = _unsign(request.form.get("payload"))
     if not data or data.get("kind") not in IMPORT_SPECS:
@@ -1526,7 +1793,9 @@ def import_confirm():
         flash(tr("Nothing was imported: a milk record in this file was saved meanwhile by someone else. "
                  "Check the file again."), "error")
         return redirect(url_for("import_page", kind=spec.kind))
-    except psycopg.Error as e:  # rolled back: nothing saved
+    except psycopg.OperationalError:  # the connection was lost or cut: db_busy says it may or may not have saved
+        raise
+    except psycopg.Error as e:  # the database refused a row: rolled back, nothing saved
         app.logger.warning("bulk import of %s refused: %s", spec.kind, type(e).__name__)
         flash(tr("Nothing was imported: the database refused one of the rows. Please check the file "
                  "and try again."), "error")
@@ -1578,6 +1847,7 @@ def cattle_export():
 
 @app.route("/records/<kind>/export.xlsx")
 @login_required(*FARM)
+@db_limits(statement=60, page=120)  # every record of a kind: hundreds of thousands of milk records
 def records_export(kind):
     cfg = RECORDS.get(kind) or abort(404)
     spec = IMPORT_SPECS[kind]
@@ -2582,7 +2852,7 @@ def _earliest(now=None):
     """The first day a change can take effect: for a customer, tomorrow until 8:30 PM and the day after once the
     cutoff has passed; the owner can change from today (days before today are already billed)."""
     now = now or farm_now()
-    return now.date() if current_user()["role"] == "admin" else msub.earliest_start(now)
+    return now.date() if current_user()["role"] == "admin" else msub.earliest_start(now, milk_cutoff())
 
 
 def _milk_back(sub):
@@ -2712,7 +2982,7 @@ def calendar_month(sub, first, last, now, data=None):
             qty = p["qty"]
             amt = msub.amount(qty, rate)
         state = msub.day_state(p, rec, comp, d, today)
-        locked = msub.locked_reason(now, d)
+        locked = msub.locked_reason(now, d, milk_cutoff())
         if locked is None and p["reason"] in ("not_started", "stopped"):
             locked = msub.REASONS[p["reason"]]
         word, icon = msub.STATES[state]
@@ -2721,7 +2991,7 @@ def calendar_month(sub, first, last, now, data=None):
             "today": d == today, "qty": _jnum(qty), "regular": _jnum(p["regular"]), "reason": p["reason"],
             "reason_label": tr(msub.REASONS[p["reason"]]), "state": state, "label": tr(word), "icon": icon,
             "rate": _jnum(rate), "amount": _jnum(amt), "amount_text": money(amt) if amt is not None else None,
-            "editable": locked is None, "locked": tr(locked) if locked else None,
+            "editable": locked is None, "locked": tr(locked, time=cutoff_text()) if locked else None,
             "request": {"kind": req["kind"], "kind_label": tr(msub.KINDS[req["kind"]]), "qty": _jnum(req["qty"]),
                         "status": req["status"], "status_label": tr(req["status"]),
                         "remark": data_text(req["owner_remark"]) if req["owner_remark"] else None} if req else None,
@@ -2753,7 +3023,7 @@ def _subscribe_form(user, now):
     taken = {s["product_id"] for s in _subs("s.customer_id=%s AND (s.end_date IS NULL OR s.end_date>=%s)",
                                             (user["id"], today))}
     products = [p for p in milk_products() if p["id"] not in taken]
-    history, earliest = _price_history([p["id"] for p in products]), msub.earliest_start(now)
+    history, earliest = _price_history([p["id"] for p in products]), msub.earliest_start(now, milk_cutoff())
     return {"products": [{**p, "price": msub.price_on(history[p["id"]], earliest),
                           "history": [[d.isoformat(), str(v)] for d, v in history[p["id"]]]} for p in products],
             "earliest": earliest}
@@ -2784,7 +3054,7 @@ def milk_my():
         price=msub.price_on(data["prices"], on),
         away=[p for p in pauses if p["from_date"] <= today and (p["to_date"] is None or p["to_date"] >= today)],
         so_far=sum((r["amount"] or 0 for r in this_month), Decimal(0)),
-        earliest=msub.earliest_start(now), win_first=msub.complaint_window(today)[0],
+        earliest=msub.earliest_start(now, milk_cutoff()), win_first=msub.complaint_window(today)[0],
         first_month=calendar_month(sub, month, month_last, now, data))
 
 
@@ -2807,7 +3077,7 @@ def milk_settings(sid):
     row["now_terms"] = msub.terms_on(row["all_terms"], max(today, sub["start_date"]))
     row["coming"] = [t for t in row["all_terms"] if t["effective_from"] > max(today, sub["start_date"])]
     row["away"] = [p for p in row["pauses"] if p["to_date"] is None or p["to_date"] >= today]
-    return render_template("milk_settings.html", r=row, earliest=msub.earliest_start(now),
+    return render_template("milk_settings.html", r=row, earliest=msub.earliest_start(now, milk_cutoff()),
                            more=bool(_subscribe_form(current_user(), now)["products"]))
 
 
@@ -2826,7 +3096,7 @@ def milk_new():
                      milk=data_text(products[pid]["name"]))
     sid = None
     if not problem:
-        sid, problem = create_subscription(user["id"], f, msub.earliest_start(now))
+        sid, problem = create_subscription(user["id"], f, msub.earliest_start(now, milk_cutoff()))
     if problem:
         flash(problem, "error")
         return redirect(_safe_back(url_for("milk_my")))
@@ -2886,9 +3156,9 @@ def milk_day(sid):
     sub, now, f = _sub_or_404(sid), farm_now(), request.form
     d = parse_date(f.get("date"))
     back = redirect(_safe_back(url_for("milk_my", sub=sid, month=d.strftime("%Y-%m") if d else None)))
-    reason = msub.locked_reason(now, d) if d else "Choose a day."
+    reason = msub.locked_reason(now, d, milk_cutoff()) if d else "Choose a day."
     if reason:
-        flash(tr(reason), "error")
+        flash(tr(reason, time=cutoff_text()), "error")
         return back
     if f.get("action") == "resume":
         with get_db().transaction():
@@ -2909,9 +3179,9 @@ def milk_day(sid):
 def milk_tomorrow(sid):
     """Change tomorrow's milk (the calendar's /day for tomorrow). Only until 8:30 PM, farm time."""
     sub, now = _sub_or_404(sid), farm_now()
-    if not msub.requests_open(now):
+    if not msub.requests_open(now, milk_cutoff()):
         flash(tr("Changes for tomorrow closed at {time}. You can change the day after tomorrow from midnight.",
-                 time=tr(msub.CUTOFF_TEXT)), "error")
+                 time=cutoff_text()), "error")
     else:
         _set_day(sub, msub.request_date(now), request.form.get("action"), request.form.get("qty", ""))
     return redirect(url_for("milk_my"))
@@ -3110,11 +3380,11 @@ def _bill_page(customer, first, last, admin=False):
 def _bill_xlsx(customer, first, last):
     bill = customer_bill(customer["id"], first, last)
     header = [tr(h) for h in ("Date", "Item", "Litres / qty", "Rate", "Amount", "Status")]
-    rows = [[d["date"], data_text(d["milk"]), d["qty"], d["rate"], d["amount"],
+    rows = [[d["date"], d["milk"], d["qty"], d["rate"], d["amount"],
              tr(d["status"]) + (f" · {tr('Under review')}" if d["complaint"] == "Open" else "")] for d in bill["days"]]
     for o in bill["orders"]:
         for i in o["lines"]:
-            rows.append([o["day"], f"#{o['id']} {data_text(i['name'])}", i["qty"], i["price"],
+            rows.append([o["day"], f"#{o['id']} {i['name']}", i["qty"], i["price"],
                          (i["price"] * i["qty"]).quantize(msub.CENT), tr("Delivered")])
     t = bill["totals"]
     rows += [[], [tr("Previous balance"), None, None, None, t["opening"]], [tr("Milk this month"), None, bill["litres"],
@@ -3182,13 +3452,13 @@ def milk_delivery_export():
                               "Also bring")]
 
     def bring(uid):
-        return "; ".join(f"{data_text(i['name'])} × {num(i['qty'])}" for o in orders.get(uid, []) for i in o["lines"])
+        return "; ".join(f"{i['name']} × {num(i['qty'])}" for o in orders.get(uid, []) for i in o["lines"])
     rows = [[tr(r["sub"]["slot"]), r["sub"]["full_name"], r["sub"]["phone"], r["sub"]["address"], r["sub"]["city"],
-             r["sub"]["pincode"], data_text(r["sub"]["milk"]), r["qty"], _change_text(r), bring(r["sub"]["customer_id"])]
+             r["sub"]["pincode"], r["sub"]["milk"], r["qty"], _change_text(r), bring(r["sub"]["customer_id"])]
             for r in going]
     rows += [[tr(r["sub"]["slot"]), r["sub"]["full_name"], r["sub"]["phone"], r["sub"]["address"], r["sub"]["city"],
-              r["sub"]["pincode"], data_text(r["sub"]["milk"]), 0, _change_text(r), ""] for r in not_going]
-    rows += [[]] + [[tr(slot), tr("Total"), None, None, None, None, data_text(milk), litres, None, None]
+              r["sub"]["pincode"], r["sub"]["milk"], 0, _change_text(r), ""] for r in not_going]
+    rows += [[]] + [[tr(slot), tr("Total"), None, None, None, None, milk, litres, None, None]
                     for (milk, slot), litres in sorted(totals.items(), key=lambda x: (x[0][1] == "Evening", x[0][0]))]
     return _spreadsheet(bulk_io.workbook(tr("Delivery list") + f" {d}", header, rows), f"milk-delivery-{d}.xlsx")
 
@@ -3212,45 +3482,13 @@ def _mark_rows(d):
     return out
 
 
-@app.route("/milk/deliveries", methods=["GET", "POST"])
+@app.route("/milk/deliveries")
 @login_required(*FARM)
 def milk_mark():
-    """Mark many deliveries of one day at once (the old Mark deliveries form; the Milk page marks one row at a time
-    with farm_milk_mark). Exceptions only: a day nobody marks is billed as planned. GET: the Today tab."""
-    user, today = current_user(), farm_today()
+    """The old Mark deliveries page: its address now opens the Today tab (old bookmarks). Deliveries are marked one
+    row at a time there (farm_milk_mark); the old form that marked many at once is gone."""
     d = parse_date(request.values.get("date"))
-    if request.method == "GET":
-        return redirect(url_for("farm_milk", date=d.isoformat()) if d else url_for("farm_milk", show="today"))
-    d = d or today
-    if d > today:
-        flash(tr("Deliveries can be marked for today or earlier."), "error")
-        return redirect(url_for("farm_milk", show="today"))
-    f, changed, bad = request.form, [], []
-    with get_db().transaction():
-        get_db().execute("SELECT pg_advisory_xact_lock(%s)", (MILK_LOCK,))
-        _decline_pending(d)  # the milk has gone out: unanswered requests for that day count as declined
-        for r in _mark_rows(d):
-            sid = r["sub"]["id"]
-            if f"status_{sid}" not in f or (r["locked"] and user["role"] != "admin"):
-                continue
-            status = "Not delivered" if f.get(f"status_{sid}") == "Not delivered" else "Delivered"
-            qty = Decimal(0) if status == "Not delivered" else msub.parse_qty(f.get(f"qty_{sid}", ""))
-            if qty is None:
-                bad.append(r["sub"]["full_name"])
-                continue
-            if _mark_one(r, d, qty, status, user):
-                changed.append(sid)
-        if changed:
-            _price_deliveries("d2.date=%s AND d2.subscription_id = ANY(%s)", (d, changed))
-        done = [int(x) for x in f.getlist("order_done") if x.isdigit()]
-        if done:
-            ex("UPDATE orders SET status='Delivered' WHERE id = ANY(%s) AND status='Confirmed' AND bill_with_milk=1",
-               (done,))
-    if bad:
-        flash(tr("Not saved for {names}: litres must be in steps of half a litre.", names=", ".join(bad)), "error")
-    flash(tr("Saved {n} changes for {date}. Deliveries not marked are billed as planned.", n=len(changed),
-             date=fdate(d)), "ok")
-    return redirect(url_for("farm_milk", date=d.isoformat()))
+    return redirect(url_for("farm_milk", date=d.isoformat()) if d else url_for("farm_milk", show="today"))
 
 
 # ---- the admin: prices, requests, complaints, subscriptions, bills and payments
@@ -3438,10 +3676,19 @@ def milk_bill_admin_export(uid):
 @login_required("admin")
 def milk_payment_add():
     """A payment received. The Bills tab and a customer's sheet send it inline and get the row's new paid and
-    balance back (for the month in `month`, this month if none)."""
+    balance back (for the month in `month`, this month if none).
+
+    Saved once: the form carries a one-time request_id (new_request_id, drawn with the page). The same form sent again
+    (a double click, a retry after a slow or busy page, Back and send) finds the payment already saved with that id
+    and saves nothing. If the details differ (the first save worked but its answer was lost, then the amount was
+    changed), the page says what was saved and that the new values were not. Every inline answer brings a fresh id
+    for the next payment; a payment refused for a mistake used none, so the corrected form saves once."""
     f = request.form
     uid, d, amount = f.get("customer_id", type=int), parse_date(f.get("date")), msub.parse_money(f.get("amount", ""))
     mode = f.get("mode") if f.get("mode") in msub.PAY_MODES else None
+    note = (f.get("note") or "").strip()[:500] or None
+    rid = f.get("request_id", "").strip()
+    rid = rid if REQUEST_ID.fullmatch(rid) else None  # missing or odd (an old page): saved, without the protection
     problem = None
     if not uid or not q("SELECT 1 FROM users WHERE id=%s AND role='customer'", (uid,)):
         problem = tr("Choose the customer.")
@@ -3452,18 +3699,35 @@ def milk_payment_add():
     elif not mode:
         problem = tr("Choose how it was paid.")
     if problem:
-        return _reply(problem, ok=False, back=url_for("farm_milk_bills"))
-    ex("INSERT INTO milk_payments (customer_id, date, amount, mode, note, recorded_by) VALUES (%s,%s,%s,%s,%s,%s)",
-       (uid, d, amount, mode, (f.get("note") or "").strip()[:500] or None, current_user()["id"]))
+        return _reply(problem, ok=False, back=url_for("farm_milk_bills"), request_id=new_request_id())
+    saved = _timed(lambda: get_db().execute(
+        "INSERT INTO milk_payments (customer_id, date, amount, mode, note, recorded_by, request_id)"
+        " VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (request_id) DO NOTHING RETURNING id",
+        (uid, d, amount, mode, note, current_user()["id"], rid)).fetchone())
+    ok, status = True, None
+    if saved:
+        message = tr("Payment of {amount} recorded.", amount=money(amount))
+    else:  # this form's payment was saved already
+        before = q("SELECT customer_id, date, amount, mode, note FROM milk_payments WHERE request_id=%s", (rid,),
+                   one=True)
+        if before and (before["customer_id"], before["date"], before["amount"], before["mode"], before["note"]) == (
+                uid, d, amount, mode, note):
+            message = tr("This payment was already recorded.")
+        else:
+            ok, status = False, 409
+            message = tr("A payment of {amount} on {date} was already saved from this form. The new values were not"
+                         " saved: check the bill, then record it again if it is a new payment.",
+                         amount=money(before["amount"]) if before else "?",
+                         date=fdate(before["date"]) if before else "?")
     first, last = msub.month_of(f.get("month"), farm_today())
     rows = _bill_summary(first, last)
     row = next((r for r in rows if r["id"] == uid), msub.bill_totals(0, 0, 0, 0))
     total = msub.bill_totals(*(sum((r[k] for r in rows), Decimal(0)) for k in ("opening", "milk", "products", "paid")))
-    return _reply(tr("Payment of {amount} recorded.", amount=money(amount)), back=url_for("farm_milk_bills"),
-                  cells={"paid": money(row["paid"]), "due": money(row["due"])},
-                  # the Bills tab's totals row, and the customer's balance in the Customers table beside the sheet
-                  page_cells={"total-paid": money(total["paid"]), "total-due": money(total["due"]),
-                              f"due-{uid}": money(row["due"])})
+    cells = {"paid": money(row["paid"]), "due": money(row["due"])}
+    # the Bills tab's totals row, and the customer's balance in the Customers table beside the sheet
+    page_cells = {"total-paid": money(total["paid"]), "total-due": money(total["due"]), f"due-{uid}": money(row["due"])}
+    return _reply(message, ok=ok, status=status, back=url_for("farm_milk_bills"), cells=cells, page_cells=page_cells,
+                  request_id=new_request_id())
 
 
 @app.route("/admin/milk/payments/<int:pid>/delete", methods=["POST"])
@@ -3607,7 +3871,7 @@ def farm_milk_mark(sid):
                 return _reply(tr("Litres must be in steps of half a litre, like 0.5, 1 or 1.5."), ok=False, back=back)
         if _mark_one(r, d, qty, status, user):
             _price_deliveries("d2.date=%s AND d2.subscription_id=%s", (d, sid))
-    name = data_text(r["sub"]["full_name"])
+    name = data_name(r["sub"]["full_name"])
     if qty == 0:
         msg, note = tr("{name}: not delivered on {date}.", name=name, date=fdate(d)), tr("Not delivered")
     elif qty != r["qty"]:
@@ -3695,17 +3959,32 @@ def farm_milk_bills():
                            nxt=nxt if nxt <= today else None, pay_modes=msub.PAY_MODES)
 
 
-@app.route("/farm/milk/settings")
+@app.route("/farm/milk/settings", methods=["GET", "POST"])
 @login_required("admin")
 def farm_milk_settings():
-    """The price per litre of each milk today, each in a box to change from a date; the history below."""
+    """The price per litre of each milk today, each in a box to change from a date; the history below. And the
+    cutoff: until when customers can change tomorrow's milk (POST: 12:00 to 23:30, in steps of 5 minutes)."""
+    errors, typed = {}, None
+    if request.method == "POST":
+        typed = (request.form.get("cutoff") or "").strip()
+        cutoff = msub.parse_cutoff(typed)
+        if cutoff is None:
+            errors["cutoff"] = tr("Choose a time from 12:00 noon to 11:30 PM, in steps of 5 minutes.")
+        else:
+            _timed(lambda: get_db().execute(  # settings has no id column: not through ex()
+                "INSERT INTO settings (key, value) VALUES ('milk_cutoff', %s) ON CONFLICT (key) DO UPDATE"
+                " SET value=EXCLUDED.value", (cutoff.strftime("%H:%M"),)))
+            g.pop("milk_cutoff", None)
+            flash(tr("Cutoff saved: changes for tomorrow close at {time}.", time=cutoff_text()), "ok")
+            return redirect(url_for("farm_milk_settings"))
     products, today = milk_products(active_only=False), farm_today()
     history = q("SELECT mp.*, u.full_name AS by_name FROM milk_prices mp LEFT JOIN users u ON u.id=mp.created_by"
                 " ORDER BY mp.effective_from DESC, mp.id DESC")
     prices = _price_history([p["id"] for p in products])
     current = {p["id"]: msub.price_on(prices[p["id"]], today) for p in products}
     return render_template("milk_farm_settings.html", tab="settings", products=products, history=history,
-                           current=current, names={p["id"]: p["name"] for p in products})
+                           current=current, names={p["id"]: p["name"] for p in products}, errors=errors,
+                           cutoff_value=typed if typed is not None else milk_cutoff().strftime("%H:%M"))
 
 
 def milk_dashboard(today, admin):
@@ -3765,7 +4044,7 @@ def calendar():
         purnima = next((i["date"] for i in info if i["tithi"] == "Purnima"),
                        max((i["date"] for i in info if i["paksha"] == "Shukla"), default=None))
         first = ds[0] if info[0]["tithi"] == "Pratipada" else ds[0] - timedelta(days=1)
-        overview.append({"first": first, "last": ds[-1], "purnima": purnima})
+        overview.append({"first": first, "start": ds[0], "last": ds[-1], "purnima": purnima})  # start..last: its days
     return render_template("calendar.html", months=months, overview=overview, sel=sel, month=month, days=days, year=year,
                            shaka=year - 78, vikram=year + 57, events=events, nakshatras=panchang.NAKSHATRAS,
                            lead_blanks=days[0]["date"].weekday() if days else 0, location=panchang.LOCATION)
@@ -3859,7 +4138,21 @@ def dashboard():
 @app.route("/admin/analytics")
 @login_required("admin")
 def admin_analytics():
-    return render_template("analytics.html", default_period=analytics.DEFAULT_PERIOD)
+    """The page; its numbers come from analytics.json. The tiles' links are drawn here for the default period, so
+    they work before (and without) the script, which changes them with the period."""
+    today = farm_today()
+    return render_template("analytics.html", default_period=analytics.DEFAULT_PERIOD,
+                           kpi_links=_kpi_links(analytics.period(analytics.DEFAULT_PERIOD, today)))
+
+
+def _kpi_links(p):
+    """Where each Analytics tile goes, for the period p (the same days as its number)."""
+    start, end = p["start"], p["end"]
+    bills = url_for("farm_milk_bills", month=end.strftime("%Y-%m"))
+    return {"sales": bills, "milk_sold": bills, "outstanding": bills,
+            "customers": url_for("farm_milk_customers", status="Active"),
+            "produced": url_for("records", kind="milk", **{"from": start.isoformat(), "to": end.isoformat()}),
+            "herd": url_for("cattle_list")}
 
 
 def _analytics_report(p, today):
@@ -3883,12 +4176,7 @@ def _analytics_links(data, p, today):
     data["labels"] = [fdate(date.fromisoformat(b[0]), fmt) for b in data["buckets"]]
     data["range_text"] = tr("{start} to {end}", start=fdate(start), end=fdate(end))
     data["prev_text"] = tr("{start} to {end}", start=fdate(p["prev_start"]), end=fdate(p["prev_end"]))
-    bills = url_for("farm_milk_bills", month=month)
-    links = {"sales": bills, "milk_sold": bills, "outstanding": bills,
-             "customers": url_for("farm_milk_customers", status="Active"),
-             "produced": url_for("records", kind="milk", **{"from": start.isoformat(), "to": end.isoformat()}),
-             "herd": url_for("cattle_list")}
-    for k, href in links.items():
+    for k, href in _kpi_links(p).items():
         data["kpis"][k]["href"] = href
     for sl in data["charts"]["slices"]:
         sl["label"] = data_text(sl["label"]) if sl["kind"] == "milk" else tr(sl["label"])
@@ -3899,10 +4187,10 @@ def _analytics_links(data, p, today):
         for c in rows:
             c["href"] = (url_for("milk_bill_admin", uid=c["uid"], month=month) if c["milk"]
                          else url_for("manage_orders", q=c["name"]))
-            c["name"] = data_text(c["name"])
+            c["name"] = data_name(c["name"])
     for c in data["top"]["cows"]:
         c["href"] = url_for("cattle_profile", cid=c["id"])
-        c["name"] = data_text(c["name"]) if c["name"] else ""
+        c["name"] = data_name(c["name"]) if c["name"] else ""
     where = {"calvings": url_for("cattle_list", stage="pregnant"), "heats": url_for("dashboard") + "#breeding-title",
              "complaints": url_for("farm_milk"), "preg_checks": url_for("dashboard") + "#breeding-title",
              "vaccines": url_for("dashboard") + "#upcoming-title",
@@ -3918,6 +4206,7 @@ def _analytics_links(data, p, today):
 
 @app.route("/admin/analytics.json")
 @login_required("admin")
+@db_limits(page=30)  # many reads, none long: a long period on a big farm takes about 12 s in all
 def admin_analytics_json():
     """Every number of the Analytics page for ?period= (a chip) or ?period=custom&from=&to=, in one answer."""
     today, began = farm_today(), time.perf_counter()
@@ -3946,13 +4235,18 @@ def db_busy(e):
     """No connection to the database within POOL_WAIT_SECONDS, or it dropped: a friendly page, not a bare 500.
     The connection (if any) goes back to the pool, which replaces broken ones, so the next request just works."""
     took = time.perf_counter() - g.get("started", time.perf_counter())
-    app.logger.warning("database busy or unreachable: %s %s after %.1f s: %s; pool %s", request.method,
-                       request.path, took, _error_chain(e), pool.get_stats())
+    app.logger.warning("database busy or unreachable: %s %s after %.1f s%s: %s; pool %s", request.method,
+                       request.path, took, f" (time limit reached {g.db_cut}x)" if g.get("db_cut") else "",
+                       _error_chain(e), pool.get_stats())
     g.db_down = True
     db = g.pop("db", None)
     if db is not None:
-        pool.putconn(db)
-    message = tr("The farm app is busy, please try again in a moment.")
+        _give_back(db)
+    if request.method == "POST" and g.get("saving"):
+        # the database may have saved it just before the connection was lost: never say that nothing was saved
+        message = tr("We could not confirm that this was saved. Please check before trying again.")
+    else:
+        message = tr("The farm app is busy, please try again in a moment.")
     if _wants_json():
         resp = flask.jsonify({"ok": False, "message": message})
     else:

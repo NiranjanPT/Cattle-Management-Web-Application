@@ -1,7 +1,7 @@
 """The website's pages, the menu, the Back button and breadcrumbs, lists of 25, and accessibility basics."""
 import os
 import re
-from datetime import date
+from datetime import date, timedelta
 from html.parser import HTMLParser
 
 import pytest
@@ -311,3 +311,56 @@ def test_inline_forms_are_bound_once_and_a_confirm_runs_before_them():
     i = js.index("form[data-confirm]")
     block = js[i:js.index("}, true);", i)]
     assert "window.confirm(" in block and "e.stopImmediatePropagation()" in block
+
+
+def test_only_forms_that_save_ignore_a_second_press_and_they_work_again():
+    """form[data-once]: POST forms that save, never a search, filter, export or pager form (those are GET). app.js
+    holds such a form while it is being sent and lets it go on Back (pageshow), after an inline answer, a failure
+    or a 20 s timeout; a cancelled confirm question never holds it (its handler is registered first)."""
+    import glob
+    for path in glob.glob(os.path.join(ROOT, "templates", "*.html")):
+        for tag in re.findall(r"<form\b[^>]*>", open(path, encoding="utf-8").read()):
+            if "data-once" in tag:
+                assert 'method="post"' in tag, (os.path.basename(path), tag)
+    js = open(os.path.join(ROOT, "static", "app.js"), encoding="utf-8").read()
+    once = js.index("form.hasAttribute('data-once')")
+    assert js.index("form[data-confirm]") < once  # the confirm question is asked first
+    assert "window.addEventListener('pageshow'" in js and "sending.delete(f)" in js
+    i = js.index("const stop = new AbortController()")
+    block = js[i:js.index("toast(answer.message", i)]
+    assert "setTimeout(() => stop.abort(), 20000)" in block and "finally" in block and "sending.delete(form)" in block
+    assert "form.elements.request_id.value = answer.request_id" in js  # a fresh id after every answer
+
+
+def test_no_raw_iso_date_in_the_text_of_the_main_pages(fresh_db, place):
+    """K-18, K-14, C-29: dates on screen are written like 05 Jan 2027 (fdate), not 2027-01-05. Dates inside
+    form fields and addresses (attributes) stay ISO, as browsers and the import read them."""
+    a = fresh_db
+    with a.app.app_context():
+        a.ex("UPDATE cattle SET dob=%s, purchase_date=%s, source='Purchased' WHERE id=%s",
+             (farm_today() - timedelta(days=900), farm_today() - timedelta(days=400), place["cow"]))
+        a.ex("INSERT INTO vaccinations (cattle_id, date_given, vaccine, next_due) VALUES (%s, %s, 'FMD (Foot and Mouth)',"
+             " %s)", (place["cow"], farm_today() - timedelta(days=10), farm_today() + timedelta(days=170)))
+    admin = Browser(a.app.test_client())
+    admin.get("/login")
+    admin.post("/login", {"username": "admin", "password": "admin123"})
+    for url in (f"/cattle/{place['cow']}", "/records/milk", "/records/vaccinations", "/admin/users", "/calendar"):
+        page = text(admin.get(url))
+        body = page.split("<main", 1)[1].split("</main>", 1)[0]
+        body = re.sub(r"<script\b.*?</script>", "", body, flags=re.S)
+        visible = re.sub(r"<[^>]+>", " ", body)  # attributes (input values, links) are not text on the screen
+        assert not re.search(r"\b\d{4}-\d\d-\d\d\b", visible), (url, re.search(r".{30}\d{4}-\d\d-\d\d.{10}", visible))
+    titles = re.findall(r'href="/calendar\?year=[^"]+" class="[^"]*" title="([^"]+)"', text(admin.get("/calendar")))
+    assert titles and all(re.fullmatch(r"\d\d \w{3} \d{4} – \d\d \w{3} \d{4}", t) for t in titles)  # the chips' tips
+
+
+def test_a_count_of_one_is_singular(fresh_db, place):
+    a = fresh_db
+    with a.app.test_request_context():
+        assert a.plural(1, "{n} animal", "{n} animals") == "1 animal"
+        assert a.plural(2, "{n} animal", "{n} animals") == "2 animals"
+        assert a.plural(1200, "{n} record", "{n} records", shown="1,200") == "1,200 records"
+    admin = login(a, "admin", "admin123")
+    assert "1 animal<" in text(admin.get("/cattle?q=A-000"))
+    users = text(admin.get("/admin/users?role=customer"))
+    assert "1 account<" in users

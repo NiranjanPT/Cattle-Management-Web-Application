@@ -8,7 +8,7 @@
 <form method="post" class="card stack">
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   {% set chosen = (form.get('customer_id') or pre_customer or 0)|int %}
-  <label>{{ _('Customer') }} <select name="customer_id" required><option value="">{{ _('Choose') }}</option>{% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if chosen == c.id }}>{{ c.full_name|dv }} ({{ c.username }}){% if c.city %}, {{ c.city|dv }}{% endif %}</option>{% endfor %}</select></label>
+  <label>{{ _('Customer') }} <select name="customer_id" required><option value="">{{ _('Choose') }}</option>{% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if chosen == c.id }}>{{ c.full_name|dn }} ({{ c.username }}){% if c.city %}, {{ c.city|dn }}{% endif %}</option>{% endfor %}</select></label>
   <label>{{ _('Milk') }} <select name="product_id" required>{% for p in products %}<option value="{{ p.id }}" {{ 'selected' if (form.get('product_id') or 0)|int == p.id }}>{{ p.name|dv }}</option>{% endfor %}</select></label>
   {{ m.terms_fields() }}
   {{ m.slot_field(form.get('slot', 'Morning')) }}

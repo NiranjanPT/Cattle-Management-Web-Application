@@ -18,7 +18,7 @@
   </div>
 </div>
 <div class="tabs">
-{% for m in months %}<a href="{{ url_for('calendar', year=year, m=loop.index0) }}" class="{{ 'on' if loop.index0 == sel }}" title="{{ m.start }} – {{ m.end }}">{{ mname(m) }}</a>{% endfor %}
+{% for m in months %}<a href="{{ url_for('calendar', year=year, m=loop.index0) }}" class="{{ 'on' if loop.index0 == sel }}" title="{{ overview[loop.index0].start|fdate('%d %b %Y') }} – {{ overview[loop.index0].last|fdate('%d %b %Y') }}">{{ mname(m) }}</a>{% endfor %}
 </div>
 <div class="card">
   <div class="row spread">
@@ -48,7 +48,7 @@
       {% if ank %}<div class="agni bad" title="{{ _('Sun from Bharani pada 3 to Rohini pada 1') }}">☀ {{ _('Agni Nakshatra begins') if ank[0] == 'begins' else _('Agni Nakshatra ends') }}: <span class="t">{{ ank[1]|clock(d.date) }}</span></div>
       {% elif d.agni_nakshatra %}<div class="agni bad" title="{{ _('Sun from Bharani pada 3 to Rohini pada 1') }}">☀ {{ _('Agni Nakshatra (Kathiri)') }}</div>{% endif %}
       <div class="muted">{{ _('Sunrise') }} {{ d.sunrise|clock }}</div>
-      {% set evs = events.get(d.date.isoformat(), []) %}{% if evs|length > 2 %}<details class="ev"><summary>● {{ _('{n} farm events', n=evs|length) }}</summary>{% for e in evs %}<div>{{ event(e) }}</div>{% endfor %}</details>
+      {% set evs = events.get(d.date.isoformat(), []) %}{% if evs|length > 2 %}<details class="ev"><summary>● {{ plural(evs|length, '{n} farm event', '{n} farm events') }}</summary>{% for e in evs %}<div>{{ event(e) }}</div>{% endfor %}</details>
       {% else %}{% for e in evs %}<div class="ev">● {{ event(e) }}</div>{% endfor %}{% endif %}
     </div>
     {% endfor %}

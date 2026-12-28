@@ -16,7 +16,7 @@
   <h2 id="answer-title">{{ _('Needs your answer') }} <span class="badge bad" data-answer-count>{{ n_wait }}</span></h2>
   <ul class="answer-list">
     {% for r in requests %}<li data-row>
-      <div class="answer-what"><span aria-hidden="true">⏳</span> <b>{{ r.date|fdate('%a %d %b') }}</b> · {{ r.p.sub.full_name|dv }} · {{ r.p.sub.milk|dv }}
+      <div class="answer-what"><span aria-hidden="true">⏳</span> <b>{{ r.date|fdate('%a %d %b') }}</b> · {{ r.p.sub.full_name|dn }} · {{ r.p.sub.milk|dv }}
         <br>{{ _('Wants {qty} L', qty=r.qty|num) }} <span class="muted">({{ _('regular {qty} L', qty=r.p.regular|num) }})</span> · {{ _(MILK.KINDS[r.kind]) }}{% if r.p.sub.phone %} · <span class="small muted">{{ r.p.sub.phone }}</span>{% endif %}</div>
       <form method="post" action="{{ url_for('milk_request_decide', rid=r.id) }}" class="answer-form" data-inline data-inline-remove>
         <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ request.full_path }}">
@@ -27,9 +27,9 @@
       </form></li>{% endfor %}
     {% for c in complaints %}<li data-row>
       {% set billed = c.rec_qty if c.rec_qty is not none else c.planned %}
-      <div class="answer-what"><span aria-hidden="true">⚠</span> <b>{{ c.date|fdate('%a %d %b') }}</b> · {{ c.full_name|dv }} · {{ c.milk|dv }}
+      <div class="answer-what"><span aria-hidden="true">⚠</span> <b>{{ c.date|fdate('%a %d %b') }}</b> · {{ c.full_name|dn }} · {{ c.milk|dv }}
         <br>{{ _('Says {got} L came, of {billed} L', got=c.reported_qty|num, billed=(billed|num) if billed is not none else '—') }}{% if c.note %} · “{{ c.note|dv }}”{% endif %}
-        <br><span class="small muted">{% if c.rec_qty is not none %}{{ _('Recorded') }}: {{ c.rec_qty|num }} L · {{ _(MILK.SOURCES[c.rec_source]) }}{% if c.marked_by and c.rec_source == 'Staff' %}: {{ c.marked_by|dv }}{% endif %}{% else %}{{ _('Not recorded yet') }}{% endif %}</span></div>
+        <br><span class="small muted">{% if c.rec_qty is not none %}{{ _('Recorded') }}: {{ c.rec_qty|num }} L · {{ _(MILK.SOURCES[c.rec_source]) }}{% if c.marked_by and c.rec_source == 'Staff' %}: {{ c.marked_by|dn }}{% endif %}{% else %}{{ _('Not recorded yet') }}{% endif %}</span></div>
       <form method="post" action="{{ url_for('milk_complaint_decide', cid=c.id) }}" class="answer-form" data-inline data-inline-remove>
         <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ request.full_path }}">
         <label class="sr-only" for="cp-{{ c.id }}">{{ _('Remark for the customer') }}</label>
@@ -62,9 +62,10 @@
     {% set exc = markable and (r.status_now == 'Not delivered' or r.qty_now != r.qty) %}
     <tr class="{{ 'changed' if ch }}{{ ' exception' if exc }}" data-row>
       <td class="nr">{{ loop.index }}</td>
-      <td class="fm-who"><b>{{ r.sub.full_name|dv }}</b> · {{ r.sub.milk|dv }}{% if not show or show == 'today' %} · {{ _(r.sub.slot) }}{% endif %}
+      <td class="fm-who"><b>{{ r.sub.full_name|dn }}</b> · {{ r.sub.milk|dv }}{% if not show or show == 'today' %} · {{ _(r.sub.slot) }}{% endif %}
         {% if ch %}<span class="badge warn">{{ ch }}</span>{% endif %}{% if r.sub.phone %}<br><span class="small muted">{{ r.sub.phone }}</span>{% endif %}</td>
-      <td class="where">{{ r.sub.address }}{% if r.sub.pincode %} <span class="small muted">{{ r.sub.pincode }}</span>{% endif %}</td>
+      {# the pincode once: an address made at sign-up already ends with "City - pincode" #}
+      <td class="where">{{ r.sub.address|dn }}{% if r.sub.pincode and not (r.sub.address or '').rstrip().endswith(r.sub.pincode) %} <span class="small muted">{{ r.sub.pincode }}</span>{% endif %}</td>
       <td class="n litres"><b>{{ r.qty|num }} L</b></td>
       <td class="bring">{% for o in orders.get(r.sub.customer_id, []) %}{% for i in o.lines %}{{ i.name|dv }} × {{ i.qty|num }}{{ ', ' if not loop.last }}{% endfor %}
         {% if markable %}<form method="post" action="{{ url_for('farm_milk_order_done', oid=o.id) }}" class="inline" data-inline data-inline-done="✓ {{ _('Delivered') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ request.full_path }}"><button class="ghost sm" aria-label="{{ _('Order #{id} delivered', id=o.id) }}">✓ #{{ o.id }}</button></form>{% endif %}{{ '; ' if not loop.last }}{% endfor %}</td>
@@ -88,10 +89,10 @@
   {% if not markable %}<p class="small muted no-print">{{ _('Delivered is assumed. Note anything not delivered on the day itself, on the Today list.') }}</p>{% endif %}
   {% else %}<p class="muted">{{ _('No milk to deliver on this day.') }}</p>{% endif %}
 
-  {% if not_going %}<p class="small"><b>{{ _('No milk for') }}:</b> {% for r in not_going %}{{ r.sub.full_name|dv }} <span class="muted">({{ _(MILK.REASONS[r.reason]) }})</span>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+  {% if not_going %}<p class="small"><b>{{ _('No milk for') }}:</b> {% for r in not_going %}{{ r.sub.full_name|dn }} <span class="muted">({{ _(MILK.REASONS[r.reason]) }})</span>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
 
   {% if other_orders %}<h3>{{ _('Products only (no milk that day)') }}</h3>
-  <ul class="plain">{% for o in other_orders %}<li data-row>#{{ o.id }} {{ o.full_name|dv }} · {{ o.address or '' }} · {% for i in o.lines %}{{ i.name|dv }} × {{ i.qty|num }}{{ ', ' if not loop.last }}{% endfor %}
+  <ul class="plain">{% for o in other_orders %}<li data-row>#{{ o.id }} {{ o.full_name|dn }} · {{ o.address|dn }} · {% for i in o.lines %}{{ i.name|dv }} × {{ i.qty|num }}{{ ', ' if not loop.last }}{% endfor %}
     {% if markable %}<form method="post" action="{{ url_for('farm_milk_order_done', oid=o.id) }}" class="inline" data-inline data-inline-done="✓ {{ _('Delivered') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ request.full_path }}"><button class="ghost sm" aria-label="{{ _('Order #{id} delivered', id=o.id) }}">✓ {{ _('Delivered') }}</button></form>{% endif %}</li>{% endfor %}</ul>{% endif %}
 </section>
 {% endblock %}

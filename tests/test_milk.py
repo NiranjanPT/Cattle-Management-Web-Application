@@ -174,15 +174,17 @@ def test_staff_mark_only_the_exceptions(fresh_db, farm, clock):
     a, sid = fresh_db, kiran_sid(fresh_db, farm)
     clock("2026-12-08 09:00")
     staff = login(a, "staff", "staff123")
-    staff.post("/milk/deliveries", {"date": "2026-12-08", f"status_{sid}": "Not delivered", f"qty_{sid}": "2"})
+    # one row at a time, as the Milk page's delivery list does (the old form that marked many at once is gone)
+    staff.post(f"/farm/milk/deliveries/{sid}", {"date": "2026-12-08", "status": "Not delivered"})
     clock("2026-12-10 09:00")
-    staff.post("/milk/deliveries", {"date": "2026-12-09", f"status_{sid}": "Delivered", f"qty_{sid}": "1.5"})
+    staff.post(f"/farm/milk/deliveries/{sid}", {"date": "2026-12-09", "qty": "1.5"})
     d8, d9 = delivery(a, sid, day(8)), delivery(a, sid, day(9))
     assert (d8["status"], d8["qty"], d8["amount"], d8["source"]) == ("Not delivered", 0, 0, "Staff")
     assert (d9["qty"], d9["amount"], d9["source"]) == (D("1.5"), D("135.00"), "Staff")
     # a future day can't be marked
-    assert staff.post("/milk/deliveries", {"date": "2026-12-11"}).status_code == 302
+    assert staff.post(f"/farm/milk/deliveries/{sid}", {"date": "2026-12-11", "qty": "2"}).status_code == 302
     assert delivery(a, sid, day(11)) is None
+    assert staff.post("/milk/deliveries", {"date": "2026-12-09"}).status_code == 405  # the old bulk form: gone
 
 
 def test_customer_sets_up_their_own_subscription(fresh_db, farm, clock):
@@ -897,3 +899,259 @@ def test_the_customers_table_has_each_balance_as_a_cell(fresh_db, farm, clock):
     clock("2027-01-13 10:00")
     page = text(login(a, "admin", "admin123").get("/farm/milk/customers"))
     assert f'data-cell="due-{farm["meera"]}">₹' in page
+
+
+# ------------------------------------------------------------------ a payment is saved once (the form's request_id)
+
+def _payments(a, uid, amount=None):
+    with a.app.app_context():
+        sql, args = "SELECT count(*) AS n FROM milk_payments WHERE customer_id=%s", [uid]
+        if amount is not None:
+            sql, args = sql + " AND amount=%s", args + [amount]
+        return a.q(sql, args, one=True)["n"]
+
+
+def _pay_form(farm, rid, amount="500", day="2027-01-13"):
+    return {"customer_id": farm["meera"], "amount": amount, "mode": "UPI", "date": day, "month": "2027-01",
+            "request_id": rid}
+
+
+def test_a_payment_form_sent_twice_saves_one_payment(fresh_db, farm, clock):
+    a = fresh_db
+    meera(a, farm)
+    clock("2027-01-13 10:00")
+    admin = login(a, "admin", "admin123")
+    page = text(admin.get(f"/admin/milk/bills/{farm['meera']}?month=2027-01"))
+    rid = re.search(r'name="request_id" value="([A-Za-z0-9_-]{16,})"', page)[1]  # drawn with the page
+    before = _payments(a, farm["meera"])
+    first = admin.post("/admin/milk/payments", _pay_form(farm, rid, "321"), headers=JSON).get_json()
+    again = admin.post("/admin/milk/payments", _pay_form(farm, rid, "321"), headers=JSON)  # a double click
+    assert first["ok"] and again.status_code == 200 and again.get_json()["ok"]
+    assert again.get_json()["message"] == "This payment was already recorded."
+    assert again.get_json()["cells"] == first["cells"]  # the balance as it really is
+    assert _payments(a, farm["meera"]) == before + 1
+    r = admin.post("/admin/milk/payments", _pay_form(farm, rid, "321"))  # a plain form sent again: the same
+    assert r.status_code == 302 and _payments(a, farm["meera"]) == before + 1
+    # each answer brings a fresh id, also "already recorded": the next real payment from that row is saved
+    fresh = again.get_json()["request_id"]
+    assert fresh not in (rid, first["request_id"])
+    assert admin.post("/admin/milk/payments", _pay_form(farm, fresh, "321"), headers=JSON).get_json()["message"] == \
+        "Payment of ₹321.00 recorded."
+    assert _payments(a, farm["meera"]) == before + 2
+    # two forms with the same details are two real payments: never refused
+    admin.post("/admin/milk/payments", _pay_form(farm, "another-form-0000001", "321"), headers=JSON)
+    assert _payments(a, farm["meera"]) == before + 3
+
+
+def test_the_same_form_with_changed_details_says_what_was_saved(fresh_db, farm, clock):
+    """The first press saved 400 but its answer was lost; the amount was then changed to 450 and pressed again."""
+    a = fresh_db
+    meera(a, farm)
+    clock("2027-01-13 10:00")
+    admin = login(a, "admin", "admin123")
+    rid = "lost-answer-0000000001"
+    admin.post("/admin/milk/payments", _pay_form(farm, rid, "400"), headers=JSON)
+    n = _payments(a, farm["meera"])
+    r = admin.post("/admin/milk/payments", _pay_form(farm, rid, "450"), headers=JSON)
+    body = r.get_json()
+    assert r.status_code == 409 and not body["ok"] and _payments(a, farm["meera"]) == n
+    assert body["message"] == ("A payment of ₹400.00 on 13 Jan 2027 was already saved from this form. The new values"
+                               " were not saved: check the bill, then record it again if it is a new payment.")
+    assert body["request_id"] != rid and _payments(a, farm["meera"], 450) == 0
+    admin.get("/lang/mr")
+    body = admin.post("/admin/milk/payments", _pay_form(farm, rid, "450"), headers=JSON).get_json()
+    assert "या फॉर्ममधून" in body["message"] and "₹400.00" in body["message"] and "नवीन माहिती जतन झाली नाही" in body["message"]
+    admin.get("/lang/en")
+    assert admin.post("/admin/milk/payments", _pay_form(farm, body["request_id"], "450"), headers=JSON
+                      ).get_json()["ok"]  # with the fresh id it is a new payment
+    assert _payments(a, farm["meera"], 450) == 1
+
+
+def test_a_payment_refused_for_a_mistake_is_saved_once_when_corrected(fresh_db, farm, clock):
+    a = fresh_db
+    meera(a, farm)
+    clock("2027-01-13 10:00")
+    admin = login(a, "admin", "admin123")
+    rid = "mistake-then-fixed-01"
+    n = _payments(a, farm["meera"])
+    r = admin.post("/admin/milk/payments", _pay_form(farm, rid, "0"), headers=JSON)
+    assert r.status_code == 400 and _payments(a, farm["meera"]) == n and r.get_json()["request_id"]
+    assert admin.post("/admin/milk/payments", _pay_form(farm, rid, "275"), headers=JSON).get_json()["message"] == \
+        "Payment of ₹275.00 recorded."
+    again = admin.post("/admin/milk/payments", _pay_form(farm, rid, "275"), headers=JSON).get_json()
+    assert again["message"] == "This payment was already recorded." and _payments(a, farm["meera"]) == n + 1
+
+
+def test_two_presses_at_the_same_moment_save_one_payment(fresh_db, farm, clock):
+    import threading
+    a = fresh_db
+    meera(a, farm)
+    clock("2027-01-13 10:00")
+    one, two = login(a, "admin", "admin123"), login(a, "admin", "admin123")
+    rid, answers, gate = "same-moment-000000001", [], threading.Barrier(2)
+
+    def press(b):
+        gate.wait()
+        answers.append(b.post("/admin/milk/payments", _pay_form(farm, rid, "333"), headers=JSON).get_json())
+    threads = [threading.Thread(target=press, args=(b,)) for b in (one, two)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert _payments(a, farm["meera"], 333) == 1  # the unique index lets one through
+    assert sorted(x["message"] for x in answers) == ["Payment of ₹333.00 recorded.", "This payment was already recorded."]
+
+
+def test_a_retry_after_a_busy_page_saves_nothing_more(fresh_db, farm, clock, monkeypatch):
+    """The payment was saved, then the page failed (the connection lost while the balance was read): the user saw
+    'could not confirm' and pressed again. Still one payment."""
+    a = fresh_db
+    meera(a, farm)
+    clock("2027-01-13 10:00")
+    admin = login(a, "admin", "admin123")
+    rid = "busy-then-retry-00001"
+    real = a._bill_summary
+
+    def lost(*args, **kw):
+        raise a.psycopg.OperationalError("server closed the connection unexpectedly")
+    monkeypatch.setattr(a, "_bill_summary", lost)
+    r = admin.post("/admin/milk/payments", _pay_form(farm, rid, "444"), headers=JSON)
+    assert r.status_code == 503 and r.get_json()["message"] == \
+        "We could not confirm that this was saved. Please check before trying again."
+    monkeypatch.setattr(a, "_bill_summary", real)
+    again = admin.post("/admin/milk/payments", _pay_form(farm, rid, "444"), headers=JSON).get_json()
+    assert again["ok"] and again["message"] == "This payment was already recorded."
+    assert _payments(a, farm["meera"], 444) == 1
+
+
+def test_the_delivery_list_shows_the_pincode_once(fresh_db, farm, clock):
+    """M-05: an address made at sign-up already ends with the pincode; it was shown a second time beside it."""
+    a = fresh_db
+    meera(a, farm)
+    sid = meera_sid(a, farm)
+    clock("2027-01-12 10:00")
+    admin = login(a, "admin", "admin123")
+
+    def area():
+        page = text(admin.get("/farm/milk"))
+        return re.search(r'<td class="where">(.*?)</td>', page, re.S)[1]
+    with a.app.app_context():
+        old = a.q("SELECT address FROM milk_subscriptions WHERE id=%s", (sid,), one=True)["address"]
+        a.ex("UPDATE milk_subscriptions SET address='Rajwada, Sangli - 416416' WHERE id=%s", (sid,))
+    try:
+        assert area().count("416416") == 1
+        with a.app.app_context():
+            a.ex("UPDATE milk_subscriptions SET address='Rajwada' WHERE id=%s", (sid,))
+        assert area().count("416416") == 1 and "Rajwada" in area()  # no pincode in the address: shown beside it
+    finally:
+        with a.app.app_context():
+            a.ex("UPDATE milk_subscriptions SET address=%s WHERE id=%s", (old, sid))
+
+
+# ------------------------------------------------------------------ the cutoff for tomorrow: a Milk Settings value
+
+@pytest.fixture
+def cut_customer(fresh_db, farm):
+    """A customer with 1 L of cow milk every day from 1 Jan 2027, for the cutoff tests (their own rows only)."""
+    a = fresh_db
+    with a.app.app_context():
+        if not a.q("SELECT 1 FROM users WHERE username='cutoff1'"):
+            uid = a.ex("INSERT INTO users (username, password_hash, full_name, role, address, city, pincode) VALUES"
+                       " ('cutoff1', %s, 'Cut Off', 'customer', 'Lane 1', 'Sangli', '416416')",
+                       (generate_password_hash("cutoff123"),))
+            sid = a.ex("INSERT INTO milk_subscriptions (customer_id, product_id, address, start_date) VALUES"
+                       " (%s, %s, 'Lane 1', '2027-01-01')", (uid, farm["cow"]))
+            a.ex("INSERT INTO milk_subscription_terms (subscription_id, effective_from, qty, frequency, anchor) VALUES"
+                 " (%s, '2027-01-01', 1, 'daily', '2027-01-01')", (sid,))
+        sid = a.q("SELECT s.id FROM milk_subscriptions s JOIN users u ON u.id=s.customer_id WHERE u.username='cutoff1'",
+                  one=True)["id"]
+        a.ex("DELETE FROM milk_day_requests WHERE subscription_id=%s", (sid,))
+        a.ex("DELETE FROM milk_pauses WHERE subscription_id=%s", (sid,))
+    return sid
+
+
+def _set_cutoff(a, value):
+    admin = login(a, "admin", "admin123")
+    r = admin.post("/farm/milk/settings", {"cutoff": value})
+    assert r.status_code == 302, value
+    return admin
+
+
+def _tomorrow_open(a, sid, b, now_day, tomorrow):
+    """Whether the customer may change tomorrow: the calendar says so, and the server agrees (a row is written)."""
+    month = tomorrow.strftime("%Y-%m")
+    days = {d["date"]: d for d in b.get(f"/milk/{sid}/month.json?month={month}").get_json()["days"]}
+    editable = days[tomorrow.isoformat()]["editable"]
+    b.post(f"/milk/{sid}/day", {"date": tomorrow.isoformat(), "qty": "2", "action": "set"})
+    changed = one(a, "SELECT count(*) AS n FROM milk_day_requests WHERE subscription_id=%s AND date=%s",
+                  (sid, tomorrow))["n"] > 0
+    b.post(f"/milk/{sid}/pause", {"from_date": tomorrow.isoformat(), "to_date": tomorrow.isoformat()})
+    paused = one(a, "SELECT count(*) AS n FROM milk_pauses WHERE subscription_id=%s AND from_date=%s",
+                 (sid, tomorrow))["n"] > 0
+    with a.app.app_context():
+        a.ex("DELETE FROM milk_day_requests WHERE subscription_id=%s", (sid,))
+        a.ex("DELETE FROM milk_pauses WHERE subscription_id=%s", (sid,))
+    assert editable == changed == paused, (now_day, editable, changed, paused)  # the page and the server agree
+    return editable
+
+
+@pytest.mark.parametrize("cutoff, before, at, after", [("20:30", "20:29", "20:30", "20:31"),
+                                                       ("18:00", "17:59", "18:00", "18:01")])
+def test_tomorrow_can_be_changed_until_the_cutoff_set_on_milk_settings(fresh_db, farm, clock, cut_customer, cutoff,
+                                                                        before, at, after):
+    a, sid = fresh_db, cut_customer
+    clock("2027-01-14 10:00")
+    _set_cutoff(a, cutoff)
+    b = login(a, "cutoff1", "cutoff123")
+    tomorrow = date(2027, 1, 15)
+    results = {}
+    for when in (before, at, after):
+        clock(f"2027-01-14 {when}")
+        results[when] = _tomorrow_open(a, sid, b, when, tomorrow)
+    assert results == {before: True, at: False, after: False}  # open only before the cutoff
+    clock(f"2027-01-14 {after}")
+    day = date(2027, 1, 16)  # the day after tomorrow: open at any hour
+    assert b.post(f"/milk/{sid}/day", {"date": day.isoformat(), "qty": "2", "action": "set"}).status_code == 302
+    assert one(a, "SELECT count(*) AS n FROM milk_day_requests WHERE subscription_id=%s AND date=%s",
+               (sid, day))["n"] == 1
+    _set_cutoff(a, "20:30")
+
+
+@pytest.mark.parametrize("cutoff", ["20:30", "18:00"])
+def test_around_midnight_the_new_tomorrow_opens(fresh_db, farm, clock, cut_customer, cutoff):
+    a, sid = fresh_db, cut_customer
+    clock("2027-01-14 10:00")
+    _set_cutoff(a, cutoff)
+    b = login(a, "cutoff1", "cutoff123")
+    clock("2027-01-14 23:59")
+    assert _tomorrow_open(a, sid, b, "23:59", date(2027, 1, 15)) is False  # still after the cutoff
+    for when in ("00:00", "00:01"):
+        clock(f"2027-01-15 {when}")
+        assert _tomorrow_open(a, sid, b, when, date(2027, 1, 16)) is True  # a new day: its tomorrow is open
+        days = {d["date"]: d for d in b.get(f"/milk/{sid}/month.json?month=2027-01").get_json()["days"]}
+        assert days["2027-01-15"]["editable"] is False  # the old tomorrow is today now
+        assert days["2027-01-15"]["locked"] == "Today's milk is already on its way."
+    _set_cutoff(a, "20:30")
+
+
+def test_the_cutoff_setting_changes_the_texts_and_refuses_a_bad_time(fresh_db, farm, clock, cut_customer):
+    a, sid = fresh_db, cut_customer
+    clock("2027-01-14 19:00")
+    admin = _set_cutoff(a, "18:00")
+    settings = text(admin.get("/farm/milk/settings"))
+    assert 'name="cutoff" value="18:00"' in settings and "Now: 6:00 PM." in settings
+    b = login(a, "cutoff1", "cutoff123")
+    assert "tomorrow until 6:00 PM." in text(b.get(f"/milk?sub={sid}"))
+    days = {d["date"]: d for d in b.get(f"/milk/{sid}/month.json?month=2027-01").get_json()["days"]}
+    assert days["2027-01-15"]["locked"] == "Changes for tomorrow closed at 6:00 PM."
+    b.get("/lang/mr")
+    assert "उद्याचे बदल सायंकाळी 6:00 ला बंद झाले." in b.get(f"/milk/{sid}/month.json?month=2027-01").get_json()[
+        "days"][14]["locked"]
+    b.get("/lang/en")
+    for bad in ("11:55", "23:35", "18:03", "six", ""):
+        r = admin.post("/farm/milk/settings", {"cutoff": bad})
+        page = text(r)
+        assert r.status_code == 200 and 'id="err-cutoff" role="alert">Choose a time from 12:00 noon to 11:30 PM' in page
+        assert one(a, "SELECT value FROM settings WHERE key='milk_cutoff'", ())["value"] == "18:00"  # not saved
+    assert login(a, "staff", "staff123").post("/farm/milk/settings", {"cutoff": "19:00"}).status_code == 403
+    _set_cutoff(a, "20:30")

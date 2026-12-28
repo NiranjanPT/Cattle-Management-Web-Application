@@ -16,7 +16,7 @@
     {% if t.status == 'Rework' and t.remark %}<div class="remark small">✎ {{ _('Remark') }}: {{ t.remark|dv }}</div>
     {% elif t.notes %}<div class="muted small">{{ t.notes|dv }}</div>{% endif %}</td>
   <td>{{ _('Whole herd') if t.all_animals else (t.tags or '—') }}</td>
-  {% if admin %}<td>{{ t.assignee|dv or '—' }}</td>{% endif %}
+  {% if admin %}<td>{{ t.assignee|dn or '—' }}</td>{% endif %}
   <td><span class="badge {{ TASKFLOW.STATUS_BADGES[t.status] }}">{{ _(TASKFLOW.STATUS_LABELS[t.status]) }}</span></td>
   <td class="acts no-print">
     {% if TASKFLOW.can_submit(t, user) %}

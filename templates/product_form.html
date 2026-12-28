@@ -2,7 +2,7 @@
 {% import "_fields.html" as fx with context %}
 {% block content %}
 <h1>{{ _('Edit {name}', name=p.name|dv) if p else _('Add product') }}</h1>
-<div class="card"><form method="post" class="stack">
+<div class="card"><form method="post" class="stack" data-once>
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   <label>{{ _('Name') }} * <input name="name" value="{{ fx.val('name') }}" required{{ fx.inv('name') }}>{{ fx.err('name') }}</label>
   <label>{{ _('Category') }} <select name="category"{{ fx.inv('category') }}>{% for c in cats %}<option value="{{ c }}" {{ 'selected' if form.get('category') == c }}>{{ _(c) }}</option>{% endfor %}</select>{{ fx.err('category') }}</label>

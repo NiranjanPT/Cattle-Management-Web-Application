@@ -387,10 +387,92 @@ def test_big_herd_totals_show_on_the_dashboard_and_record_pages(fresh_db, herd):
     assert f"Showing 1–25 of {total:,}" in page and page.count("/edit") == 25  # 25 a page
     last = -(-total // 25)
     assert f"Showing {(last - 1) * 25 + 1}–{total} of {total:,}" in text(b.get(f"/records/milk?page={last}"))
-    assert f"{count(a, 'health_records')} records" in text(b.get("/records/health"))  # all shown: just the count
+    n = count(a, "health_records")
+    assert f"{n:,} record{'' if n == 1 else 's'}" in text(b.get("/records/health"))  # all shown: just the count
     dash = text(b.get("/dashboard"))
     with a.app.app_context():
         day = a.q("SELECT SUM(litres) AS l FROM milk_records WHERE date=CURRENT_DATE", one=True)["l"]
     assert day > 100 and f'<span class="v">{a.num(day)} L</span>' in dash  # the Milk today tile
     # whole litres over the bar once a day passes 100, so the labels fit; the exact figure in its tooltip
     assert f': {a.num(day)} L"><span class="val">{round(day)}</span>' in dash
+
+
+def test_an_import_cut_by_the_time_limit_saves_nothing(fresh_db, herd, monkeypatch):
+    """The import is one transaction: cut in the middle, the database rolls all of it back."""
+    import time
+    a = fresh_db
+    monkeypatch.setattr(a.import_confirm.__wrapped__, "db_limits", (1.0, 10.0))  # the route's own 60 s, shortened
+    b = login(a, "staff", "staff123")
+    T = farm_today()
+    rows = [["Tag number", "Date", "Session", "Litres"]] + [["GIR-1", str(T - timedelta(days=900 + i)), "Morning", "4"]
+                                                            for i in range(6)]
+    page = text(upload(b, "milk", "slow.csv", csv_file(rows)))
+    before = count(a, "milk_records")
+    with a.app.app_context():
+        a.get_db().execute("CREATE OR REPLACE FUNCTION test_slow() RETURNS trigger AS $$ BEGIN PERFORM pg_sleep(0.4);"
+                           " RETURN NEW; END $$ LANGUAGE plpgsql")
+        a.get_db().execute("CREATE TRIGGER test_slow BEFORE INSERT ON milk_records FOR EACH ROW"
+                           " EXECUTE FUNCTION test_slow()")
+    try:
+        r = confirm(b, page)
+        assert r.status_code == 503
+        assert "We could not confirm that this was saved. Please check before trying again." in text(r)
+        time.sleep(3)  # whatever the database was still doing is over
+        assert count(a, "milk_records") == before  # 6 rows × 0.4 s: cut after 1 s, none of them kept
+    finally:
+        with a.app.app_context():
+            a.get_db().execute("DROP TRIGGER IF EXISTS test_slow ON milk_records")
+            a.get_db().execute("DROP FUNCTION IF EXISTS test_slow()")
+
+
+GENETICS_HEADINGS = ["Breed purity", "Cross %", "A2 status", "A2 test date", "A2 test lab",
+                     "INAPH / Pashu Aadhaar no.", "Registration no."]
+
+
+def test_genetics_go_out_in_the_export_and_template_and_come_back_in_the_import(fresh_db, herd):
+    """X-01: the register's export, its template and the import have the seven Genetics columns."""
+    a = fresh_db
+    b = login(a, "staff", "staff123")
+    with a.app.app_context():
+        a.ex("UPDATE cattle SET breed_purity='Cross', cross_percent=62.5, a2_status='A2A2', a2_test_date=%s,"
+             " a2_test_lab='NDDB Anand', inaph_id='123456789012', registration_no='REG-7' WHERE id=%s",
+             (farm_today() - timedelta(days=30), herd["cow"]))
+    ws = open_xlsx(b.get("/cattle/export.xlsx")).active
+    head = [c.value for c in ws[1]]
+    assert head[-7:] == GENETICS_HEADINGS
+    gir = next(row for row in ws.iter_rows(min_row=2, values_only=True) if row[0] == "GIR-1")
+    assert list(gir[-7:])[:3] == ["Cross", 62.5, "A2A2"] and list(gir[-3:]) == ["NDDB Anand", "123456789012", "REG-7"]
+    template = open_xlsx(b.get("/import/template/cattle.xlsx")).active
+    assert [c.value for c in template[1]][-7:] == GENETICS_HEADINGS
+    rows = [["Tag number", "Sex", *GENETICS_HEADINGS],
+            ["GEN-1", "Female", "Cross", "50", "A1A2", str(farm_today() - timedelta(days=10)), "Lab X", "1234 5678 9012",
+             "R-1"],
+            ["GEN-2", "Female", "", "", "", "", "", "", ""],  # nothing recorded: stays blank (not "Pure")
+            ["GEN-3", "Female", "Pure", "", "A2A2", "", "", "12345", ""],  # INAPH must be 12 digits
+            ["GEN-4", "Female", "Cross", "150", "", "", "", "", ""]]  # cross % 0 to 100
+    page = text(upload(b, "cattle", "genetics.csv", csv_file(rows)))
+    assert "The INAPH / Pashu Aadhaar number must be 12 digits." in page and "Cross % must be a number from 0 to 100." in page
+    r = confirm(b, page)
+    assert r.status_code == 200
+    with a.app.app_context():
+        got = {x["tag_no"]: x for x in a.q("SELECT * FROM cattle WHERE tag_no LIKE 'GEN-%%'")}
+    assert set(got) == {"GEN-1", "GEN-2"}
+    g1, g2 = got["GEN-1"], got["GEN-2"]
+    assert (g1["breed_purity"], g1["cross_percent"], g1["a2_status"], g1["inaph_id"], g1["registration_no"]) == (
+        "Cross", Decimal("50.00"), "A1A2", "123456789012", "R-1")
+    assert (g2["breed_purity"], g2["a2_status"], g2["inaph_id"]) == (None, None, None)
+
+
+def test_a_cattle_file_made_before_the_genetics_columns_still_imports(fresh_db, herd):
+    a = fresh_db
+    b = login(a, "staff", "staff123")
+    with a.app.app_context():
+        before = a.q("SELECT * FROM cattle ORDER BY id")
+    rows = [["Tag number", "Name", "Type", "Sex", "Date of birth"], ["OLD-1", "Juni", "Cow", "Female", "2023-01-05"]]
+    r = confirm(b, text(upload(b, "cattle", "old-format.csv", csv_file(rows))))
+    assert r.status_code == 200
+    with a.app.app_context():
+        new = a.q("SELECT * FROM cattle WHERE tag_no='OLD-1'", one=True)
+        after = a.q("SELECT * FROM cattle WHERE tag_no <> 'OLD-1' ORDER BY id")
+    assert new["name"] == "Juni" and new["breed_purity"] is None and new["a2_status"] is None
+    assert after == before  # the animals already there are untouched

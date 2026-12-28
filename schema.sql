@@ -347,3 +347,9 @@ CREATE UNIQUE INDEX milk_records_one_per_session ON milk_records (cattle_id, dat
 ALTER TABLE text_translations ADD COLUMN manual BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE text_translations ADD COLUMN updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE text_translations ADD COLUMN updated_at TIMESTAMPTZ;
+
+-- Migration 0012: a payment is saved once. Each payment form carries a one-time request id; the same form sent
+-- twice (double click, retry, Back and send again) saves one payment. Nullable: older rows and code that doesn't
+-- name the column are unaffected (a unique index allows any number of NULLs).
+ALTER TABLE milk_payments ADD COLUMN request_id TEXT;
+CREATE UNIQUE INDEX milk_payments_one_per_request ON milk_payments (request_id);

@@ -98,7 +98,7 @@
     <div class="nak-dash-side">
       <p class="nak-dash-big">{{ _('Animals in {n} of 27 nakshatras.', n=nk_with) }}</p>
       <p class="muted">{{ _('Choose a nakshatra to open the register filtered to it.') }}</p>
-      {% if nk_missing %}<p><a href="{{ url_for('cattle_list', nakshatra='none') }}">{{ _('{n} active animals without a nakshatra', n=nk_missing) }} →</a></p>{% endif %}
+      {% if nk_missing %}<p><a href="{{ url_for('cattle_list', nakshatra='none') }}">{{ plural(nk_missing, '{n} active animal without a nakshatra', '{n} active animals without a nakshatra') }} →</a></p>{% endif %}
       <p><a href="{{ url_for('site_nakshatra') }}">🌐 {{ _('See it on the website') }}</a></p>
     </div>
   </div>

@@ -26,7 +26,7 @@
 <thead><tr><th>{{ _('Order') }}</th><th>{{ _('Date') }}</th>{% if manage %}<th>{{ _('Customer') }}</th><th>{{ _('City') }}</th>{% endif %}<th class="n">{{ _('Total') }}</th><th>{{ _('Status') }}</th><th>{{ _('Expected delivery') }}</th>{% if manage %}<th><span class="sr-only">{{ _('Actions') }}</span></th>{% endif %}</tr></thead>
 <tbody>
 {% for o in rows %}<tr><td><a href="{{ url_for('order_detail', oid=o.id) }}">#{{ o.id }}</a></td><td>{{ o.created_at|dt }}</td>
-{% if manage %}<td>{{ o.full_name|dv }}</td><td>{{ o.city|dv if o.city }}{% if o.pincode %} <span class="muted small">{{ o.pincode }}</span>{% endif %}</td>{% endif %}<td class="n">{{ o.total|money }}</td>
+{% if manage %}<td>{{ o.full_name|dn }}</td><td>{{ o.city|dn if o.city }}{% if o.pincode %} <span class="muted small">{{ o.pincode }}</span>{% endif %}</td>{% endif %}<td class="n">{{ o.total|money }}</td>
 {# staff: one form per row, whose fields sit in their own columns (form="order-N"); Save shows once the row is changed #}
 {% if manage %}<td><select form="order-{{ o.id }}" name="status" aria-label="{{ _('Status of order #{n}', n=o.id) }}" data-delivery="delivery-{{ o.id }}" data-status="{{ o.status }}">{% for st in statuses %}<option value="{{ st }}" {{ 'selected' if o.status == st }}>{{ _(st) }}</option>{% endfor %}</select></td>
 <td>{% include "_order_date.html" %}<span class="delivery-none muted" aria-hidden="true">—</span></td>

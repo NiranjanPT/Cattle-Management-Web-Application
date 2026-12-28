@@ -2,7 +2,7 @@
 {% set tab_names = {'health': 'Health', 'vaccinations': 'Vaccinations', 'feeding': 'Feeding', 'breeding': 'Breeding', 'milk': 'Milk'} %}
 {% block content %}
 <div class="row spread page-head">
-  <h1>{{ c.tag_no }}{% if c.name %} · {{ c.name|dv }}{% endif %} <span class="badge {{ 'ok' if c.status == 'Active' else 'bad' }}">{{ _(c.status) }}</span></h1>
+  <h1>{{ c.tag_no }}{% if c.name %} · {{ c.name|dn }}{% endif %} <span class="badge {{ 'ok' if c.status == 'Active' else 'bad' }}">{{ _(c.status) }}</span></h1>
   <div class="row no-print">
     <a class="btn ghost" href="{{ url_for('cattle_form', cid=c.id) }}">{{ _('Edit') }}</a>
     <button class="ghost" onclick="window.print()">{{ _('Print') }}</button>
@@ -27,11 +27,11 @@
   <dl class="facts">
     <dt>{{ _('Type') }}</dt><dd>{{ _(c.species) }}, {{ _(c.sex) }}</dd>
     <dt>{{ _('Breed') }}</dt><dd>{{ c.breed|dv or '—' }}</dd>
-    <dt>{{ _('Born') }}</dt><dd>{{ c.dob or '—' }} {% if c.dob %}<span class="muted">({{ age_text(c.dob) }})</span>{% endif %}</dd>
+    <dt>{{ _('Born') }}</dt><dd>{{ c.dob|fdate if c.dob else '—' }} {% if c.dob %}<span class="muted">({{ age_text(c.dob) }})</span>{% endif %}</dd>
     <dt>{{ _('Nakshatra') }}</dt><dd>{% if c.nakshatra %}<a href="{{ url_for('cattle_list', nakshatra=c.nakshatra) }}" title="{{ _('All active animals of this nakshatra') }}">{{ nakshatra_name(c.nakshatra, lang) }}</a>{% else %}—{% endif %}</dd>
     <dt>{{ _('Colour') }}</dt><dd>{{ c.color|dv or '—' }}</dd>
     <dt>{{ _('Weight') }}</dt><dd>{{ (c.weight_kg|num ~ ' kg') if c.weight_kg else '—' }}</dd>
-    <dt>{{ _('Source') }}</dt><dd>{{ _(c.source) if c.source else '—' }}{% if c.purchase_date %}, {{ c.purchase_date }}{% endif %}{% if c.purchase_price %}, {{ c.purchase_price|money }}{% endif %}</dd>
+    <dt>{{ _('Source') }}</dt><dd>{{ _(c.source) if c.source else '—' }}{% if c.purchase_date %}, {{ c.purchase_date|fdate }}{% endif %}{% if c.purchase_price %}, {{ c.purchase_price|money }}{% endif %}</dd>
     <dt>{{ _('Mother') }}</dt><dd>{% if c.dam_id %}<a href="{{ url_for('cattle_profile', cid=c.dam_id) }}">{{ c.dam_tag }} {{ c.dam_name|dv }}</a>{% else %}—{% endif %}</dd>
     <dt>{{ _('Father') }}</dt><dd>{{ c.sire|dv or '—' }}</dd>
     <dt>{{ _('Calves') }}</dt><dd>{% for k in calves %}<a href="{{ url_for('cattle_profile', cid=k.id) }}">{{ k.tag_no }}</a>{{ ', ' if not loop.last }}{% else %}—{% endfor %}</dd>
@@ -41,7 +41,7 @@
       {% elif s.status == 'Calved' %}{{ s.since|fdate }}
       {% elif s.status == 'Pregnant' %}{% if s.dry %}· {{ _(s.dry) }}{% endif %}{% endif %}</dd>
     {% if s.status == 'Pregnant' and s.calving %}<dt>{{ _('Expected calving') }}</dt><dd><b>{{ s.calving|fdate }}</b>
-      <span class="muted">({{ _('{n} days to go', n=s.days_to_go) if s.days_to_go >= 0 else _('{n} days past', n=-s.days_to_go) }})</span></dd>{% endif %}
+      <span class="muted">({{ plural(s.days_to_go, '{n} day to go', '{n} days to go') if s.days_to_go >= 0 else plural(-s.days_to_go, '{n} day past', '{n} days past') }})</span></dd>{% endif %}
     {% endif %}
     {% if c.sex == 'Female' %}<dt>{{ _('Milk, 30 days') }}</dt><dd>{{ _('{litres} L over {days} days', litres=milk30.t|num, days=milk30.d) }}{% if milk30.d %} ({{ (milk30.t / milk30.d)|num }} {{ _('L/day') }}){% endif %}</dd>{% endif %}
   </dl>
@@ -83,7 +83,7 @@
   {% set rows = data[kind] %}
   {% if rows %}<div class="table-wrap"><table>
     <thead><tr>{% for f in cfg.fields if f[0] in cfg.list %}<th class="{{ 'n' if f[2] == 'number' }}">{{ _(f[1]|replace(' (blank = auto)', '')) }}</th>{% endfor %}</tr></thead>
-    <tbody>{% for r in rows %}<tr>{% for f in cfg.fields if f[0] in cfg.list %}<td class="{{ 'n' if f[2] == 'number' }}{{ ' nw' if f[2] == 'date' }}">{% if f[2] == 'number' %}{{ r[f[0]]|num }}{% elif r[f[0]] is not none %}{{ r[f[0]]|dv }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    <tbody>{% for r in rows %}<tr>{% for f in cfg.fields if f[0] in cfg.list %}<td class="{{ 'n' if f[2] == 'number' }}{{ ' nw' if f[2] == 'date' }}">{% if f[2] == 'number' %}{{ r[f[0]]|num }}{% elif f[2] == 'date' and r[f[0]] %}{{ r[f[0]]|fdate }}{% elif r[f[0]] is not none %}{{ r[f[0]]|dv }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
   {% if rows|length == 10 %}<p class="small muted">{{ _('The latest 10.') }} <a href="{{ url_for('records', kind=kind, cattle_id=c.id) }}">{{ _('View all') }}</a></p>{% endif %}
   {% else %}<p class="muted small">{{ _('No records yet.') }}</p>{% endif %}

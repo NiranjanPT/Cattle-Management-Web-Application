@@ -63,7 +63,7 @@ def test_saving_it_ends_the_due_everywhere(fresh_db, herd):
     coming = re.search(r'id="upcoming-title".*?</section>', dash, re.S).group(0)
     assert "GIR-V" not in coming
     listing = page(b, "/records/vaccinations")
-    assert f"given={herd['due']}" not in listing and f'✓ {T - timedelta(days=1)}' in listing  # the old due, done
+    assert f"given={herd['due']}" not in listing and f'✓ {T - timedelta(days=1):%d %b %Y}' in listing  # the old due, done
     assert f"Vaccine due: GIR-V" not in page(b, "/calendar")
     # the old link (a second click, an old page) now gives a plain form, not a second copy of the due
     again = page(b, f"/records/vaccinations/new?given={herd['due']}")

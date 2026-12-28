@@ -17,9 +17,9 @@
 </nav>
 
 <div class="card bill-head">
-  <dl class="facts"><dt>{{ _('Customer') }}</dt><dd>{{ customer.full_name|dv }}</dd>
+  <dl class="facts"><dt>{{ _('Customer') }}</dt><dd>{{ customer.full_name|dn }}</dd>
     {% if customer.phone %}<dt>{{ _('Phone') }}</dt><dd>{{ customer.phone }}</dd>{% endif %}
-    {% if customer.address %}<dt>{{ _('Address') }}</dt><dd>{{ customer.address }}{% if customer.city %}, {{ customer.city|dv }}{% endif %} {{ customer.pincode or '' }}</dd>{% endif %}
+    {% if customer.address %}<dt>{{ _('Address') }}</dt><dd>{{ customer.address|dn }}{% if customer.city %}, {{ customer.city|dn }}{% endif %} {{ customer.pincode or '' }}</dd>{% endif %}
     <dt>{{ _('Period') }}</dt><dd>{{ first|fdate('%d %b %Y') }} – {{ last|fdate('%d %b %Y') }}</dd></dl>
   {% set t = bill.totals %}
   <table class="bill-totals">
@@ -68,8 +68,8 @@
       {% if admin %}<td class="acts no-print"><form method="post" action="{{ url_for('milk_payment_delete', pid=p.id, back=request.full_path) }}" data-confirm="{{ _('Remove the payment of {amount} on {date}? The balance due goes up by {amount}.', amount=p.amount|money, date=p.date|fdate('%d %b %Y')) }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="danger sm" aria-label="{{ _('Remove payment') }} {{ p.amount|money }}">{{ _('Remove') }}</button></form></td>{% endif %}</tr>{% endfor %}
   </table>{% else %}<p class="muted">{{ _('No payments recorded this month.') }}</p>{% endif %}
   {% if admin %}
-  <form method="post" action="{{ url_for('milk_payment_add', back=request.full_path) }}" class="stack no-print">
-    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="customer_id" value="{{ customer.id }}">
+  <form method="post" action="{{ url_for('milk_payment_add', back=request.full_path) }}" class="stack no-print" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="request_id" value="{{ new_request_id() }}"><input type="hidden" name="customer_id" value="{{ customer.id }}">
     <label>{{ _('Date received') }} <input type="date" name="date" value="{{ today }}" max="{{ today }}" required></label>
     <label>{{ _('Amount (₹)') }} <input type="number" name="amount" min="0.01" step="0.01" inputmode="decimal" required></label>
     <label>{{ _('Mode') }} <select name="mode">{% for md in pay_modes %}<option value="{{ md }}">{{ _(md) }}</option>{% endfor %}</select></label>

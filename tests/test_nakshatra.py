@@ -116,7 +116,7 @@ def test_dashboard_wheel_links_to_the_register(fresh_db, herd):
     assert re.search(r'class="nak-seg has"[^>]*aria-label="Mula', html)
     assert re.search(r'class="nak-seg"[^>]*aria-label="Ashwini', html)  # empty: not highlighted
     assert "Animals in 2 of 27 nakshatras." in html
-    assert 'href="/cattle?nakshatra=none"' in html and "1 active animals without a nakshatra" in html
+    assert 'href="/cattle?nakshatra=none"' in html and "1 active animal without a nakshatra" in html  # one: singular
 
 
 def test_register_filter_by_nakshatra(fresh_db, herd):
@@ -291,3 +291,29 @@ def test_marathi(fresh_db, herd):
     admin.get("/lang/mr")
     html = text(admin.get("/cattle"))
     assert re.search(r'<option value="rohini"\s*>रोहिणी</option>', html)  # the filter's names in Marathi
+
+
+def test_a_buffalo_is_counted_and_named_as_a_buffalo(fresh_db, herd):
+    """V-07: Kali, a Murrah buffalo, was shown as "Cow" and counted in "2 cows"."""
+    a = fresh_db
+    with a.app.app_context():
+        kali = a.ex("INSERT INTO cattle (tag_no, name, species, breed, sex, status, nakshatra) VALUES"
+                    " ('KRT-B1', 'Kali', 'Buffalo', 'Murrah', 'Female', 'Active', 'krittika')")
+        a.ex("INSERT INTO cattle (tag_no, name, species, breed, sex, status, nakshatra) VALUES"
+             " ('KRT-C1', 'Ganga', 'Cow', 'Gir', 'Female', 'Active', 'krittika')")
+        assert a.nakshatra_counts()["krittika"] == {"Buffalo": 1, "Female": 1}
+    try:
+        tr = lambda s, **kw: s.format(**kw)  # noqa: E731
+        assert nak.counts_text(1, 1, tr, 2) == "1 cow · 2 buffaloes · 1 bull"
+        assert nak.counts_text(0, 0, tr, 1) == "1 buffalo"
+        page = text(Browser(a.app.test_client()).get("/nakshatra/krittika"))
+        assert "1 cow · 1 buffalo" in page
+        kali_li = re.search(r"<li>(?:(?!</li>).)*Kali(?:(?!</li>).)*</li>", page, re.S)[0]
+        assert "Buffalo</span>" in kali_li and "Cow</span>" not in kali_li and "🐃" in kali_li
+        b = Browser(a.app.test_client())
+        b.get("/lang/mr")
+        page = text(b.get("/nakshatra/krittika"))
+        assert "1 गाय · 1 म्हैस" in page and "म्हैस</span>" in page
+    finally:
+        with a.app.app_context():
+            a.ex("DELETE FROM cattle WHERE tag_no IN ('KRT-B1', 'KRT-C1')")

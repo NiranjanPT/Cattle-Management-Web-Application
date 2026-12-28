@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ _('Edit task') if t else _('New task') }}{% endblock %}
 {% block content %}
 <h1>{{ _('Edit task') if t else _('New task') }}</h1>
-<div class="card"><form method="post" class="stack">
+<div class="card"><form method="post" class="stack" data-once>
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   <input type="hidden" name="back" value="{{ back }}">
   <label>{{ _('What') }} *
@@ -17,11 +17,11 @@
     <select name="repeat">{% for k, label in REPEATS.items() %}<option value="{{ k }}" {{ 'selected' if t and t.repeat == k }}>{{ _(label) }}</option>{% endfor %}</select></label>
   <label>{{ _('Assigned to') }}
     <select name="assigned_to"><option value="">{{ _('Nobody yet (To assign)') }}</option>
-    {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if t and t.assigned_to == s.id }}>{{ s.full_name|dv }}</option>{% endfor %}</select></label>
+    {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if t and t.assigned_to == s.id }}>{{ s.full_name|dn }}</option>{% endfor %}</select></label>
   <label class="full"><input type="checkbox" name="all_animals" id="all_animals" value="1" {{ 'checked' if t and t.all_animals }}> {{ _('Whole herd (all active animals)') }}</label>
   <label class="full" id="pick">{{ _('Animals') }} <span class="muted small">{{ _('(hold Ctrl or ⌘ to pick several; none = not about particular animals)') }}</span>
     <select name="cattle_id" multiple size="6">
-    {% for a in animals %}<option value="{{ a.id }}" {{ 'selected' if (t and a.id in t.cattle_ids) or (not t and pre_cattle == a.id) }}>{{ a.tag_no }} {{ a.name|dv }}</option>{% endfor %}
+    {% for a in animals %}<option value="{{ a.id }}" {{ 'selected' if (t and a.id in t.cattle_ids) or (not t and pre_cattle == a.id) }}>{{ a.tag_no }} {{ a.name|dn }}</option>{% endfor %}
     </select></label>
   <label class="full">{{ _('Notes') }} <textarea name="notes">{{ t.notes or '' if t else '' }}</textarea></label>
   <p class="full small muted">{{ _('For a havan, check the calendar: 🔥 Agni on Prithvi (earth) is the day for havan. You will be warned if the chosen day is not.') }}</p>

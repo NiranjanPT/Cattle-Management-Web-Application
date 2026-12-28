@@ -233,7 +233,7 @@ def test_a_second_milk_record_for_the_same_session_is_refused_with_a_link(fresh_
     assert b.post("/records/milk/new", milk_form(a, farm["buff"])).status_code == 302
     rid = count(a, "SELECT max(id) AS n FROM milk_records WHERE cattle_id=%s", (farm["buff"],))
     page = text(b.post("/records/milk/new", milk_form(a, farm["buff"], litres="6")))
-    assert "MUR-002 already has a Morning milk record for" in field_error(page, "session")
+    assert "MUR-002 already has the Morning milk record for" in field_error(page, "session")
     assert f'href="/records/milk/{rid}/edit"' in page and 'value="6"' in page
     # editing that record does not clash with itself
     r = b.post(f"/records/milk/{rid}/edit", milk_form(a, farm["buff"], litres="5"))
@@ -255,7 +255,7 @@ def test_two_saves_at_the_same_moment_give_the_message_not_a_500(fresh_db, farm,
     real = a._milk_taken
     monkeypatch.setattr(a, "_milk_taken", first_look_misses)
     r = b.post("/records/milk/new", {**form, "litres": "7"})
-    assert r.status_code == 409 and "already has a Morning milk record" in text(r)
+    assert r.status_code == 409 and "already has the Morning milk record" in text(r)
     assert count(a, "SELECT COUNT(*) AS n FROM milk_records WHERE cattle_id=%s AND date=%s AND session='Morning'",
                  (farm["cow"], form["date"])) == 1
 
@@ -267,7 +267,7 @@ def test_a_group_entry_with_one_duplicate_saves_none(fresh_db, farm):
     assert b.post("/records/milk/new", milk_form(a, farm["cow"], date=d)).status_code == 302
     r = b.post("/records/milk/new", {"cattle_id": [str(farm["buff"]), str(farm["cow"])], "date": d,
                                      "session": "Morning", "litres": "3"})
-    assert r.status_code == 200 and "GIR-001 already has a Morning milk record" in text(r)
+    assert r.status_code == 200 and "GIR-001 already has the Morning milk record" in text(r)
     assert count(a, "SELECT COUNT(*) AS n FROM milk_records WHERE date=%s", (d,)) == 1
 
 

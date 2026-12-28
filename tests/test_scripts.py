@@ -20,7 +20,7 @@ TABLES = {"users", "cattle", "products", "orders", "order_items", "health_record
 MIGRATIONS = ["0001_initial_schema.py", "0002_tasks.py", "0003_text_translations.py", "0004_user_city_pincode.py",
               "0005_order_expected_delivery.py", "0006_home_delivery.py", "0007_breeding_reminders_genetics.py",
               "0008_task_review.py", "0009_cattle_nakshatra.py", "0010_milk_subscriptions.py",
-              "0011_milk_unique_translation_fixes.py"]  # in order
+              "0011_milk_unique_translation_fixes.py", "0012_payment_request_id.py"]  # in order
 
 
 def _migration_module(name="0001_initial_schema.py"):
@@ -172,3 +172,36 @@ def test_migration_0009_fills_nakshatra_from_birth_dates_and_back(empty_db):
         assert "nakshatra" not in _columns(c, "cattle")
         assert c.execute("SELECT count(*) FROM cattle").fetchone()[0] == 2  # the animals stay
     alembic("upgrade", "head")
+
+
+# the live code's (7f5898d) payment insert, exactly as its ex() sends it (ex adds RETURNING id to an INSERT)
+OLD_PAYMENT_INSERT = ("INSERT INTO milk_payments (customer_id, date, amount, mode, note, recorded_by)"
+                      " VALUES (%s,%s,%s,%s,%s,%s) RETURNING id")
+
+
+def test_migration_0012_keeps_payments_and_the_old_code_still_records_them(empty_db):
+    """0012 adds milk_payments.request_id (nullable, unique). Payments saved before stay exactly as they were, and
+    the live code's insert, which never names the column, still records payments, the same one twice too."""
+    alembic("downgrade", "0011")
+    with psycopg.connect(empty_db, prepare_threshold=None, autocommit=True) as c:
+        uid = c.execute("INSERT INTO users (username, password_hash, full_name, role) VALUES ('asha', 'x', 'Asha',"
+                        " 'customer') RETURNING id").fetchone()[0]
+        c.execute(OLD_PAYMENT_INSERT, (uid, "2026-12-20", 500, "Cash", "December", uid))
+        before = c.execute("SELECT id, customer_id, date, amount, mode, note, recorded_by, created_at"
+                           " FROM milk_payments").fetchall()
+    alembic("upgrade", "head")
+    with psycopg.connect(empty_db, prepare_threshold=None, autocommit=True) as c:
+        after = c.execute("SELECT id, customer_id, date, amount, mode, note, recorded_by, created_at, request_id"
+                          " FROM milk_payments").fetchall()
+        assert [r[:-1] for r in after] == before and [r[-1] for r in after] == [None]  # unchanged, no token
+        assert c.execute("SELECT is_nullable FROM information_schema.columns WHERE table_name='milk_payments'"
+                         " AND column_name='request_id'").fetchone()[0] == "YES"
+        for _ in range(2):  # the old code, after the migration: the same payment twice is two payments, as before
+            c.execute(OLD_PAYMENT_INSERT, (uid, "2026-12-21", 300, "UPI", None, uid))
+        assert c.execute("SELECT count(*), count(request_id) FROM milk_payments WHERE date='2026-12-21'"
+                         ).fetchone() == (2, 0)
+        c.execute("INSERT INTO milk_payments (customer_id, date, amount, mode, request_id) VALUES (%s,"
+                  " '2026-12-22', 100, 'Cash', 'form-1')", (uid,))
+        with pytest.raises(psycopg.errors.UniqueViolation):  # one form's token: one payment
+            c.execute("INSERT INTO milk_payments (customer_id, date, amount, mode, request_id) VALUES (%s,"
+                      " '2026-12-22', 100, 'Cash', 'form-1')", (uid,))

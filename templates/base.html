@@ -52,7 +52,8 @@
     {% set due %}{% if tasks_due %} <span class="badge bad" title="{{ due_title }}">{{ tasks_due }}</span>{% endif %}{% endset %}
     {{ navlink(url_for('tasks'), _('Tasks'), ep.startswith('task'), due) }}
     {{ navlink(url_for('calendar'), _('Calendar'), ep in ('calendar', 'nakshatras')) }}
-    {% if user.role == 'admin' %}{{ navlink(url_for('users'), _('Users'), ep in ('users', 'user_form')) }}{% endif %}
+    {% if user.role == 'admin' %}{{ navlink(url_for('users'), _('Users'), ep in ('users', 'user_form')) }}
+    {{ navlink(url_for('translations'), _('Marathi words'), ep == 'translations') }}{% endif %}
   {% elif user %}
     {{ navlink(url_for('shop'), _('Shop'), ep in ('shop', 'cart')) }}
     {{ navlink(url_for('my_orders'), _('My orders'), ep in ('my_orders', 'order_detail')) }}
@@ -70,7 +71,7 @@
   </nav>
   <div class="who">
     {% if user %}
-    {% set name = user.full_name|dv %}
+    {% set name = user.full_name|dn %}
     {% set web_on = ep == 'website' or ep.startswith('site_') %}
     <a class="who-link{{ ' on' if web_on }}" href="{{ url_for('website') }}"{% if web_on %} aria-current="page"{% endif %}>🌐 {{ _('Website') }}</a>
     <a class="who-link" href="{{ url_for('cart') }}" aria-label="{{ _('Cart') }}: {{ cart_count }}">🛒 <span class="count">{{ cart_count }}</span></a>

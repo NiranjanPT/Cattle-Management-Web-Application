@@ -3,7 +3,7 @@
 <h1>{{ _('Your cart') }}</h1>
 {% include "_delivery_note.html" %}
 {% if lines %}
-<form method="post">
+<form method="post" data-once>
 <input type="hidden" name="csrf" value="{{ csrf_token }}">
 <div class="card table-wrap"><table>
 <tr><th>{{ _('Product') }}</th><th class="n">{{ _('Price') }}</th><th class="n">{{ _('Quantity') }}</th><th class="n">{{ _('Subtotal') }}</th><th></th></tr>

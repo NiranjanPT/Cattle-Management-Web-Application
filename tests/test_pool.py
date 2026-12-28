@@ -306,3 +306,206 @@ def test_the_busy_log_names_the_page_and_the_first_error(fresh_db, farm, monkeyp
             " server closed the connection unexpectedly") in line
     assert b.get("/cattle").status_code == 200
     check(a)
+
+
+# ------------------------------------------------------------------ giving up on a dead or slow connection sooner
+
+def test_connections_give_up_on_a_dead_or_slow_server_quickly(fresh_db):
+    """connect_timeout, TCP keepalive and tcp_user_timeout reach every connection the pool opens, so a dropped
+    connection fails within seconds instead of the operating system's own TCP give-up (about 21 s on Windows)."""
+    a = fresh_db
+    c = a.pool.getconn(timeout=5)
+    try:
+        params = c.info.get_parameters()
+    finally:
+        a.pool.putconn(c)
+    assert params["connect_timeout"] == str(a.DB_CONNECT_TIMEOUT) == "5"
+    assert params["tcp_user_timeout"] == str(a.DB_TCP_USER_TIMEOUT_MS) == "5000"
+    assert (params["keepalives"], params["keepalives_idle"], params["keepalives_interval"]) == ("1", "10", "3")
+    assert a.POOL_WAIT_SECONDS == 5  # unchanged
+
+
+def _count_statements(monkeypatch, a, word, drop_first=False):
+    """Count the statements starting with `word` the app sends; optionally cut the connection under the first."""
+    import psycopg as pg
+    seen, real = [], pg.Connection.execute
+
+    def execute(self, query, *args, **kw):
+        if str(query).lstrip().upper().startswith(word):
+            seen.append(query)
+            if drop_first and len(seen) == 1:
+                _drop(self)
+        return real(self, query, *args, **kw)
+    monkeypatch.setattr(pg.Connection, "execute", execute)
+    return seen
+
+
+def test_a_payment_whose_connection_drops_is_sent_once_and_not_saved(fresh_db, farm, monkeypatch):
+    """A save is never sent again by itself: the INSERT goes once, the user gets the busy page, nothing is saved."""
+    a = fresh_db
+    with a.app.app_context():
+        uid = a.ex("INSERT INTO users (username, password_hash, full_name, role) VALUES ('pay1', 'x', 'Pay One',"
+                   " 'customer')")
+    admin = login(a, "admin", "admin123")
+    inserts = _count_statements(monkeypatch, a, "INSERT INTO MILK_PAYMENTS", drop_first=True)
+    r = admin.post("/admin/milk/payments", {"customer_id": uid, "amount": "250", "mode": "Cash",
+                                            "date": str(a.farm_today()), "request_id": "drop-test-1"},
+                   headers={"Accept": "application/json"})
+    monkeypatch.undo()
+    assert r.status_code == 503 and len(inserts) == 1
+    with a.app.app_context():
+        assert a.q("SELECT count(*) AS n FROM milk_payments WHERE customer_id=%s", (uid,), one=True)["n"] == 0
+    check(a)
+
+
+def test_a_read_is_tried_at_most_twice_then_the_busy_page_takes_no_connection(fresh_db, farm, monkeypatch):
+    a = fresh_db
+    b = login(a, "staff", "staff123")
+    real, given = a.pool.getconn, []
+
+    def dead_ones(*args, **kw):
+        c = real(*args, **kw)
+        given.append(c)
+        _drop(c)  # every connection handed out is already dead
+        return c
+    monkeypatch.setattr(a.pool, "getconn", dead_ones)
+    r = b.get("/cattle")
+    monkeypatch.undo()
+    assert r.status_code == 503 and len(given) == 2  # the read and its one repeat; the busy page itself: none
+    assert b.get("/cattle").status_code == 200
+    check(a)
+
+
+# ------------------------------------------------------------------ the time limit on each statement and page
+
+def _slow_trigger(a, table, seconds):
+    """Every row written to `table` takes `seconds` on the server (a test-only trigger), as a stuck database would."""
+    with a.app.app_context():
+        a.get_db().execute(f"CREATE OR REPLACE FUNCTION test_slow() RETURNS trigger AS $$ BEGIN PERFORM pg_sleep({seconds});"
+                           " RETURN NEW; END $$ LANGUAGE plpgsql")
+        a.get_db().execute(f"CREATE TRIGGER test_slow BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION test_slow()")
+
+
+def _drop_slow_trigger(a, table):
+    with a.app.app_context():
+        a.get_db().execute(f"DROP TRIGGER IF EXISTS test_slow ON {table}")
+        a.get_db().execute("DROP FUNCTION IF EXISTS test_slow()")
+
+
+@pytest.fixture
+def short_limits(fresh_db, monkeypatch):
+    monkeypatch.setattr(fresh_db, "DB_STATEMENT_LIMIT", 1.0)
+    monkeypatch.setattr(fresh_db, "DB_PAGE_LIMIT", 4.0)
+    return fresh_db
+
+
+def test_a_slow_read_is_cut_and_the_busy_page_comes_quickly(fresh_db, farm, short_limits, monkeypatch, caplog):
+    import time
+    a = fresh_db
+    b = login(a, "staff", "staff123")
+    real = a._stage_counts
+
+    def stuck(*args, **kw):
+        a.q("SELECT pg_sleep(3)")  # the database takes 3 s to answer this read
+        return real(*args, **kw)
+    monkeypatch.setattr(a, "_stage_counts", stuck)
+    began = time.perf_counter()
+    with caplog.at_level("WARNING"):
+        r = b.get("/cattle")
+    took = time.perf_counter() - began
+    monkeypatch.setattr(a, "_stage_counts", real)
+    assert r.status_code == 503 and "The farm app is busy, please try again in a moment." in r.get_data(as_text=True)
+    assert took < 3.5, took  # cut at 1 s, repeated once, cut again: not the 3 s + 3 s it would have waited
+    assert any("time limit reached 2x" in rec.getMessage() for rec in caplog.records)
+    assert b.get("/cattle").status_code == 200
+    check(a)
+
+
+def test_after_a_cut_the_bad_connection_is_never_handed_out_again(fresh_db, farm, short_limits, monkeypatch):
+    a = fresh_db
+    b = login(a, "staff", "staff123")
+    real_counts, real_getconn, handed = a._stage_counts, a.pool.getconn, []
+    monkeypatch.setattr(a, "_stage_counts", lambda *x, **k: a.q("SELECT pg_sleep(3)") or real_counts(*x, **k))
+
+    def getconn(*args, **kw):
+        c = real_getconn(*args, **kw)
+        handed.append(c)
+        return c
+    monkeypatch.setattr(a.pool, "getconn", getconn)
+    assert b.get("/cattle").status_code == 503
+    cut = list(handed)
+    assert cut and all(c.closed for c in cut)  # closed when given back: the pool can't reuse them
+    monkeypatch.setattr(a, "_stage_counts", real_counts)
+    handed.clear()
+    assert b.get("/cattle").status_code == 200
+    assert handed and not any(c is old for c in handed for old in cut)
+    check(a)
+
+
+def test_a_slow_save_is_sent_once_and_the_page_says_it_may_have_been_saved(fresh_db, farm, short_limits, monkeypatch):
+    import time
+    a = fresh_db
+    with a.app.app_context():
+        uid = a.ex("INSERT INTO users (username, password_hash, full_name, role) VALUES ('slow1', 'x', 'Slow One',"
+                   " 'customer')")
+    admin = login(a, "admin", "admin123")
+    _slow_trigger(a, "milk_payments", 2)
+    real_execute = psycopg.Connection.execute
+    try:
+        inserts = _count_statements(monkeypatch, a, "INSERT INTO MILK_PAYMENTS")
+        r = admin.post("/admin/milk/payments", {"customer_id": uid, "amount": "75", "mode": "Cash",
+                                                "date": str(a.farm_today()), "request_id": "slow-save-1"},
+                       headers={"Accept": "application/json"})
+        monkeypatch.setattr(psycopg.Connection, "execute", real_execute)  # the short limits stay
+        assert r.status_code == 503 and len(inserts) == 1  # never sent again by itself
+        assert r.get_json()["message"] == "We could not confirm that this was saved. Please check before trying again."
+        time.sleep(2.5)  # the database finishes the INSERT it had: that is why the page can't say "not saved"
+        with a.app.app_context():
+            assert a.q("SELECT count(*) AS n FROM milk_payments WHERE customer_id=%s", (uid,), one=True)["n"] <= 1
+    finally:
+        _drop_slow_trigger(a, "milk_payments")
+    admin.get("/lang/mr")
+    _slow_trigger(a, "milk_payments", 2)
+    try:
+        r = admin.post("/admin/milk/payments", {"customer_id": uid, "amount": "76", "mode": "Cash",
+                                                "date": str(a.farm_today()), "request_id": "slow-save-2"})
+        assert r.status_code == 503 and "हे जतन झाले की नाही याची खात्री करता आली नाही" in r.get_data(as_text=True)
+    finally:
+        time.sleep(2.5)
+        _drop_slow_trigger(a, "milk_payments")
+        admin.get("/lang/en")
+    check(a)
+
+
+def test_scripts_and_work_outside_a_page_have_no_time_limit(fresh_db, short_limits):
+    """seed_demo.py and other scripts use q/ex in an app context, not a web request: no limit applies."""
+    a = fresh_db
+    with a.app.app_context():
+        assert a._db_time_left() is None
+        assert a.q("SELECT 1 AS done FROM pg_sleep(1.5)", one=True)["done"] == 1  # longer than the 1 s limit
+    check(a)
+
+
+def test_only_the_measured_heavy_routes_have_longer_limits(fresh_db):
+    a = fresh_db
+    longer = {name: fn.db_limits for name, fn in a.app.view_functions.items() if getattr(fn, "db_limits", None)}
+    assert longer == {"records_export": (60, 120), "import_confirm": (60, 120),
+                      "admin_analytics_json": (a.DB_STATEMENT_LIMIT, 30)}
+
+
+def test_a_heavy_route_has_time_for_a_statement_an_ordinary_page_would_be_cut_for(fresh_db, farm, short_limits,
+                                                                                   monkeypatch):
+    a = fresh_db
+    b = login(a, "staff", "staff123")
+    real_q = a.q
+
+    def slow_inside_the_page(sql, *args, **kw):
+        if a.g.get("db_limits") or a.request.endpoint == "records":  # the page's own reads, after the login check
+            real_q("SELECT 1 FROM pg_sleep(1.5)")  # longer than the 1 s default limit
+        return real_q(sql, *args, **kw)
+    monkeypatch.setattr(a, "q", slow_inside_the_page)
+    assert b.get("/records/milk/export.xlsx").status_code == 200  # its own limit: 60 s a statement
+    assert b.get("/records/milk").status_code == 503  # an ordinary page: cut
+    monkeypatch.setattr(a, "q", real_q)
+    assert b.get("/records/milk").status_code == 200
+    check(a)

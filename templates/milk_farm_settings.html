@@ -3,13 +3,23 @@
 {% block content %}
 {# The price per litre of each milk, in big boxes: a new price applies from its date, and each day is billed at the
    price valid that day (a date in the past bills the deliveries from then again). The history is folded away. #}
-{% include "_milk_farm_tabs.html" %}
+{% include "_milk_farm_tabs.html" %}{% import "_fields.html" as fx with context %}
+<section class="card" aria-labelledby="cutoff-title">
+  <h2 id="cutoff-title">{{ _("Cutoff for tomorrow's changes") }}</h2>
+  <form method="post" action="{{ url_for('farm_milk_settings') }}" class="row" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <label>{{ _("Customers can change tomorrow's milk until") }}
+      <input type="time" name="cutoff" value="{{ cutoff_value }}" min="12:00" max="23:30" step="300" required{{ fx.inv('cutoff') }}>{{ fx.err('cutoff') }}</label>
+    <button>{{ _('Save') }}</button>
+  </form>
+  <p class="small muted">{{ _('Now: {time}. Days after tomorrow can be changed any time.', time=cutoff_text()) }}</p>
+</section>
 <h2>{{ _('Milk prices') }}</h2>
 {% for p in products %}
 <section class="card price-card" aria-labelledby="price-{{ p.id }}">
   <h3 id="price-{{ p.id }}">{{ p.name|dv }}{% if not p.active %} <span class="badge">{{ _('Not for sale') }}</span>{% endif %}</h3>
   <p class="small muted">{{ _('Today: {price} per litre', price=current[p.id]|money) if current[p.id] is not none else _('Price not set yet') }}</p>
-  <form method="post" action="{{ url_for('milk_prices') }}" class="row price-form">
+  <form method="post" action="{{ url_for('milk_prices') }}" class="row price-form" data-once>
     <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="product_id" value="{{ p.id }}">
     <label>{{ _('Price per litre (₹)') }} <input type="number" class="big-input" name="price" min="0.01" step="0.01" inputmode="decimal" value="{{ current[p.id] if current[p.id] is not none else '' }}" required></label>
     <label>{{ _('Applies from') }} <input type="date" name="effective_from" value="{{ today }}" required></label>
@@ -22,7 +32,7 @@
 <details class="card price-history"><summary>{{ _('History') }}</summary>
   <div class="table-wrap"><table class="compact">
     <thead><tr><th>{{ _('Milk') }}</th><th>{{ _('From') }}</th><th class="n">{{ _('Per litre') }}</th><th>{{ _('Set by') }}</th><th><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead>
-    {% for h in history %}<tr><td>{{ names.get(h.product_id, '')|dv }}</td><td>{{ h.effective_from|fdate('%d %b %Y') }}</td><td class="n">{{ h.price_per_litre|money }}</td><td>{{ h.by_name|dv if h.by_name }}</td>
+    {% for h in history %}<tr><td>{{ names.get(h.product_id, '')|dv }}</td><td>{{ h.effective_from|fdate('%d %b %Y') }}</td><td class="n">{{ h.price_per_litre|money }}</td><td>{{ h.by_name|dn if h.by_name }}</td>
       <td class="acts"><form method="post" action="{{ url_for('milk_price_delete', mid=h.id) }}" data-confirm="{{ _('Remove the price of {price} per litre from {date}? Deliveries from that date are billed at the price before it.', price=h.price_per_litre|money, date=h.effective_from|fdate('%d %b %Y')) }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="danger sm" aria-label="{{ _('Remove price') }} {{ h.effective_from|fdate('%d %b %Y') }}">{{ _('Remove') }}</button></form></td></tr>
     {% else %}<tr><td colspan="5" class="muted">{{ _('No prices yet.') }}</td></tr>{% endfor %}
   </table></div>

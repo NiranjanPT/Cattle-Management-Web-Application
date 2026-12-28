@@ -2,7 +2,7 @@
 {% block content %}{% import "_fields.html" as fx with context %}
 <h1>{{ _('My profile') }}</h1>
 <div class="card">
-<form method="post" class="stack">
+<form method="post" class="stack" data-once>
   {# form: what was typed after a problem, else the saved details; errors: the problems beside their fields #}
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   <label>{{ _('Username') }} <input value="{{ user.username }}" disabled></label>

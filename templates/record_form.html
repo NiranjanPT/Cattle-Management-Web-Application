@@ -6,14 +6,14 @@
   {{ _('Check the details and save: the task is then submitted to the admin for approval.') }}</div>{% endif %}
 {% if due_dose %}<div class="flash ok">{{ _('Recording the {vaccine} dose for {tag}, due on {date}.', vaccine=due_dose.vaccine|dv, tag=due_dose.tag_no, date=due_dose.next_due|fdate('%d %b %Y')) }}
   {{ _('Check the date given and the next due date, then save: the dose is then no longer shown as due.') }}</div>{% endif %}
-<div class="card"><form method="post" class="stack">
+<div class="card"><form method="post" class="stack" data-once>
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
   <input type="hidden" name="back" value="{{ back }}">
   {% if task %}<input type="hidden" name="task" value="{{ task.id }}">{% endif %}
   <label class="full">{{ _('Animal') }}{% if not r %} {{ _('(hold Ctrl or ⌘ to pick several for a group entry)') }}{% endif %} *
     <select name="cattle_id" {{ '' if r else 'multiple' }} required{{ fx.inv('cattle_id') }}>
     {% for a in animals %}{% if kind not in ('milk', 'breeding') or a.sex == 'Female' or (r and r.cattle_id == a.id) %}
-      <option value="{{ a.id }}" {{ 'selected' if (r and r.cattle_id == a.id) or a.id in pre_ids }}>{{ a.tag_no }} {{ a.name|dv }}</option>
+      <option value="{{ a.id }}" {{ 'selected' if (r and r.cattle_id == a.id) or a.id in pre_ids }}>{{ a.tag_no }} {{ a.name|dn }}</option>
     {% endif %}{% endfor %}</select>{{ fx.err('cattle_id') }}</label>
   {% for name, label, type, options in cfg.fields %}
     {# after a problem: what was typed; otherwise the saved record, the task's or due dose's values, or today #}

@@ -489,6 +489,137 @@ On the Neon test branch, before the move:
 **Part 3 result: full suite on the local database 474 passed, 0 failed, in 71 s (28 Dec 14:53–14:55 IST).
 Not committed.**
 
+### Part 4 and the extra items (28 Dec, on branch audit-fixes, not committed)
+**Waits when Neon drops a connection.** Where the 25–26 s went: the pool checks each connection it hands out,
+and no TCP time limits were set. A connection Neon had dropped silently waited for the operating system's own
+TCP give-up (about 21 s on Windows, minutes on Linux), then the one repeated read waited up to 5 s more.
+- New connection settings: `connect_timeout` 5 s, TCP keepalive (idle 10 s, probes 3 s apart), `tcp_user_timeout`
+  5 s (Linux, as on Vercel).
+- Measured with a proxy that keeps the connection open and passes nothing on: a page waited **90 s** (until the
+  proxy answered again). TCP settings can't catch a server that stays connected but silent, so (user's decision)
+  every database wait while a web request runs now has a limit: **8 s per statement, 15 s per page** (its one
+  repeated read included). Then: 503 in **8.0 s**, and the next page works.
+- How the limit works: `_LimitedConnection.wait()` (psycopg's own `timeout`) for every statement, pipeline, BEGIN,
+  COMMIT and the pool's check. The connection is closed when the limit runs out, so it is never reused.
+- Reads are repeated once only while the page has time left; saves never.
+- A POST that had begun to change data and then lost the database says: "We could not confirm that this was saved.
+  Please check before trying again." (EN + MR), never "nothing was saved".
+- Scripts, migrations and the seed have no limit (no web request).
+- Measured on two years of a large farm (Neon test branch: 292,000 milk records, 109,500 deliveries, 3,000 orders):
+
+| Page | Total | Longest single wait |
+|---|---|---|
+| Milk records export, all | 41.5 s | 23.6 s |
+| Import 5,000 animals (Excel), confirm | 48.8 s | 47.3 s |
+| Import 5,000 milk rows (CSV), confirm | 15.4 s | 9.7 s |
+| Analytics, custom 2 years / FY / year | 10.9–11.9 s | 4.6 s |
+| Dashboard, Bills tab, Bills export | 4.7–6.2 s | 4.3 s |
+| All other exports and pages measured | ≤ 3.1 s | ≤ 1.7 s |
+
+  Only these routes get longer limits: record exports and import confirm 60 s a statement / 120 s a page;
+  Analytics data 8 s / 30 s. A cut import saves nothing (one transaction; tested).
+- **Longest a user can now wait:** an ordinary page about 15 s, then the busy page; Analytics 30 s; record exports
+  and import confirm 120 s (Vercel's own function time limit may end those sooner).
+
+**A payment is saved once (migration 0012, user's decision).**
+- The column: `milk_payments.request_id`, nullable, with a unique index. The old code's insert still works after
+  0012 (tested, also on the Neon test branch).
+- Each payment form carries a one-time id.
+- The same form sent again (double click, retry after a busy page, Back): one payment, "This payment was already
+  recorded."
+- The same id with changed details: nothing saved, and "A payment of ₹400.00 on 13 Jan 2027 was already saved from
+  this form. The new values were not saved…" (EN + MR).
+- Every inline answer brings a fresh id; a payment refused for a mistake is saved once when corrected.
+- Two presses at the same moment: one payment.
+- `form[data-once]` on POST forms that save: a second press while sending is ignored. The form works again after a
+  cancelled confirm, Back (pageshow), or an inline answer, failure or 20 s timeout. Never on GET (search, filter,
+  export) forms.
+
+| Item | What changed | Files | Tests |
+|---|---|---|---|
+| V-07 Buffalo shown as Cow | Website nakshatra: Buffalo label (म्हैस) and 🐃; counts "1 cow · 1 buffalo"; dashboard wheel too | services/nakshatra.py, app.py, templates/site_nakshatra.html | test_nakshatra.py::test_a_buffalo_is_counted_and_named_as_a_buffalo |
+| X-01 Genetics columns | Cattle export, template and import have Breed purity, Cross %, A2 status, A2 test date, A2 test lab, INAPH / Pashu Aadhaar no., Registration no.; checked as on the form; a blank stays blank; old files still import, animals already there untouched | services/bulk_io.py | test_bulk_io.py (2 tests) |
+| Plurals | "1 animal", "1 account", "1 record", "1 row", "1 farm event", "1 day to go", in EN and MR (i18n.plural) | i18n.py, app.py, templates | test_ui.py, test_i18n.py |
+| K-18, K-14, C-29 dates | Born, purchase date, record lists and tabs, Mark as given badges, users Joined: 05 Jan 2027; calendar chip tooltip with the real last day | templates, app.py | test_ui.py::test_no_raw_iso_date_in_the_text_of_the_main_pages |
+| A-05 Analytics | "0 stopped" (no −0); By breed box grows with its legend | static/analytics.js, templates/analytics.html | test_analytics.py |
+| F-06 Analytics Back | ← Back to the dashboard; tile links drawn by the server (_kpi_links) | app.py, templates/analytics.html | test_analytics.py |
+| M-05 pincode | Shown once in the delivery list | templates/milk_farm_today.html | test_milk.py |
+| Clean-up | Bulk POST /milk/deliveries removed (GET kept for bookmarks; its test now uses the per-row route, same assertions); static/uploads/59b68ae7245ae439_audit-cow.png deleted | app.py, tests/test_milk.py | test_milk.py |
+| Marathi names | People, animals, cities and addresses written by sound (`|dn`, lang 'mr-name'): Google Input Tools, then local rules for that page only (not saved); 10-minute pause per service; Devanagari, phones, emails, links, pincodes, tags, numbers and short capitals kept as typed and never sent | i18n.py, app.py, templates | test_i18n.py (7 new or rewritten tests) |
+| Marathi words page | /admin/translations (menu under Users): search, kind, correct or add; a correction is manual and never overwritten; "Clear automatic ones" keeps corrections | app.py, templates/translations.html, base.html | test_i18n.py::test_a_correction_is_kept_and_never_overwritten |
+| Fixed meanings | Masala chhaas → मसाला ताक; Set overnight in clay pots. → मातीच्या भांड्यांत रात्रभर लावलेले दही. | i18n.py | test_i18n.py |
+| Exports | Bill and delivery exports keep the text as typed | app.py | test_i18n.py::test_exports_keep_the_text_as_typed |
+| C-15 cutoff | Milk Settings "Cutoff for tomorrow's changes" (12:00–23:30, 5-minute steps, error beside the field); every text, the calendar and the server use it | services/milk.py, app.py, templates | test_milk.py: 20:30 and 18:00 × before / at / after; 23:59 / 00:00 / 00:01; the form |
+
+Existing tests changed for the new behaviour (no check removed):
+- test_app.py: the vaccine badges and users Joined expect "05 Jan 2027" dates.
+- test_vaccine_given.py: the ✓ badge date.
+- test_bulk_io.py: "1 record" when there is one.
+- test_nakshatra.py: "1 active animal without a nakshatra".
+- test_analytics.py: Analytics has ← Back, and the tile links are in the page.
+- test_i18n.py: the two translation tests now check names by sound (asked once, saved, never sent for meaning; Google
+  down → local rules, not saved, paused).
+- test_milk.py: the bulk-mark test uses the per-row route; the payment cells test expects the customer's table cell.
+- test_bulk_io.py: the cut import test shortens the route's own limit.
+
+### 28 Dec final runs (Part 4 code)
+- Local `pytest`: **510 passed, 0 failed** (95 s); again after the browser fixes: **510 passed** (96 s).
+- `pytest --neon`: 501 passed, 9 errors (16:12–16:48 IST). All 9 were test_analytics.py setup at 16:14:14: Neon
+  closed the connection while the fixture saved its rows ("server closed the connection unexpectedly"). That file
+  alone again on Neon: **20 passed**. So all 510 passed on the Neon test branch, one file rerun for the connection.
+- Busy page seen once during the browser check: 17:00:18 IST, GET /farm/milk/customers. Neon gave no answer to a
+  statement for 8 s (cut), the repeat had 0.5 s left after a slow new connection (cut): the friendly page after
+  15.5 s, the same page worked when loaded again.
+
+### Final browser check (Neon test branch, demo seed, Chrome; EN and MR; 390 px in an iframe and desktop)
+Found and fixed during the check (tests rerun, 510 passed):
+- the duplicate milk message said "a Evening": now "already has the Evening milk record";
+- By breed on the desktop: the taller chart ran over the next card. It now puts its legend at the right on a wide
+  chart, and its card grows on a narrow one.
+
+## Final results: every audit item
+| Item | Result | How checked |
+|---|---|---|
+| K-07, finding 1: cattle checks | Fixed | tests; Chrome: future birth date and weight 0 refused beside the fields, values kept, EN + MR |
+| R-06, findings 2–3: record checks, breeding 500 | Fixed | tests; Chrome: 60 L refused; duplicate Evening record with link to the saved one |
+| S-03, finding 4: product checks | Fixed | tests; Chrome: empty name, price −1, stock −5 refused beside the fields |
+| C-02, finding 5: cart beyond stock | Fixed | tests; Chrome: "Only 4 of White butter (loni) in stock." |
+| Checkout with too little stock | Fixed | tests (no order, stock unchanged, cart cut, Place order again) |
+| D-06 same-day dose | Fixed | tests; Chrome: a same-day dose of the same vaccine ends the due (1 → 0) |
+| W-02, W-03, finding 6: 390 px | Fixed | test; Chrome: 24 pages at 390 px, EN + MR, none wider than the screen |
+| D-09, finding 7: reminder buttons | Fixed | test; Chrome: 5 buttons inside the card at 390, 768, 1024, 1366 px, EN + MR |
+| Finding 11: pool runs out, bare 500 | Fixed | tests (busy page EN/MR/JSON, recovery, limits); load test; real busy pages recorded and recovered by themselves |
+| Waits after a dropped connection (25–26 s) | Fixed | tests; proxy measurement 90 s → 8.0 s; longest wait about 15 s (Analytics 30 s, exports and import 120 s) |
+| C-10, finding 10: calendar speed | Fixed | test; Chrome: My milk draws its month with no month.json request, page 0.83 s from the server |
+| M-13, M-14, C-20, finding 8: ask first | Fixed | tests; Chrome: the three questions in EN + MR; Cancel sends nothing |
+| M-02, finding 9: Milk Today after an answer | Fixed | tests; Chrome: "Tomorrow: 1 L" → "3 L" at once; badge text follows |
+| M-10: balance after a payment | Fixed (also a double payment found) | tests; Chrome: one request, sheet and table balance updated |
+| Payments saved once (0012) | Fixed | tests; Chrome: two presses and a resend → one payment; changed details refused; Back → works; a failed request → works again, saved once |
+| C-27, finding 16: profile | Fixed | tests; Chrome: wrong password, nothing saved, error beside the field, typed values kept |
+| T-01, D-04, finding 17: tasks tab | Fixed | tests; Chrome: opens on "To assign (1)"; dashboard tile → /tasks |
+| R-04, finding 19: record edit back | Fixed | tests; Chrome: Save returns to /records/milk?session=Morning |
+| Return addresses | Fixed | tests; Chrome: login next=//evil.example lands on this app |
+| U-06: Remove for kept accounts | Fixed | tests; Chrome: "Kept: milk bills" in place of Remove |
+| P-01, V-12: login | Fixed | tests; Chrome: "Please log in to continue." EN + MR; username kept, cursor on the password |
+| V-07, finding 12: Buffalo as Cow | Fixed | test; Chrome: "1 cow · 1 buffalo", Kali "Buffalo" / "म्हैस", 🐃 |
+| X-01, finding 14: genetics columns | Fixed | tests; the app's export and template have the 7 columns (read from the files) |
+| Finding 15: "1 animals" | Fixed | tests; Chrome: "1 animal" |
+| K-18, K-14, C-29, findings 18, 20: dates | Fixed | tests; Chrome: Born "07 Jun 2023"; no raw dates on the main pages |
+| A-05, finding 13: Analytics | Fixed | tests; Chrome: "0 new · 0 stopped"; By breed readable (desktop and 390 px) |
+| F-06: Analytics Back, tile links | Fixed | tests; Chrome: ← Back to the dashboard; 6 tiles with real links |
+| M-05: pincode twice | Fixed | test; Chrome: "Kothrud, Pune - 411038" |
+| L-01 and Marathi typed text | Fixed | tests; Chrome: names by sound (सुनीता देशमुख, रमेश पाटील, पुणे, गौरी, काली); phones, usernames, pincodes as typed; search keeps the English; exports keep the text as typed |
+| Marathi words page | Added | tests; Chrome: a correction is saved, kept after "Clear automatic ones" (38 removed), shown in the menu |
+| C-15: cutoff | Fixed (a setting) | tests at 20:30 and 18:00 incl. midnight; Chrome with the real clock: 17:00 → tomorrow locked and refused, 18:00 → open, texts EN + MR, bad time refused |
+| Clean-up: bulk POST /milk/deliveries, audit photo | Done | test (POST gone, GET redirect kept); the photo deleted |
+| V-10: contact links | Not a code bug | needs BRAND_PHONE and BRAND_EMAIL in .env / Vercel |
+| V-15: email at sign-up | No change (user's decision) | email kept and searchable, nothing sends mail |
+| K-11: sale/death details | No change | would need a migration; ask if wanted |
+| S-02: products can't be deleted | No change, on purpose | keeps the order history |
+| M-09: customer search and milk names | No change | the box says "Name, area or phone" |
+| B-01, D-01, A-03 | No change, by design | as in the plan |
+| Not tested in the browser | — | the busy page was not forced on purpose (tests cover it; it appeared for real at 17:00:18 and recovered); print output only through @media print; Google Input Tools quality beyond the samples |
+
 ## Continue here tomorrow
 **Finished (Parts 1 and 2 committed to branch `audit-fixes` on 28 Dec; not on main):**
 - Step 0: migration 0011 (unique milk index, text_translations manual/updated_by/updated_at). Run only on the test
@@ -499,29 +630,22 @@ Not committed.**
 
 **Part 3 (safety and small flows): done on `audit-fixes`, not committed** (table above).
 
-**Left in Part 4 (wording, export, clean-up, Marathi):**
-- Nakshatra: Buffalo label and counts.
-- Genetics columns in export, template and import (old files still import).
-- Wording and dates: `plural()`, one date format on screen, the calendar chip tooltip, "0 stopped", By breed labels.
-- Analytics: ← Back (out of TOP_PAGES, README updated) and server-rendered tile links.
-- M-05: the pincode shown once.
-- Remove the bulk POST /milk/deliveries (keep the GET redirect; rewrite its test to the per-row route, same
-  assertions).
-- Delete static/uploads/59b68ae7245ae439_audit-cow.png only.
-- Marathi:
-  - `|dn` names by sound: Google Input Tools, then local rules never saved, lang 'mr-name', 10-minute pause per
-    service, Devanagari as typed;
-  - phones, emails, usernames, tags, INAPH/registration numbers, pincodes and links never sent;
-  - the admin "Marathi words" page (manual rows never overwritten);
-  - fixed meanings (Masala chhaas → मसाला ताक, Set overnight in clay pots. → मातीच्या भांड्यांत रात्रभर लावलेले दही.);
-  - exports keep the original;
-  - a test-branch clean-up script, and SQL for main.
-- Cutoff: a "milk_cutoff" setting in Milk Settings (default 20:30, 12:00–23:30 in 5-minute steps). It is used by
-  every text and by the server lock. Tests at 20:30 and 18:00: 1 minute before, exactly at, 1 minute after, and
-  23:59 / 00:00 / 00:01, for change and pause.
-- Then: full suite; reset and seed the test branch; Chrome re-test of every fixed item (EN and MR, 390 px and
-  desktop, also the cutoff setting, D-04, D-06, M-10, M-05, V-12, the busy page, calendar speed); final table;
-  stop and wait for "commit".
+**Part 4 (wording, export, clean-up, Marathi, cutoff), connection limits, payments once: done on `audit-fixes`, not
+committed** (tables above). The final browser check is done. Waiting for the user's word to commit.
+
+**Main, when the user decides (not done by Claude):**
+1. A Neon backup branch of main.
+2. Read-only duplicate milk check (must return no rows; fix by hand if it does):
+   `SELECT c.tag_no, m.date, m.session, COUNT(*) FROM milk_records m JOIN cattle c ON c.id = m.cattle_id
+   GROUP BY 1, 2, 3 HAVING COUNT(*) > 1;`
+3. `alembic upgrade head` on main: 0011, then 0012 (run against the direct endpoint, not the -pooler one).
+4. Push the new code straight after (it needs both migrations).
+5. The Marathi name clean-up on main (old automatic meaning rows of names, cities and addresses; corrections kept):
+   `DELETE FROM text_translations t WHERE t.lang = 'mr' AND NOT t.manual AND (t.source IN (SELECT full_name FROM
+   users) OR t.source IN (SELECT name FROM cattle WHERE name IS NOT NULL) OR t.source IN (SELECT city FROM users WHERE
+   city IS NOT NULL) OR t.source IN (SELECT address FROM users WHERE address IS NOT NULL) OR t.source IN (SELECT
+   address FROM milk_subscriptions) OR t.source IN (SELECT address FROM orders WHERE address IS NOT NULL));`
+6. A live check of the site (login, My milk, a payment, a Marathi page).
 
 **The user's decisions:**
 - Milk duplicates: app checks plus the DB unique index.
@@ -546,6 +670,11 @@ Not committed.**
   - Part 3 on `audit-fixes`, not committed or pushed.
   - keep the 5 s pool wait in the tests too (30 s would not have helped);
   - the tests run on PostgreSQL 18 on this PC (cattle_test); Neon only with `pytest --neon`.
+- 28 Dec, Part 4:
+  - payments saved once with migration 0012 (request_id, nullable, unique);
+  - an 8 s statement and 15 s page time limit (longer only for record exports, import confirm and Analytics,
+    as measured);
+  - a save that loses the database says "could not confirm", never "nothing saved".
 
 **Open problems:**
 - The Neon test branch dropped connections or opened them slowly many times on 28 Dec (09:44 to 14:50, above).

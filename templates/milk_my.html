@@ -47,7 +47,7 @@
   <ul class="mcal-legend" aria-label="{{ _('What the colours mean') }}">
     {% for key in MILK.LEGEND %}<li><span class="mc-chip st-{{ key }}" aria-hidden="true">{{ MILK.STATES[key][1] }}</span> {{ _(MILK.STATES[key][0]) }}</li>{% endfor %}
   </ul>
-  <p class="small muted">{{ _('Tap a day to change it. Days after tomorrow can be changed any time, tomorrow until {time}. Less milk or a pause is done at once; more milk waits for the farm.', time=_(MILK.CUTOFF_TEXT)) }}</p>
+  <p class="small muted">{{ _('Tap a day to change it. Days after tomorrow can be changed any time, tomorrow until {time}. Less milk or a pause is done at once; more milk waits for the farm.', time=cutoff_text()) }}</p>
 </section>
 
 {# the day dialog: app.js fills in the day and shows the parts that apply #}

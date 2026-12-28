@@ -2,8 +2,8 @@
 {% block content %}
 <h1>{{ _('Order') }} #{{ o.id }} <span class="badge">{{ _(o.status) }}</span></h1>
 <div class="card">
-<dl class="facts"><dt>{{ _('Placed') }}</dt><dd>{{ o.created_at|dt }}</dd><dt>{{ _('Customer') }}</dt><dd>{{ o.full_name|dv }}</dd>
-<dt>{{ _('Phone') }}</dt><dd>{{ o.phone or '' }}</dd><dt>{{ _('Address') }}</dt><dd>{{ o.address or '' }}</dd>{% if o.notes %}<dt>{{ _('Notes') }}</dt><dd>{{ o.notes|dv }}</dd>{% endif %}
+<dl class="facts"><dt>{{ _('Placed') }}</dt><dd>{{ o.created_at|dt }}</dd><dt>{{ _('Customer') }}</dt><dd>{{ o.full_name|dn }}</dd>
+<dt>{{ _('Phone') }}</dt><dd>{{ o.phone or '' }}</dd><dt>{{ _('Address') }}</dt><dd>{{ o.address|dn }}</dd>{% if o.notes %}<dt>{{ _('Notes') }}</dt><dd>{{ o.notes|dv }}</dd>{% endif %}
 {% if o.status == 'Confirmed' and (o.delivery_unavailable or o.expected_delivery) %}<dt>{{ _('Expected delivery') }}</dt><dd><b>{{ _('Delivery unavailable') if o.delivery_unavailable else o.expected_delivery|fdate('%a %d %b %Y') }}</b></dd>{% endif %}</dl>
 {% if user.role == 'customer' %}{% include "_delivery_note.html" %}{% endif %}
 </div>

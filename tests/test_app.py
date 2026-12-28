@@ -155,8 +155,8 @@ def test_dates_and_numbers_render(fresh_db, farm):
     assert f"{T:%d %b}: 9 L" in dash  # 14-day chart reads the date-keyed totals
     assert f"Overdue · {T - timedelta(days=1):%d %b}" in dash  # the vaccine due yesterday, under Coming up
     vacc = b.get("/records/vaccinations").get_data(as_text=True)
-    assert f'<span class="badge bad">{T - timedelta(days=1)}</span>' in vacc
-    assert f'<span class="badge ">{T}</span>' in vacc
+    assert f'<span class="badge bad">{T - timedelta(days=1):%d %b %Y}</span>' in vacc  # dates as on every page
+    assert f'<span class="badge ">{T:%d %b %Y}</span>' in vacc
     assert "Vaccine due: GIR-T1 (HS" in b.get("/calendar").get_data(as_text=True)
     profile = b.get(f"/cattle/{farm['cow']}").get_data(as_text=True)
     age = fresh_db.age_text(T - timedelta(days=800))
@@ -164,7 +164,7 @@ def test_dates_and_numbers_render(fresh_db, farm):
     assert "410.5 kg" in profile
     assert "₹450.50" in b.get("/shop").get_data(as_text=True)
     users = b.get("/admin/users").get_data(as_text=True)
-    assert f"<td>{datetime.now(ZoneInfo('Asia/Kolkata')).date()}</td>" in users
+    assert f"<td>{datetime.now(ZoneInfo('Asia/Kolkata')).date():%d %b %Y}</td>" in users  # Joined, as other dates
     orders = b.get("/admin/orders").get_data(as_text=True)
     assert f"<td>{T - timedelta(days=1):%d %b %Y}, 8:15 AM</td>" in orders  # farm time, 12-hour clock
     assert "+0" not in orders

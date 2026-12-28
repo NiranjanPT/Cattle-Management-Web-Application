@@ -14,12 +14,14 @@ into milk_deliveries). A customer can report a day from the last COMPLAINT_DAYS 
 
 Litres go in steps of 0.5 and money is Decimal, never float. Labels here are English; the pages translate them.
 """
+import re
 from bisect import bisect_right
 from datetime import date, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-CUTOFF = time(20, 30)       # requests for tomorrow until 8:30 PM, India time
+CUTOFF = time(20, 30)       # the default: requests for tomorrow until 8:30 PM, India time (Milk Settings changes it)
 CUTOFF_TEXT = "8:30 PM"
+CUTOFF_EARLIEST, CUTOFF_LATEST, CUTOFF_STEP = time(12, 0), time(23, 30), 5  # what Milk Settings accepts (minutes)
 COMPLAINT_DAYS = 3          # a customer can report today and the 3 days before it
 AHEAD_DAYS = 90             # how far ahead a customer can change a day on the calendar
 MAX_LITRES = Decimal(50)    # per day and subscription: a typing mistake guard
@@ -85,9 +87,22 @@ def amount(qty, rate):
 
 # ---------------------------------------------------------------- the clock: 8:30 PM cutoff, in farm time
 
-def requests_open(now):
-    """Whether tomorrow's milk can still be changed. `now` is the farm's time (India), never the server's."""
-    return now.time() < CUTOFF
+def parse_cutoff(text):
+    """A cutoff typed on Milk Settings ("18:00"): a time from 12:00 to 23:30 in steps of 5 minutes, else None."""
+    m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})(?::00)?\s*", text or "")
+    if not m:
+        return None
+    hour, minute = int(m.group(1)), int(m.group(2))
+    if hour > 23 or minute > 59 or minute % CUTOFF_STEP:
+        return None
+    t = time(hour, minute)
+    return t if CUTOFF_EARLIEST <= t <= CUTOFF_LATEST else None
+
+
+def requests_open(now, cutoff=CUTOFF):
+    """Whether tomorrow's milk can still be changed. `now` is the farm's time (India), never the server's; `cutoff`
+    the time set on Milk Settings (app.milk_cutoff)."""
+    return now.time() < cutoff
 
 
 def request_date(now):
@@ -95,10 +110,10 @@ def request_date(now):
     return now.date() + timedelta(days=1)
 
 
-def earliest_start(now):
+def earliest_start(now, cutoff=CUTOFF):
     """The first day a customer's own change (start, new terms, pause, stop) can take effect: tomorrow before the
     cutoff, the day after tomorrow once it has passed."""
-    return now.date() + timedelta(days=1 if requests_open(now) else 2)
+    return now.date() + timedelta(days=1 if requests_open(now, cutoff) else 2)
 
 
 def complaint_window(today):
@@ -107,27 +122,27 @@ def complaint_window(today):
 
 
 LOCKED = {"past": "This day has passed.", "today": "Today's milk is already on its way.",
-          "cutoff": "Changes for tomorrow closed at 8:30 PM.",
+          "cutoff": "Changes for tomorrow closed at {time}.",  # the page fills in the cutoff
           "far": "Days more than 90 days ahead cannot be changed yet."}
 
 
-def locked_reason(now, d):
+def locked_reason(now, d, cutoff=CUTOFF):
     """Why the customer can no longer change day d (a LOCKED text, English: the page translates it), or None if
-    they can. Any day from earliest_start(now) is open: tomorrow until the 8:30 PM cutoff, later days at any time."""
+    they can. Any day from earliest_start(now) is open: tomorrow until the cutoff, later days at any time."""
     today = now.date()
     if d < today:
         return LOCKED["past"]
     if d == today:
         return LOCKED["today"]
-    if d < earliest_start(now):
+    if d < earliest_start(now, cutoff):
         return LOCKED["cutoff"]
     if d > today + timedelta(days=AHEAD_DAYS):
         return LOCKED["far"]
     return None
 
 
-def can_change(now, d):
-    return locked_reason(now, d) is None
+def can_change(now, d, cutoff=CUTOFF):
+    return locked_reason(now, d, cutoff) is None
 
 
 # ---------------------------------------------------------------- delivery days and the planned quantity

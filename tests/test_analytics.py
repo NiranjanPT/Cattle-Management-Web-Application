@@ -308,7 +308,12 @@ def test_page_renders_with_data_and_in_marathi(fresh_db, farm):
     assert 'id="an"' in html and "chart.js@4.4.1" in html and 'data-sri="sha384-' in html
     assert "Litres sold" not in html and "Sales per period in rupees, milk and shop" in html
     assert html.count('class="an-tile"') == 6 and html.count('data-period=') == 7
-    assert '<a class="back"' not in html  # a top page: no Back bar
+    # F-06: a ← Back to the dashboard, like every page but the home page, the login page and the dashboard
+    assert re.search(r'<a class="back"[^>]*href="/dashboard"', html)
+    # the tiles' links are in the page itself (the script changes them with the period)
+    assert re.search(r'data-kpi="produced" href="/records/milk\?from=\d{4}-\d\d-\d\d&amp;to=\d{4}-\d\d-\d\d"', html)
+    assert 'data-kpi="herd" href="/cattle"' in html and 'href="#"' not in html.split('class="an-tiles"')[-1].split("</nav>")[0]
+    assert "{n} new" in html and "+{n} new" not in html  # the sign comes only with a count above 0 (analytics.js)
     admin.client.set_cookie("lang", "mr")
     html = admin.get("/admin/analytics").get_data(as_text=True)
     assert "विश्लेषण" in html and "एक जनावर एकापेक्षा जास्त गटांत असू शकते." in html

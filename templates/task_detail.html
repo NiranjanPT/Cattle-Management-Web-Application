@@ -14,10 +14,10 @@
     <dt>{{ _('What') }}</dt><dd>{{ _(TASK_KINDS[t.kind]) }}{% if t.item %}: {{ t.item|dv }}{% endif %}{% if t.repeat != 'none' %} · {{ _(REPEATS[t.repeat])|lower }}{% endif %}</dd>
     <dt>{{ _('Due') }}</dt><dd><span class="badge {{ 'bad' if late else 'warn' if t.due_date == today }}">{{ (_('Overdue') ~ ' · ') if late }}{{ t.due_date|fdate('%a %d %b %Y') }}</span></dd>
     <dt>{{ _('Animals') }}</dt><dd>{{ _('Whole herd') if t.all_animals else (t.tags or '—') }}</dd>
-    <dt>{{ _('Assigned to') }}</dt><dd>{{ t.assignee|dv or _('Nobody yet') }}</dd>
+    <dt>{{ _('Assigned to') }}</dt><dd>{{ t.assignee|dn or _('Nobody yet') }}</dd>
     {% if t.notes %}<dt>{{ _('Notes') }}</dt><dd>{{ t.notes|dv }}</dd>{% endif %}
     {% if t.submitted_at %}<dt>{{ _('Submitted') }}</dt><dd>{{ t.submitted_at|dt }}</dd>{% endif %}
-    {% if t.approved_at %}<dt>{{ _('Approved') }}</dt><dd>{{ t.approved_at|dt }}{% if t.approver %} · {{ t.approver|dv }}{% endif %}</dd>{% endif %}
+    {% if t.approved_at %}<dt>{{ _('Approved') }}</dt><dd>{{ t.approved_at|dt }}{% if t.approver %} · {{ t.approver|dn }}{% endif %}</dd>{% endif %}
   </dl>
   {% if t.kind == 'havan' and t.status != 'Done' %}{% set a = agni_on(t.due_date) %}<p class="agni {{ 'good' if a.good_for_havan else 'bad' }}">🔥 {{ _(a.note) }}</p>{% endif %}
 
@@ -58,7 +58,7 @@
   {% if events %}<ol class="history">
     {% for e in events %}<li><span class="muted small">{{ e.created_at|dt }}</span>
       <div><b>{{ _(TASKFLOW.ACTIONS[e.action]) }}</b>{% if e.action == 'assign' %}: {{ e.note|dv if e.note else _('To assign') }}{% endif %}
-        {% if e.full_name %}<span class="muted small">· {{ e.full_name|dv }}</span>{% endif %}</div>
+        {% if e.full_name %}<span class="muted small">· {{ e.full_name|dn }}</span>{% endif %}</div>
       {% if e.note and e.action != 'assign' %}<div class="{{ 'remark' if e.action == 'rework' else 'muted' }} small">{{ e.note|dv }}</div>{% endif %}</li>{% endfor %}
   </ol>
   {% else %}<p class="muted">{{ _('No history recorded for this task.') }}</p>{% endif %}

@@ -2,7 +2,7 @@
 {% block content %}
 <h1>{{ _('Check the import') }}: {{ _(spec.title) }}</h1>
 <div class="card">
-  <p><b>{{ file }}</b>: {{ _('{n} rows', n=total) }}.
+  <p><b>{{ file }}</b>: {{ plural(total, '{n} row', '{n} rows') }}.
     <span class="badge ok">{{ _('{n} ready to import', n=good) }}</span>
     {% if bad %}<span class="badge bad">{{ _('{n} with problems, will be skipped', n=bad) }}</span>{% endif %}</p>
   {% if ignored %}<p class="muted small">{{ _('Columns not used') }}: {{ ignored|join(', ') }}</p>{% endif %}

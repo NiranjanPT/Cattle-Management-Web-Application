@@ -3,10 +3,10 @@
    (_milk_sub_card.html, which come back to this sheet) and a payment. The page loads it into a side sheet; with
    ?open= the server puts it on the page itself. Needs: r, earliest, bill, month, pay_modes, back_url. #}
 {% import "_milk.html" as m with context %}{% set s = r.sub %}
-<div class="sheet-head"><h2 id="sheet-title">{{ s.full_name|dv }} · {{ s.milk|dv }}</h2>
+<div class="sheet-head"><h2 id="sheet-title">{{ s.full_name|dn }} · {{ s.milk|dv }}</h2>
   <button type="button" class="ghost sm" data-close aria-label="{{ _('Close') }}">✕</button></div>
 <p class="milk-line">{{ m.terms(r.now_terms) }} · {{ _(s.slot) }} · {{ m.sub_state(r) }}</p>
-<p class="small">{% if s.phone %}{{ s.phone }} · {% endif %}{{ s.address }}</p>
+<p class="small">{% if s.phone %}{{ s.phone }} · {% endif %}{{ s.address|dn }}</p>
 <p class="milk-line">{{ _('Balance due') }}: <b data-cell="due">{{ bill.due|money }}</b>
   <a class="btn ghost sm" href="{{ url_for('milk_bill_admin', uid=s.customer_id) }}">🧾 {{ _('Bill') }}</a></p>
 
@@ -30,8 +30,8 @@
 
 {% set admin = true %}{% include "_milk_sub_card.html" %}
 <details class="milk-forms"><summary>₹ {{ _('Record payment') }}</summary>
-  <form method="post" action="{{ url_for('milk_payment_add') }}" class="stack" data-inline data-inline-done="✓">
-    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back_url }}">
+  <form method="post" action="{{ url_for('milk_payment_add') }}" class="stack" data-inline data-inline-done="✓" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="request_id" value="{{ new_request_id() }}"><input type="hidden" name="back" value="{{ back_url }}">
     <input type="hidden" name="customer_id" value="{{ s.customer_id }}"><input type="hidden" name="month" value="{{ month }}">
     <label>{{ _('Amount (₹)') }} <input type="number" name="amount" min="0.01" step="0.01" inputmode="decimal" required></label>
     <label>{{ _('Mode') }} <select name="mode">{% for md in pay_modes %}<option value="{{ md }}">{{ _(md) }}</option>{% endfor %}</select></label>

@@ -333,6 +333,25 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }, true);
 
+  // ---- forms that save (form[data-once], POST only): while one press is being sent, another is ignored, so a
+  // double click can't send it twice. The form works again when the page comes back from the browser's Back
+  // button, and an inline form when its answer has come (or failed, or took longer than 20 s). Registered after
+  // the confirm question: a cancelled question stops the event before it gets here, so nothing is held.
+  const sending = new WeakSet();
+  document.addEventListener('submit', e => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-once')) return;
+    if (sending.has(form)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    sending.add(form);
+  }, true);
+  window.addEventListener('pageshow', e => {
+    if (e.persisted) document.querySelectorAll('form[data-once]').forEach(f => sending.delete(f));
+  });
+
   // ---- inline forms (form[data-inline]): sent without leaving the page; the server answers with JSON. Then the
   // row goes (data-inline-remove), shows a word (data-inline-done) or gets its new values ([data-cell] by name).
   // Without JavaScript they are ordinary forms that come back to the page.
@@ -345,15 +364,24 @@ document.addEventListener('DOMContentLoaded', () => {
     const buttons = [...form.querySelectorAll('button')];
     buttons.forEach(b => { b.disabled = true; });
     let answer;
+    const stop = new AbortController();
+    const slow = setTimeout(() => stop.abort(), 20000);  // the server gives up sooner (15 s): this is a last resort
     try {
       // getAttribute: buttons named "action" would hide the form's own .action property
-      const r = await fetch(form.getAttribute('action'), { method: 'POST', body, headers: { Accept: 'application/json' } });
+      const r = await fetch(form.getAttribute('action'), { method: 'POST', body, headers: { Accept: 'application/json' },
+                                                           signal: stop.signal });
       answer = await r.json();
     } catch (err) {
-      answer = { ok: false, message: document.body.dataset.tNet };  // offline, or the session ended
+      answer = { ok: false, message: document.body.dataset.tNet };  // offline, too slow, or the session ended
+    } finally {
+      clearTimeout(slow);
+      sending.delete(form);
     }
     buttons.forEach(b => { b.disabled = false; });
     toast(answer.message, answer.ok);
+    // a form saved once (a payment): the next payment from it is a new one, whatever this answer was
+    const newId = () => { if (answer.request_id && form.elements.request_id) form.elements.request_id.value = answer.request_id; };
+    newId();
     if (!answer.ok) return;
     if ('waiting' in answer) setWaiting(answer.waiting, answer.waiting_text);
     const row = form.closest('[data-row]') || form.closest('.sheet, .sheet-inline') || document;
@@ -384,6 +412,7 @@ document.addEventListener('DOMContentLoaded', () => {
       form.replaceWith(span('done', form.dataset.inlineDone));
     } else if (form.elements.amount) {
       form.reset();
+      newId();  // reset() must not bring back the id already used
     }
   });
   document.querySelectorAll('form[data-inline]').forEach(inline);

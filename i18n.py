@@ -9,6 +9,7 @@ Text people type themselves (animal names, notes, products...) is machine-transl
 see machine_translate below and data_text in app.py.
 """
 import html
+import re
 from concurrent.futures import ThreadPoolExecutor, wait
 
 from deep_translator import MyMemoryTranslator
@@ -345,6 +346,7 @@ MR = {
     "Oldest first": "जुने आधी",
     "Clear": "साफ करा",
     "{n} accounts": "{n} खाती",
+    "{n} account": "{n} खाते",
     "Everyone in {city}": "{city} मधील सर्व",
     "No orders found.": "ऑर्डर सापडल्या नाहीत.",
     "{date}, {time}": "{date}, {time}",
@@ -362,6 +364,7 @@ MR = {
     "Sun from Bharani pada 3 to Rohini pada 1": "सूर्य भरणीच्या तिसऱ्या चरणापासून रोहिणीच्या पहिल्या चरणापर्यंत",
     "Sunrise": "सूर्योदय",
     "{n} farm events": "गोठ्यातील {n} नोंदी",
+    "{n} farm event": "गोठ्यातील {n} नोंद",
     "Tithi and nakshatra are shown as they stand at sunrise in {place}, calculated with the PyEphem astronomy "
     "library and the Lahiri ayanamsa; on days when a tithi or nakshatra changes near sunrise, check a local "
     "panchang for muhurta timing.":
@@ -441,6 +444,7 @@ MR = {
     "Add animal": "जनावर जोडा",
     "Search tag, name or breed": "टॅग, नाव किंवा जात शोधा",
     "{n} animals": "{n} जनावरे",
+    "{n} animal": "{n} जनावर",
     "Tag": "टॅग",
     "Breed": "जात",
     "Sex": "लिंग",
@@ -638,6 +642,49 @@ MR = {
     "{name} removed.": "{name} यांचे खाते काढले.",
     "You cannot remove your own account.": "तुम्ही स्वतःचे खाते काढू शकत नाही.",
     "Please log in to continue.": "पुढे जाण्यासाठी कृपया लॉग इन करा.",
+    # the milk cutoff on Milk Settings
+    "Cutoff for tomorrow's changes": "उद्याच्या बदलांची अंतिम वेळ",
+    "Customers can change tomorrow's milk until": "ग्राहक उद्याचे दूध या वेळेपर्यंत बदलू शकतात",
+    "Now: {time}. Days after tomorrow can be changed any time.": "सध्या: {time}. परवापासूनचे दिवस कधीही बदलता येतात.",
+    "Choose a time from 12:00 noon to 11:30 PM, in steps of 5 minutes.":
+        "दुपारी 12:00 ते रात्री 11:30 दरम्यान, 5 मिनिटांच्या टप्प्यांत वेळ निवडा.",
+    "Cutoff saved: changes for tomorrow close at {time}.": "अंतिम वेळ जतन केली: उद्याचे बदल {time} ला बंद होतील.",
+    "Changes for tomorrow closed at {time}.": "उद्याचे बदल {time} ला बंद झाले.",
+    # the admin's Marathi words page
+    "Marathi words": "मराठी शब्द",
+    "Typed text is shown in Marathi on Marathi pages: notes and products by their meaning, names of people, animals"
+    " and places written by sound. Correct any of them here; a correction is never changed by an automatic translation.":
+        "मराठी पानांवर टाइप केलेला मजकूर मराठीत दिसतो: नोंदी आणि उत्पादने त्यांच्या अर्थाने, आणि माणसे, जनावरे व"
+        " ठिकाणांची नावे उच्चारानुसार. येथे कोणताही शब्द दुरुस्त करा; स्वयंचलित भाषांतर दुरुस्ती कधीही बदलत नाही.",
+    "English or Marathi": "इंग्रजी किंवा मराठी",
+    "Kind": "प्रकार",
+    "Meaning": "अर्थ",
+    "Name by sound": "उच्चारानुसार नाव",
+    "{n} word": "{n} शब्द",
+    "{n} words": "{n} शब्द",
+    "{n} corrected": "{n} दुरुस्त",
+    "Add a correction": "दुरुस्ती जोडा",
+    "English": "इंग्रजी",
+    "Marathi": "मराठी",
+    "patil, or a whole note": "patil, किंवा पूर्ण नोंद",
+    "Corrected": "दुरुस्त केले",
+    "Automatic": "स्वयंचलित",
+    "Marathi for {word}": "{word} साठी मराठी",
+    "No words yet: they appear here when Marathi pages show typed text.":
+        "अजून शब्द नाहीत: मराठी पाने टाइप केलेला मजकूर दाखवतील तेव्हा ते येथे येतील.",
+    "Remove the {n} automatic translations? Your corrections are kept; pages ask for the others again.":
+        "{n} स्वयंचलित भाषांतरे काढायची? तुमच्या दुरुस्त्या राहतील; बाकीची पाने पुन्हा मागवतील.",
+    "Clear automatic ones": "स्वयंचलित भाषांतरे काढा",
+    "Removed {n} automatic translations. Pages ask for them again when they need them.":
+        "{n} स्वयंचलित भाषांतरे काढली. गरज लागेल तेव्हा पाने ती पुन्हा मागवतील.",
+    "Fill in the English text, the kind and the Marathi (up to 500 characters each).":
+        "इंग्रजी मजकूर, प्रकार आणि मराठी भरा (प्रत्येकी 500 अक्षरांपर्यंत).",
+    "A name is corrected one word at a time, in English letters only (like patil).":
+        "नाव एका वेळी एक शब्द, फक्त इंग्रजी अक्षरांत दुरुस्त करा (उदा. patil).",
+    "Saved: {source} is shown as {marathi}. Automatic translations never change it.":
+        "जतन केले: {source} आता {marathi} असे दिसेल. स्वयंचलित भाषांतर हे कधीही बदलणार नाही.",
+    "We could not confirm that this was saved. Please check before trying again.":
+        "हे जतन झाले की नाही याची खात्री करता आली नाही. पुन्हा प्रयत्न करण्यापूर्वी कृपया तपासा.",
     "Kept: milk bills": "ठेवले: दुधाची बिले",
     "Kept: orders": "ठेवले: ऑर्डर",
     "This account has records that are kept. Untick Account active to stop them logging in.":
@@ -667,6 +714,7 @@ MR = {
     "An Excel file with the right column names, an example row and an Instructions sheet. Fill it in, then upload it here as .xlsx or as CSV UTF-8.": "योग्य स्तंभ नावे, एक उदाहरण ओळ आणि सूचना पत्रक असलेली Excel फाइल. ती भरा आणि .xlsx किंवा CSV UTF-8 म्हणून येथे अपलोड करा.",
     "Check the import": "आयात तपासा",
     "{n} rows": "{n} ओळी",
+    "{n} row": "{n} ओळ",
     "{n} ready to import": "{n} आयातीसाठी तयार",
     "{n} with problems, will be skipped": "{n} मध्ये त्रुटी, वगळल्या जातील",
     "Columns not used": "न वापरलेले स्तंभ",
@@ -712,6 +760,7 @@ MR = {
     "{col}: {tag} is not a female.": "{col}: {tag} मादी नाही.",
     "{col}: {tag} appears more than once in this file.": "{col}: {tag} या फाइलमध्ये एकापेक्षा जास्त वेळा आहे.",
     "{n} records": "{n} नोंदी",
+    "{n} record": "{n} नोंद",
     "This file has the columns of {right}, not {chosen}, so it is checked as {right}.":
         "या फाइलमध्ये {chosen} ऐवजी {right} चे स्तंभ आहेत, म्हणून ती {right} म्हणून तपासली आहे.",
     "{col}: no animal with tag {tag} in the register or in this file.": "{col}: टॅग {tag} चे जनावर नोंदवहीत किंवा या फाइलमध्ये नाही.",
@@ -723,6 +772,7 @@ MR = {
     "Number, 0 or more, for example 12.5.": "संख्या, 0 किंवा जास्त, उदा. 12.5.",
     "One of: {options}.": "यापैकी एक: {options}.",
     "Blank means {value}.": "रिकामे ठेवल्यास {value}.",
+    "Blank: not recorded.": "रिकामे: नोंद नाही.",
     "Text, for example: {examples}.": "मजकूर, उदा.: {examples}.",
     "Text.": "मजकूर.",
     "Blank: worked out from the service date (283 days; 310 for buffaloes).": "रिकामे ठेवल्यास रेतनाच्या तारखेवरून काढली जाते (283 दिवस; म्हशींसाठी 310).",
@@ -794,6 +844,8 @@ MR = {
     "Milk and pregnancy": "दूध व गाभण स्थिती",
     "{n} days to go": "{n} दिवस बाकी",
     "{n} days past": "{n} दिवस उलटले",
+    "{n} day to go": "{n} दिवस बाकी",
+    "{n} day past": "{n} दिवस उलटला",
     "{tag}: this reminder was already answered.": "{tag}: या स्मरणपत्राचे उत्तर आधीच दिले आहे.",
     "{tag}: heat observed, so the service of {date} has not taken. A Re-inseminate task for today is waiting for the admin to assign.":
         "{tag}: माज दिसला, म्हणजे {date} चे रेतन यशस्वी झाले नाही. आजचे «पुन्हा रेतन करा» हे काम प्रशासकाने कोणाला तरी देण्याची वाट पाहत आहे.",
@@ -849,9 +901,12 @@ MR = {
     "All active animals of this nakshatra": "या नक्षत्राची सर्व सक्रिय जनावरे",
     "Choose a nakshatra to open the register filtered to it.": "त्या नक्षत्राची जनावरे नोंदवहीत पाहण्यासाठी नक्षत्र निवडा.",
     "{n} active animals without a nakshatra": "नक्षत्र नोंदलेले नसलेली {n} सक्रिय जनावरे",
+    "{n} active animal without a nakshatra": "नक्षत्र नोंदलेले नसलेले {n} सक्रिय जनावर",
     "See it on the website": "वेबसाइटवर पाहा",
     "{n} cow": "{n} गाय",
     "{n} cows": "{n} गाई",
+    "{n} buffalo": "{n} म्हैस",
+    "{n} buffaloes": "{n} म्हशी",
     "{n} bull": "{n} वळू",
     "{n} bulls": "{n} वळू",
     "No animals": "गोवंश नाही",
@@ -1145,6 +1200,14 @@ MR = {
     "Choose how it was paid.": "पैसे कसे दिले ते निवडा.",
     "Payment of {amount} recorded.": "{amount} चा भरणा नोंदवला.",
     "Payment removed.": "भरणा काढला.",
+    # typed text with a fixed meaning (the machine got these wrong: "chhaas" is ताक, curd is "set", not "kept")
+    "Masala chhaas": "मसाला ताक",
+    "Set overnight in clay pots.": "मातीच्या भांड्यांत रात्रभर लावलेले दही.",
+    "This payment was already recorded.": "हा भरणा आधीच नोंदवला आहे.",
+    "A payment of {amount} on {date} was already saved from this form. The new values were not saved: check the bill,"
+    " then record it again if it is a new payment.":
+        "या फॉर्ममधून {date} चा {amount} भरणा आधीच जतन झाला आहे. नवीन माहिती जतन झाली नाही: बिल तपासा, आणि हा"
+        " नवीन भरणा असेल तर पुन्हा नोंदवा.",
     # My milk: the subscribe form, the summary line, the month calendar and the day dialog
     "Litres per day": "दररोज लिटर",
     "Half a litre less": "अर्धा लिटर कमी",
@@ -1277,7 +1340,7 @@ MR = {
     "Herd": "कळप",
     "Milk {m} · Shop {s}": "दूध {m} · दुकान {s}",
     "{x} billed": "बिल {x}",
-    "+{n} new · −{s} stopped": "+{n} नवे · −{s} बंद",
+    "{n} new · {s} stopped": "{n} नवे · {s} बंद",
     "{x} L per cow a day": "प्रति गाय दररोज {x} लि.",
     "+{n} added in this period": "या काळात +{n} नवीन",
     "Milking {m} · Pregnant {p} · Dry {d} · Heifers {h} · Calves {c}":
@@ -1345,7 +1408,7 @@ MR = {
     "Category: choose one of the list.": "प्रकार: यादीतील एक निवडा.",
     "Unit: required.": "एकक: आवश्यक.",
     "Cross %": "संकर %",
-    "{tag} already has a {session} milk record for {date}.": "{tag} ची {date} ची {session} दुधाची नोंद आधीच आहे.",
+    "{tag} already has the {session} milk record for {date}.": "{tag} ची {date} ची {session} दुधाची नोंद आधीच आहे.",
     "Open the saved record to change it": "बदलण्यासाठी आधीची नोंद उघडा",
     "This record is already saved.": "ही नोंद आधीच जतन केली आहे.",
     "Tag {tag}: the {session} milk record for {date} is already in the register.":
@@ -1365,6 +1428,132 @@ MR = {
 
 MONTHS_MR = ["जाने", "फेब्रु", "मार्च", "एप्रि", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"]
 WEEKDAYS_MR = ["सोम", "मंगळ", "बुध", "गुरु", "शुक्र", "शनि", "रवि"]  # Monday first, like date.weekday()
+
+
+# ---------------------------------------------------------------- names written by sound (Marathi letters)
+# People's, animals' and places' names are not translated (Patil is not "a village headman"): they are written in
+# Marathi letters by sound. Google Input Tools does it best; when it can't be reached, translit_local's rules do it
+# for that page only (never saved, so Google is asked again later). Tokens that are not words stay as typed and are
+# never sent anywhere: phone numbers, emails, links, pincodes, tag and ID numbers, short capital abbreviations.
+DEVANAGARI = re.compile(r"[\u0900-\u097F]")
+_KEEP = re.compile(r"""(?x)
+    [^@\s]+@[^@\s]+          # an email
+  | (?:https?://|www\.)\S+    # a link
+  | \S*\d\S*                  # anything with a digit: phone, pincode, tag (GIR-101), house number, INAPH
+  | [A-Z]{2,3}                 # a short capital abbreviation: HF, NDDB-like
+""")
+
+
+def keep_as_typed(token):
+    """True for a token that must stay as typed (and is never sent to a service): also a word in Marathi letters
+    already, or with letters beyond plain English ones (Zoë, José), which the rules and Google can't write."""
+    return bool(_KEEP.fullmatch(token)) or bool(re.search(r"[^\x00-\x7f]", token))
+
+
+def name_words(text):
+    """The words of a name or address that are written by sound (lower case, each once)."""
+    out = []
+    for chunk in text.split():
+        if keep_as_typed(chunk.strip(".,;:()")):
+            continue
+        out += [w.lower() for w in re.findall(r"[A-Za-z]+", chunk)]
+    return list(dict.fromkeys(out))
+
+
+def by_sound(text, lookup):
+    """`text` with each word that name_words finds replaced by lookup(word) (None: the word stays as typed)."""
+    def chunk(c):
+        if keep_as_typed(c.strip(".,;:()")):
+            return c
+        return re.sub(r"[A-Za-z]+", lambda m: lookup(m.group(0).lower()) or m.group(0), c)
+    return re.sub(r"\S+", lambda m: chunk(m.group(0)), text)
+
+
+_V = {"a": "", "aa": "ा", "i": "ि", "ee": "ी", "ii": "ी", "u": "ु", "oo": "ू", "uu": "ू", "e": "े", "ai": "ै",
+      "o": "ो", "au": "ौ"}
+_V_START = {"a": "अ", "aa": "आ", "i": "इ", "ee": "ई", "ii": "ई", "u": "उ", "oo": "ऊ", "uu": "ऊ", "e": "ए",
+            "ai": "ऐ", "o": "ओ", "au": "औ"}
+_C = {"ksh": "क्ष", "chh": "छ", "kh": "ख", "gh": "घ", "ch": "च", "jh": "झ", "th": "थ", "dh": "ध", "ph": "फ",
+      "bh": "भ", "sh": "श", "k": "क", "g": "ग", "c": "क", "j": "ज", "t": "त", "d": "द", "n": "न", "p": "प",
+      "b": "ब", "m": "म", "y": "य", "r": "र", "l": "ल", "v": "व", "w": "व", "s": "स", "h": "ह", "f": "फ", "z": "झ",
+      "q": "क", "x": "क्स"}
+_HALANT, _ANUSVARA = "्", "ं"
+
+
+def _parts(word):
+    """The word as [("c", consonant) | ("v", vowel)], longest spellings first (chh before ch before c)."""
+    out, i = [], 0
+    while i < len(word):
+        for size in (3, 2, 1):
+            piece = word[i:i + size]
+            if piece in _C and len(piece) == size:
+                out.append(("c", piece))
+                break
+            if piece in _V and len(piece) == size:
+                out.append(("v", piece))
+                break
+        else:
+            return None  # a letter the rules don't know: leave the word as typed
+        i += size
+    return out
+
+
+def translit_local(word):
+    """A name written in Marathi letters by rules (Shruti → श्रुती, Niranjan → निरंजन, Kamdhenu → कामधेनु). Only
+    a stand-in when Google Input Tools can't be reached: shown on that page, never saved."""
+    parts = _parts(word.lower())
+    if not parts:
+        return word
+    out = []
+    for i, (kind, p) in enumerate(parts):
+        nxt = parts[i + 1] if i + 1 < len(parts) else None
+        last = nxt is None
+        if kind == "v":
+            prev = parts[i - 1] if i else None
+            if prev is None or prev[0] == "v":
+                out.append(_V_START[p])
+            elif last and p == "a":
+                out.append("ा")  # Radha, Ganga: a final a is long
+            elif last and p == "i":
+                out.append("ी")  # Shruti, Gauri
+            else:
+                out.append(_V[p])
+            continue
+        # a consonant
+        if p in ("n", "m") and nxt and nxt[0] == "c" and i and parts[i - 1][0] == "v":
+            if p == "m" and parts[i - 1][1] == "a" and nxt[1] not in ("b", "p", "bh", "ph"):
+                if out and out[-1] == "":  # the short a just written becomes long: Kam-dhenu, Ram-das
+                    out[-1] = "ा"
+                out.append(_C["m"])
+                continue
+            out.append(_ANUSVARA)  # Niranjan, Sundar, Ganga: n or m before a consonant
+            continue
+        out.append(_C[p])
+        if nxt and nxt[0] == "c":
+            out.append(_HALANT)  # a cluster: Shruti's shr, Krishna's shn
+    return "".join(out)
+
+
+INPUT_TOOLS = "https://inputtools.google.com/request"
+
+
+def transliterate(words, timeout=4, workers=6):
+    """{word: Marathi letters} from Google Input Tools, for the words that came back within `timeout` seconds."""
+    import requests
+
+    def one(w):
+        r = requests.get(INPUT_TOOLS, params={"text": w, "itc": "mr-t-i0-und", "num": 1, "cp": 0, "cs": 1,
+                                              "ie": "utf-8", "oe": "utf-8"}, timeout=timeout)
+        data = r.json()
+        if data[0] != "SUCCESS" or not data[1][0][1]:
+            raise RuntimeError("Google Input Tools gave no answer")
+        return data[1][0][1][0]
+
+    pool = ThreadPoolExecutor(max_workers=workers)
+    jobs = {pool.submit(one, w): w for w in words if w and len(w) <= 60}
+    done, _ = wait(jobs, timeout=timeout + 1)
+    pool.shutdown(wait=False, cancel_futures=True)
+    return {jobs[f]: f.result() for f in done if f.exception() is None and DEVANAGARI.search(f.result() or "")}
 
 
 MYMEMORY_LANGS = {"mr": "mr-IN"}
@@ -1390,6 +1579,12 @@ def machine_translate(texts, lang="mr", email=None, timeout=12, workers=6):
     done, _ = wait(jobs, timeout=timeout)
     pool.shutdown(wait=False, cancel_futures=True)  # requests have no timeout of their own; don't wait for them
     return {jobs[f]: f.result() for f in done if f.exception() is None}
+
+
+def plural(n, one, many, lang, shown=None, **kw):
+    """A count in the visitor's language: `one` ("{n} animal") for 1, else `many` ("{n} animals"), each with its
+    own Marathi. `shown`: n as written on the page ("1,200"), when it is not just the number."""
+    return translate(one if n == 1 else many, lang, n=n if shown is None else shown, **kw)
 
 
 def translate(text, lang, **kw):

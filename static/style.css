@@ -800,6 +800,7 @@ a.an-tile:hover { border-color: var(--accent); color: var(--text); }
 @media (min-width: 700px) {
   .an-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .an-chart { height: 290px; }
+  .an-chart.is-breed { height: auto; }  /* By breed: the legend under the bars needs the room */
 }
 /* a desktop: one screen, no page scroll. Needs attention is the right column; the charts fill the height left */
 @media (min-width: 1100px) and (min-height: 640px) {
@@ -835,6 +836,7 @@ a.an-tile:hover { border-color: var(--accent); color: var(--text); }
     scrollbar-width: none; overscroll-behavior-x: contain; }
   .an-charts::-webkit-scrollbar { display: none; }
   .an-chart { flex: 0 0 88%; scroll-snap-align: center; height: 300px; }
+  .an-chart.is-breed { height: auto; }  /* By breed: the legend under the bars needs the room */
   .an-donut { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   .an-donut .an-canvas { min-height: 130px; }
   .an-legend { flex-direction: row; flex-wrap: wrap; overflow: visible; }
