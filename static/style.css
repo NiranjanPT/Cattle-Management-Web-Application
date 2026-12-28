@@ -24,7 +24,7 @@ a:hover { color: var(--accent-dark); }
 /* keyboard focus is always visible */
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 main:focus, .tabpanel:focus:not(:focus-visible) { outline: none; }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.sr-only { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .skip { position: absolute; left: 12px; top: -80px; z-index: 50; background: var(--accent); color: var(--accent-ink); padding: 10px 16px;
   border-radius: 8px; font-weight: 600; text-decoration: none; }
 .skip:focus { top: 12px; color: var(--accent-ink); }
@@ -150,14 +150,14 @@ th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--bor
 th { font-size: 16px; color: var(--muted); font-weight: 600; background: var(--surface-2); }
 td.n, th.n { text-align: right; }
 table.compact td { padding: 6px 8px; }
-.table-wrap { overflow-x: auto; }
+/* position: relative keeps a hidden heading (.sr-only, .when-text) inside the box that scrolls, so a wide table never
+   makes the whole page scroll sideways on a phone */
+.table-wrap { overflow-x: auto; position: relative; }
 /* lists scroll inside their card, with the heading row kept in view */
 .table-wrap.scroll { max-height: min(72vh, 1400px); overflow: auto; padding: 0; }
 .table-wrap.scroll th { position: sticky; top: 0; z-index: 1; box-shadow: inset 0 -1px 0 var(--border); }
 td.acts, td.acts form { white-space: nowrap; }
 td.acts form { display: inline; }
-/* answer buttons side by side (Pregnant / Not pregnant, Yes / No) keep a gap between them */
-.breeding-reminders td.acts form + form { margin-left: 8px; }
 td a:not(.btn) { display: inline-flex; align-items: center; min-height: var(--tap); white-space: nowrap; }
 td.acts a:not(.btn) { padding: 0 6px; }
 td:has(> a:not(.btn)), td:has(> .btn), td:has(> form) { padding-top: 0; padding-bottom: 0; vertical-align: middle; }
@@ -195,7 +195,7 @@ select[data-status=Confirmed] { background: var(--accent-soft); color: var(--acc
 select[data-status=Delivered] { background: var(--good-soft); color: var(--good); }
 select[data-status=Cancelled] { background: var(--danger-soft); color: var(--danger); }
 .orders-table .delivery-date { align-items: center; }
-.orders-table .when-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.orders-table .when-text { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .delivery-date:not([hidden]) + .delivery-none { display: none; }
 .js .row-save.idle { visibility: hidden; }
 .delivery-date { display: flex; align-items: flex-end; gap: 8px 16px; }
@@ -845,3 +845,21 @@ a.an-tile:hover { border-color: var(--accent); color: var(--text); }
   .an-top { flex-direction: column; align-items: stretch; gap: 0; }
 }
 @media print { .an-page { height: auto !important; } .an-dots, .an-custom { display: none; } }
+
+/* ---------------------------------------------------------------- a form's problem, beside its field (_fields.html) */
+.field-error { display: block; margin-top: 4px; color: var(--danger); font-size: 15px; font-weight: 600; }
+.field-error a { color: inherit; }
+[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+
+/* ---------------------------------------------------------------- breeding reminders (_breeding_reminders.html):
+   each reminder is a grid row, the answer buttons wrap on their own line under the question rather than widening
+   the card, at every width and in both languages (Marathi labels are longer). */
+.breeding-reminders, .breeding-reminders tbody { display: block; width: 100%; }
+.breeding-reminders tr { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: 0 10px;
+  align-items: start; border-bottom: 1px solid var(--border); padding: 6px 0; }
+.breeding-reminders tr.one { grid-template-columns: minmax(0, 1fr); }
+.breeding-reminders td { display: block; border: 0; padding: 0; min-width: 0; }
+.breeding-reminders td.acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  justify-content: flex-end; white-space: normal; margin-top: 6px; }
+.breeding-reminders td.acts form + form { margin-left: 0; }
+.breeding-reminders td.acts button { white-space: nowrap; }

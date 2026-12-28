@@ -1,0 +1,12 @@
+{# A form's problems beside their fields. `errors`: {field: message} from app.field_errors. Use as
+   {% import "_fields.html" as fx with context %} ... <input name="x"{{ fx.inv('x') }}>{{ fx.err('x') }} #}
+{% macro err(name) -%}
+  {%- if errors and errors.get(name) %}<span class="field-error" id="err-{{ name }}" role="alert">{{ errors[name] }}</span>{% endif -%}
+{%- endmacro %}
+{% macro inv(name) -%}
+  {%- if errors and errors.get(name) %} aria-invalid="true" aria-describedby="err-{{ name }}"{% endif -%}
+{%- endmacro %}
+{# a form's value: what was typed (after a problem) or what is saved; '' for none #}
+{% macro val(name) -%}
+  {{- form[name] if form and form.get(name) is not none else '' -}}
+{%- endmacro %}

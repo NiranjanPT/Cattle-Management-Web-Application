@@ -135,3 +135,18 @@ def test_marathi_tiles(fresh_db, farm):
     html = page(b)
     assert {"गाभण", "दुभती", "आटलेली", "तपासणीच्या प्रतीक्षेत", "आजचे दूध", "प्रलंबित ऑर्डर"} <= set(tiles(html))
     assert "लवकरच येणारे" in html
+
+
+def test_the_dashboard_sends_its_own_reads_together(fresh_db, farm, monkeypatch):
+    """The page's own reads go in one round trip (q_many), so it holds its connection for less time; the tiles and
+    cards above stay the same (the other tests here). 7f5898d: 24 statements, one after another."""
+    monkeypatch.setattr(fresh_db, "QUERY_STATS", True)
+    sent = []
+    many = fresh_db.q_many
+    monkeypatch.setattr(fresh_db, "q_many", lambda *qs: sent.append(len(qs)) or many(*qs))
+    for who in ("admin", "staff"):
+        sent.clear()
+        r = login(fresh_db, who, who + "123").get("/dashboard")
+        n = int(re.search(r'"(\d+) queries"', r.headers["Server-Timing"])[1])
+        assert n <= 20, (who, n)
+        assert sent and max(sent) >= 10, sent

@@ -19,7 +19,8 @@ TABLES = {"users", "cattle", "products", "orders", "order_items", "health_record
 
 MIGRATIONS = ["0001_initial_schema.py", "0002_tasks.py", "0003_text_translations.py", "0004_user_city_pincode.py",
               "0005_order_expected_delivery.py", "0006_home_delivery.py", "0007_breeding_reminders_genetics.py",
-              "0008_task_review.py", "0009_cattle_nakshatra.py", "0010_milk_subscriptions.py"]  # in order
+              "0008_task_review.py", "0009_cattle_nakshatra.py", "0010_milk_subscriptions.py",
+              "0011_milk_unique_translation_fixes.py"]  # in order
 
 
 def _migration_module(name="0001_initial_schema.py"):

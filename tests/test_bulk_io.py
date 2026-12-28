@@ -9,10 +9,9 @@ import pytest
 from openpyxl import Workbook, load_workbook
 from werkzeug.security import generate_password_hash
 
-from conftest import Browser, login
+from conftest import Browser, farm_today, login
 from services import bulk_io
 
-T = date.today()
 
 
 @pytest.fixture(scope="module")
@@ -70,6 +69,7 @@ def text(r):
 # ------------------------------------------------------------------ importing
 
 def test_valid_import_saves_nothing_until_confirmed(fresh_db, herd):
+    T = farm_today()
     b = login(fresh_db, "staff", "staff123")  # staff may import, not only admin
     before = count(fresh_db, "milk_records")
     rows = [["Tag number", "Date", "Session", "Litres", "Notes"],
@@ -114,6 +114,7 @@ def test_cattle_import_from_excel_links_mothers(fresh_db, herd):
 
 
 def test_file_with_bad_rows(fresh_db, herd):
+    T = farm_today()
     b = login(fresh_db, "staff", "staff123")
     before = count(fresh_db, "health_records")
     rows = [["Tag number", "Date", "Type", "Diagnosis / symptoms", "Cost (₹)"],
@@ -164,6 +165,7 @@ def test_a_file_sent_as_the_wrong_type_is_recognised(fresh_db, herd):
 
 
 def test_unknown_tag(fresh_db, herd):
+    T = farm_today()
     b = login(fresh_db, "staff", "staff123")
     rows = [["Tag number", "Date given", "Vaccine"], ["NOPE-9", str(T), "Brucellosis"]]
     page = text(upload(b, "vaccinations", "v.csv", csv_file(rows)))
@@ -196,6 +198,7 @@ def test_new_animals_need_new_unique_tags(fresh_db, herd):
 
 
 def test_problems_with_the_whole_file(fresh_db, herd):
+    T = farm_today()
     b = login(fresh_db, "staff", "staff123")
     no_litres = csv_file([["Tag number", "Date", "Session"], ["GIR-1", str(T), "Morning"]])
     page = text(upload(b, "milk", "m.csv", no_litres))
@@ -210,10 +213,13 @@ def test_problems_with_the_whole_file(fresh_db, herd):
 
 
 def test_the_database_refusing_a_row_saves_none(fresh_db, herd):
+    T = farm_today()
     a = fresh_db
     b = login(a, "staff", "staff123")
     before = count(a, "milk_records")
-    rows = [["Tag number", "Date", "Session", "Litres"]] + [["GIR-1", str(T), "Morning", v] for v in ("1", "7.77", "2")]
+    # three days no other test here uses: one milk record per animal, day and session (migration 0011)
+    rows = [["Tag number", "Date", "Session", "Litres"]] + [["GIR-1", str(T - timedelta(days=700 + i)), "Morning", v]
+                                                           for i, v in enumerate(("1", "7.77", "2"))]
     page = text(upload(b, "milk", "m.csv", csv_file(rows)))
     with a.app.app_context():  # the second row will fail inside the database
         a.ex("CREATE FUNCTION refuse() RETURNS trigger AS $$ BEGIN IF NEW.litres = 7.77 THEN"
@@ -231,6 +237,7 @@ def test_the_database_refusing_a_row_saves_none(fresh_db, herd):
 
 
 def test_a_changed_preview_is_refused(fresh_db, herd):
+    T = farm_today()
     b = login(fresh_db, "staff", "staff123")
     page = text(upload(b, "milk", "m.csv", csv_file([["Tag number", "Date", "Session", "Litres"],
                                                      ["GIR-1", str(T), "Morning", "3"]])))
@@ -240,6 +247,7 @@ def test_a_changed_preview_is_refused(fresh_db, herd):
 
 
 def test_breeding_import_fills_expected_calving(fresh_db, herd):
+    T = farm_today()
     b = login(fresh_db, "staff", "staff123")
     served = T - timedelta(days=10)
     rows = [["Tag number", "Service date", "Method"], ["MUR-2", str(served), "Artificial insemination"]]
@@ -250,6 +258,7 @@ def test_breeding_import_fills_expected_calving(fresh_db, herd):
 
 
 def test_import_in_marathi(fresh_db, herd):
+    T = farm_today()
     b = login(fresh_db, "staff", "staff123")
     b.get("/lang/mr")
     page = text(upload(b, "milk", "m.csv", csv_file([["टॅग क्रमांक", "दिनांक", "वेळ", "लिटर"],
@@ -260,6 +269,7 @@ def test_import_in_marathi(fresh_db, herd):
 # ------------------------------------------------------------------ who may use it
 
 def test_customers_are_blocked(fresh_db, herd):
+    T = farm_today()
     b = login(fresh_db, "customer", "customer123")
     for url in ["/import", "/import?kind=milk", "/import/template/milk.xlsx", "/cattle/export.xlsx",
                 "/records/milk/export.xlsx"]:
@@ -274,6 +284,7 @@ def test_customers_are_blocked(fresh_db, herd):
 
 
 def test_buttons_on_the_pages(fresh_db, herd):
+    T = farm_today()
     b = login(fresh_db, "staff", "staff123")
     register = text(b.get("/cattle?status=&q=gir"))
     assert "Import CSV" in register and "/cattle/export.xlsx?status=&amp;q=gir" in register
@@ -291,6 +302,7 @@ def open_xlsx(r):
 
 
 def test_cattle_export_opens_with_filters(fresh_db, herd):
+    T = farm_today()
     b = login(fresh_db, "staff", "staff123")
     r = b.get("/cattle/export.xlsx?status=Active&q=gir")
     assert f'filename=cattle-register-{T}.xlsx' in r.headers["Content-Disposition"]
@@ -308,6 +320,7 @@ def test_cattle_export_opens_with_filters(fresh_db, herd):
 
 
 def test_records_export_applies_filters(fresh_db, herd):
+    T = farm_today()
     b = login(fresh_db, "staff", "staff123")
     r = b.get(f"/records/milk/export.xlsx?cattle_id={herd['cow']}&from={T}&to={T}")
     assert f"filename=milk-production-{T}.xlsx" in r.headers["Content-Disposition"]
@@ -361,10 +374,13 @@ def test_safe_cell():
 def test_big_herd_totals_show_on_the_dashboard_and_record_pages(fresh_db, herd):
     a = fresh_db
     with a.app.app_context():  # 600 days of milk for one cow, and a 120.4 L day today
+        # animals of its own, so no other test's milk record can be on the same day and session
+        add = "INSERT INTO cattle (tag_no, name, species, sex, status) VALUES (%s,%s,%s,'Female','Active')"
+        cow, buffalo = a.ex(add, ("BIG-1", "Surabhi", "Cow")), a.ex(add, ("BIG-2", "Rani", "Buffalo"))
         a.ex("INSERT INTO milk_records (cattle_id, date, session, litres)"
-             " SELECT %s, CURRENT_DATE - g, 'Morning', 5 FROM generate_series(1, 600) g", (herd["cow"],))
+             " SELECT %s, CURRENT_DATE - g, 'Morning', 5 FROM generate_series(1, 600) g", (cow,))
         a.ex("INSERT INTO milk_records (cattle_id, date, session, litres) VALUES (%s, CURRENT_DATE, 'Evening', 120.4)",
-             (herd["buffalo"],))
+             (buffalo,))
     b = login(a, "staff", "staff123")
     page = text(b.get("/records/milk"))
     total = count(a, "milk_records")

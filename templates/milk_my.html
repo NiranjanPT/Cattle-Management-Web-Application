@@ -39,6 +39,8 @@
     <button type="button" class="ghost sm" data-cal-move="next" aria-label="{{ _('Next month') }}" hidden>›</button>
   </div>
   <div class="mcal mcal-head" aria-hidden="true">{% for w in MILK.WEEKDAY_LABELS %}<span>{{ _(w) }}</span>{% endfor %}</div>
+  {# the month shown first, drawn straight from the page (static/app.js), so no second request for it #}
+  <script type="application/json" data-cal-first>{{ first_month|tojson }}</script>
   <div class="mcal" data-cal-grid></div>
   <p class="small muted" data-cal-status>{{ _('Loading…') }}</p>
   <noscript><p>{{ _('The calendar needs JavaScript. You can still change your plan in Settings and see every day on My bill.') }}</p></noscript>

@@ -339,3 +339,11 @@ CREATE TABLE milk_payments (
 );
 CREATE INDEX idx_milk_payments_customer ON milk_payments (customer_id, date);
 ALTER TABLE orders ADD COLUMN bill_with_milk INTEGER NOT NULL DEFAULT 0;
+
+-- Migration 0011: one milk record per animal, day and session (the app checks too; the index catches two saves at
+-- once). text_translations: lang 'mr' is a meaning translation, 'mr-name' a name written by sound in Marathi
+-- letters; manual marks an admin's correction, which automatic saves never overwrite.
+CREATE UNIQUE INDEX milk_records_one_per_session ON milk_records (cattle_id, date, session);
+ALTER TABLE text_translations ADD COLUMN manual BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE text_translations ADD COLUMN updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE text_translations ADD COLUMN updated_at TIMESTAMPTZ;

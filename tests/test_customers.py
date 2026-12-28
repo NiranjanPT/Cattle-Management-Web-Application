@@ -1,11 +1,11 @@
 """Customers' address, city and pincode: sign-up, profile, and the admin's filters and sorting."""
 import re
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 from werkzeug.security import generate_password_hash
 
-from conftest import Browser, login
+from conftest import Browser, farm_today, login
 
 
 @pytest.fixture(scope="module")
@@ -146,7 +146,7 @@ def order_row(a, oid):
 
 def test_confirming_an_order_needs_an_expected_delivery_date(fresh_db, town):
     a, staff = fresh_db, login(fresh_db, "staff", "staff123")
-    today = date.today()
+    today = farm_today()
     with a.app.app_context():
         oid = a.ex("INSERT INTO orders (user_id, total, address) VALUES (%s, 250, 'Main road')", (town["bala"],))
     url = f"/admin/orders/{oid}/status"
@@ -180,7 +180,7 @@ def test_customer_sees_the_expected_delivery_date(fresh_db, town):
     customer = login(a, "deepak", "deepak123")
     with a.app.app_context():
         oid = a.ex("INSERT INTO orders (user_id, total, address) VALUES (%s, 250, 'Main road')", (town["deepak"],))
-    when = date.today() + timedelta(days=2)
+    when = farm_today() + timedelta(days=2)
     shown = f"{when:%a %d %b %Y}"
     assert shown not in text(customer.get("/orders"))  # pending: no date yet
     assert "Expected delivery</dt>" not in text(customer.get(f"/orders/{oid}"))
@@ -204,7 +204,7 @@ def test_an_order_can_be_confirmed_with_delivery_unavailable(fresh_db, town):
     assert order_row(a, oid) == {"status": "Confirmed", "expected_delivery": None}
     assert "Expected delivery</dt><dd><b>Delivery unavailable</b>" in text(customer.get(f"/orders/{oid}"))
     assert '<td class="nw">Delivery unavailable</td>' in text(customer.get("/orders"))
-    when = date.today() + timedelta(days=4)  # later a date is given: it replaces "unavailable"
+    when = farm_today() + timedelta(days=4)  # later a date is given: it replaces "unavailable"
     staff.post(url, {"status": "Confirmed", "expected_delivery": str(when)})
     assert order_row(a, oid)["expected_delivery"] == when
     detail = text(customer.get(f"/orders/{oid}"))

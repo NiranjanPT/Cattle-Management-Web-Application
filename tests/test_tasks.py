@@ -9,9 +9,8 @@ import pytest
 from werkzeug.security import generate_password_hash
 
 import panchang
-from conftest import login
+from conftest import farm_today, login
 
-T = date.today()
 
 
 def admin(a):
@@ -43,6 +42,7 @@ def rows(a, sql, args=()):
 
 
 def new_task(b, **form):
+    T = farm_today()
     data = {"kind": "other", "due_date": T.isoformat(), "repeat": "none", **form}
     return b.post("/tasks/new", data)
 
@@ -64,6 +64,7 @@ def test_next_occurrence(fresh_db, due, repeat, after, expected):
 # ------------------------------------------------------------------ create and show everywhere
 
 def test_task_shows_in_every_module(fresh_db, farm):
+    T = farm_today()
     staff = login(fresh_db, "staff", "staff123")
     r = new_task(admin(fresh_db), kind="vaccinations", item="FMD (Foot and Mouth)", title="FMD booster",
                  cattle_id=[str(farm["cow"]), str(farm["buffalo"])], repeat="monthly",
@@ -85,6 +86,7 @@ def test_task_shows_in_every_module(fresh_db, farm):
 
 
 def test_whole_herd_task_shows_on_every_animal(fresh_db, farm):
+    T = farm_today()
     staff = login(fresh_db, "staff", "staff123")
     new_task(admin(fresh_db), kind="health", item="Deworming", title="Herd deworming", all_animals="1",
              assigned_to=str(farm["staff"]), due_date=(T + timedelta(days=3)).isoformat())
@@ -94,11 +96,13 @@ def test_whole_herd_task_shows_on_every_animal(fresh_db, farm):
 
 
 def test_title_made_from_kind_and_item(fresh_db, farm):
+    T = farm_today()
     new_task(admin(fresh_db), kind="feeding", item="Silage", due_date=(T + timedelta(days=20)).isoformat())
     assert one(fresh_db, "SELECT title FROM tasks WHERE item='Silage'")["title"] == "Feeding: Silage"
 
 
 def test_bad_input_is_ignored_not_crashing(fresh_db, farm):
+    T = farm_today()
     a = admin(fresh_db)
     r = new_task(a, title="Odd", kind="nonsense", repeat="hourly", cattle_id=["999999", "abc"],
                  assigned_to=str(farm["customer"]), due_date=(T + timedelta(days=21)).isoformat())
@@ -113,6 +117,7 @@ def test_bad_input_is_ignored_not_crashing(fresh_db, farm):
 # ------------------------------------------------------------------ completing through the record modules
 
 def test_submit_opens_record_form_and_approval_schedules_the_next(fresh_db, farm):
+    T = farm_today()
     staff = login(fresh_db, "staff", "staff123")
     t = one(fresh_db, "SELECT * FROM tasks WHERE title='FMD booster'")
     r = staff.post(f"/tasks/{t['id']}/submit", {"back": "/tasks"})  # record kinds go to the record form
@@ -153,6 +158,7 @@ def test_submit_opens_record_form_and_approval_schedules_the_next(fresh_db, farm
 
 
 def test_task_is_submitted_only_once(fresh_db, farm):
+    T = farm_today()
     staff = login(fresh_db, "staff", "staff123")
     t = one(fresh_db, "SELECT * FROM tasks WHERE title='FMD booster' AND status='Done'")
     before = len(rows(fresh_db, "SELECT 1 FROM task_events WHERE task_id=%s", (t["id"],)))
@@ -180,6 +186,7 @@ def test_task_of_other_kind_is_ignored_by_record_form(fresh_db, farm):
 # ------------------------------------------------------------------ havan and Agni
 
 def _days_with(good):
+    T = farm_today()
     return next(T + timedelta(days=i) for i in range(1, 60)
                 if panchang.day_info(T + timedelta(days=i))["agni"]["good_for_havan"] == good)
 
@@ -210,6 +217,7 @@ def test_havan_submitted_directly_then_approved(fresh_db, farm):
 
 
 def test_calendar_shows_agni_and_schedule_links(fresh_db, farm):
+    T = farm_today()
     html = admin(fresh_db).get("/calendar").get_data(as_text=True)
     assert '<div class="agni-head">🔥 Agni</div>' in html and "sunrise in Sangli" in html
     assert re.search(r"Sunrise \d{1,2}:\d\d AM", html)  # 12-hour clock
@@ -227,6 +235,7 @@ def test_calendar_shows_agni_and_schedule_links(fresh_db, farm):
 # ------------------------------------------------------------------ edit, delete, permissions
 
 def test_edit_task(fresh_db, farm):
+    T = farm_today()
     a = admin(fresh_db)
     t = one(fresh_db, "SELECT id FROM tasks WHERE item='Silage'")
     assert a.get(f"/tasks/{t['id']}/edit").status_code == 200
@@ -240,6 +249,7 @@ def test_edit_task(fresh_db, farm):
 
 
 def test_deleting_an_animal_keeps_the_task(fresh_db, farm):
+    T = farm_today()
     with fresh_db.app.app_context():
         cid = fresh_db.ex("INSERT INTO cattle (tag_no, sex) VALUES ('TMP-9', 'Female')")
     new_task(admin(fresh_db), title="Check TMP-9", cattle_id=str(cid), due_date=(T + timedelta(days=23)).isoformat())

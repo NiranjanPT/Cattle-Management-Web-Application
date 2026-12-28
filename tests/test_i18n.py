@@ -31,7 +31,8 @@ def _template_texts():
 def _code_texts():
     """Texts passed to tr() in app.py and services/ (bulk_io, nakshatra, milk), and bulk_io's messages, msg()."""
     found = set()
-    for name in ("app.py", os.path.join("services", "bulk_io.py"), os.path.join("services", "nakshatra.py"),
+    for name in ("app.py", os.path.join("services", "bulk_io.py"), os.path.join("services", "checks.py"),
+                 os.path.join("services", "nakshatra.py"),
                  os.path.join("services", "milk.py")):
         s = open(os.path.join(ROOT, name), encoding="utf-8").read()
         found |= {"".join(re.findall(r'"([^"]*)"', m)) for m in re.findall(r'\b(?:tr|msg)\(((?:"[^"]*"\s*)+)', s)}

@@ -1,4 +1,5 @@
 """The website's pages, the menu, the Back button and breadcrumbs, lists of 25, and accessibility basics."""
+import os
 import re
 from datetime import date
 from html.parser import HTMLParser
@@ -6,7 +7,7 @@ from html.parser import HTMLParser
 import pytest
 from werkzeug.security import generate_password_hash
 
-from conftest import Browser, login
+from conftest import ROOT, Browser, farm_today, login
 
 
 @pytest.fixture(scope="module")
@@ -22,7 +23,7 @@ def place(fresh_db):
         for i in range(1, 31):
             a.ex("INSERT INTO cattle (tag_no, sex, status) VALUES (%s, 'Female', 'Active')", (f"B-{i:03}",))
         ids["milk"] = a.ex("INSERT INTO milk_records (cattle_id, date, session, litres) VALUES (%s, %s, 'Morning', 5)",
-                           (ids["cow"], date.today()))
+                           (ids["cow"], farm_today()))
         ids["order"] = a.ex("INSERT INTO orders (user_id, total) VALUES (%s, 100)", (ids["customer"],))
     return ids
 
@@ -167,7 +168,7 @@ def test_customer_orders_has_its_own_menu_item_with_a_green_count(fresh_db, plac
     shop_menu = re.search(r"Shop <span aria-hidden.*?</details>", page, re.S).group(0)
     assert "/admin/orders" not in shop_menu and "/shop" in shop_menu  # no longer under Shop
     assert badge(text(staff.get("/cattle"))) == before + 1  # on every page
-    staff.post(f"/admin/orders/{oid}/status", {"status": "Confirmed", "expected_delivery": str(date.today())})
+    staff.post(f"/admin/orders/{oid}/status", {"status": "Confirmed", "expected_delivery": str(farm_today())})
     after = text(staff.get(f"/orders/{oid}"))
     assert badge(after) == before  # dealt with
     assert re.search(r'<a href="/admin/orders" class="on" aria-current="page">Customer orders', after)
@@ -280,3 +281,22 @@ def test_calendar_shows_when_agni_moves(fresh_db, place):
     page = text(staff.get(f"/calendar?year=2026&m={month(d)}"))
     assert f'अग्नी नक्षत्र सुरू: <span class="t">रात्री {when.hour % 12 or 12}:{when.minute:02d}</span>' in page
     assert "</span> ते <span" in page
+
+
+def _css_rule(selector):
+    css = open(os.path.join(ROOT, "static", "style.css"), encoding="utf-8").read()
+    m = re.search(r"(?m)^" + re.escape(selector) + r"\s*\{([^}]*)\}", css)
+    assert m, selector
+    return m.group(1)
+
+
+def test_a_wide_table_never_makes_the_page_scroll_sideways():
+    """Hidden headings (.sr-only, .when-text) are placed absolutely: the table's box must be their reference, or
+    a phone scrolls the whole page sideways (My bill, Customer orders, an order)."""
+    assert "position: relative" in _css_rule(".table-wrap")
+    assert "top: 0" in _css_rule(".sr-only") and "left: 0" in _css_rule(".sr-only")
+
+
+def test_breeding_reminder_buttons_wrap_inside_their_card():
+    acts = _css_rule(".breeding-reminders td.acts")
+    assert "flex-wrap: wrap" in acts and "white-space: normal" in acts

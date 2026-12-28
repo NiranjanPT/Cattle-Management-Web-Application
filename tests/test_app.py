@@ -10,14 +10,14 @@ import psycopg
 import pytest
 from werkzeug.security import generate_password_hash
 
-from conftest import Browser, login
+from conftest import Browser, farm_today, login
 
-T = date.today()
 
 
 @pytest.fixture(scope="module")
 def farm(fresh_db):
     """Users, animals, one record of every kind, a product and an order."""
+    T = farm_today()
     a = fresh_db
     ids = {}
     with a.app.app_context():
@@ -65,6 +65,7 @@ def stock(app_module, pid):
 
 
 def farm_pages(f):
+    T = farm_today()
     pages = ["/dashboard", "/cattle", "/cattle?status=&q=gir", "/cattle/new", f"/cattle/{f['cow']}",
              f"/cattle/{f['cow']}/edit", f"/cattle/{f['calf']}", "/admin/orders", "/admin/orders?status=Pending",
              "/admin/products", "/admin/products/new", f"/admin/products/{f['product']}/edit"]
@@ -147,6 +148,7 @@ def test_customer_sees_shop_pages_only(fresh_db, farm):
 # ------------------------------------------------------------------ dates and Decimals render as before
 
 def test_dates_and_numbers_render(fresh_db, farm):
+    T = farm_today()
     b = login(fresh_db, "admin", "admin123")
     dash = b.get("/dashboard").get_data(as_text=True)
     assert '<span class="v">9 L</span>' in dash  # milk today: 4.5 + 4.5
@@ -175,6 +177,7 @@ def test_cattle_search_ignores_case(fresh_db, farm):
 
 
 def test_admin_removes_users(fresh_db, farm):
+    T = farm_today()
     admin = login(fresh_db, "admin", "admin123")
     with fresh_db.app.app_context():
         uid = fresh_db.ex("INSERT INTO users (username, password_hash, full_name, role)"
@@ -315,6 +318,7 @@ def test_breeding_fills_expected_calving(fresh_db, farm):
 
 
 def test_group_milk_record(fresh_db, farm):
+    T = farm_today()
     b = login(fresh_db, "staff", "staff123")
     day = T - timedelta(days=2)
     herd = [farm["cow"], farm["buffalo"], farm["calf"]]
@@ -328,6 +332,7 @@ def test_group_milk_record(fresh_db, farm):
 
 
 def test_order_then_cancel_returns_stock(fresh_db, farm):
+    T = farm_today()
     pid = farm["product"]
     before = stock(fresh_db, pid)
     shopper = login(fresh_db, "customer", "customer123")
@@ -361,9 +366,15 @@ def test_checkout_refuses_more_than_stock(fresh_db, farm):
     with fresh_db.app.app_context():
         orders_before = fresh_db.q("SELECT count(*) AS n FROM orders", one=True)["n"]
     shopper = login(fresh_db, "customer", "customer123")
-    shopper.post(f"/cart/add/{pid}", {"qty": "99"})
-    r = shopper.post("/cart", {f"qty_{pid}": "99", "action": "checkout", "phone": "98220 00000",
+    # the cart can no longer hold more than the stock (Add to cart refuses it), so the way checkout still meets too
+    # little stock: the jars are in the cart, then sold to someone else before Place order
+    shopper.post(f"/cart/add/{pid}", {"qty": str(int(before))})
+    with fresh_db.app.app_context():
+        fresh_db.ex("UPDATE products SET stock=stock-1 WHERE id=%s", (pid,))
+    r = shopper.post("/cart", {f"qty_{pid}": str(int(before)), "action": "checkout", "phone": "98220 00000",
                                "address": "Kothrud, Pune"}, follow_redirects=True)
+    with fresh_db.app.app_context():
+        fresh_db.ex("UPDATE products SET stock=stock+1 WHERE id=%s", (pid,))
     assert "Not enough stock for: Test ghee" in r.get_data(as_text=True)
     assert stock(fresh_db, pid) == before
     with fresh_db.app.app_context():
@@ -423,6 +434,7 @@ def test_valid_phone_formats(fresh_db):
 
 
 def test_remove_animal_from_register(fresh_db, farm):
+    T = farm_today()
     with fresh_db.app.app_context():
         cid = fresh_db.ex("INSERT INTO cattle (tag_no, name, sex) VALUES ('DEL-1', 'Shyama', 'Female')")
         fresh_db.ex("INSERT INTO milk_records (cattle_id, date, session, litres) VALUES (%s, %s, 'Morning', 3)", (cid, T))

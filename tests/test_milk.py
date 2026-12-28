@@ -804,3 +804,21 @@ def test_one_milk_menu_item_with_one_badge(fresh_db, farm, clock):
     assert re.search(r'<a class="tile" href="/farm/milk">', page)
     staff_page = text(staff.get("/dashboard"))
     assert '<a href="/farm/milk"' in staff_page and "data-milk-badge" not in staff_page
+
+
+def test_my_milk_carries_its_first_month_with_fewer_queries(fresh_db, farm, clock, monkeypatch):
+    """The page brings the month it shows (no second request), the same data month.json gives, so the calendar and
+    the bill still agree (test_the_calendar_and_the_bill_agree); and both answers stay under a query ceiling."""
+    import json
+    a, sid = fresh_db, kiran_sid(fresh_db, farm)
+    clock("2026-12-20 12:00")
+    kiran = login(a, "kiran", "kiran123")
+    for month in ("2026-12", "2027-01"):
+        page = text(kiran.get(f"/milk?sub={sid}&month={month}"))
+        first = json.loads(re.search(r'<script type="application/json" data-cal-first>(.*?)</script>', page, re.S)[1])
+        assert first == kiran.get(f"/milk/{sid}/month.json?month={month}").get_json(), month
+    monkeypatch.setattr(a, "QUERY_STATS", True)
+    for url, most in [(f"/milk?sub={sid}", 12), (f"/milk/{sid}/month.json?month=2026-12", 10)]:
+        r = kiran.get(url)
+        n = int(re.search(r'"(\d+) queries"', r.headers["Server-Timing"])[1])
+        assert n <= most, (url, n)  # 7f5898d: /milk 10 + month.json 11 for one look at the calendar

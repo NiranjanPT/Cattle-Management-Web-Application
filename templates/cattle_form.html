@@ -1,43 +1,44 @@
 {% extends "base.html" %}{% block title %}{{ _('Edit {tag}', tag=c.tag_no) if c else _('Add animal') }}{% endblock %}
-{% macro v(k) %}{{ c[k] if c and c[k] is not none else '' }}{% endmacro %}
+{% import "_fields.html" as fx with context %}
+{% macro v(k) %}{{ fx.val(k) }}{% endmacro %}
 {% macro opts(values, current) %}{% for s in values %}<option value="{{ s }}" {{ 'selected' if current == s }}>{{ _(s) }}</option>{% endfor %}{% endmacro %}
 {% block content %}
 <h1>{{ _('Edit {tag}', tag=c.tag_no) if c else _('Add animal') }}</h1>
 <div class="card"><form method="post" enctype="multipart/form-data" class="stack">
   <input type="hidden" name="csrf" value="{{ csrf_token }}">
-  <label>{{ _('Tag number') }} * <input name="tag_no" value="{{ v('tag_no') }}" required></label>
-  <label>{{ _('Name') }} <input name="name" value="{{ v('name') }}"></label>
-  <label>{{ _('Type') }} <select name="species">{{ opts(species, c.species if c) }}</select></label>
-  <label>{{ _('Breed') }} <input name="breed" list="breeds" value="{{ v('breed') }}"><datalist id="breeds">{% for b in breeds %}<option value="{{ b }}">{{ _(b) if lang != 'en' }}</option>{% endfor %}</datalist></label>
-  <label>{{ _('Sex') }} <select name="sex">{{ opts(['Female', 'Male'], c.sex if c) }}</select></label>
-  <label>{{ _('Date of birth') }} <input type="date" name="dob" value="{{ v('dob') }}"></label>
+  <label>{{ _('Tag number') }} * <input name="tag_no" value="{{ v('tag_no') }}" required{{ fx.inv('tag_no') }}>{{ fx.err('tag_no') }}</label>
+  <label>{{ _('Name') }} <input name="name" value="{{ v('name') }}"{{ fx.inv('name') }}>{{ fx.err('name') }}</label>
+  <label>{{ _('Type') }} <select name="species"{{ fx.inv('species') }}>{{ opts(species, form.get('species')) }}</select>{{ fx.err('species') }}</label>
+  <label>{{ _('Breed') }} <input name="breed" list="breeds" value="{{ v('breed') }}"{{ fx.inv('breed') }}><datalist id="breeds">{% for b in breeds %}<option value="{{ b }}">{{ _(b) if lang != 'en' }}</option>{% endfor %}</datalist>{{ fx.err('breed') }}</label>
+  <label>{{ _('Sex') }} <select name="sex"{{ fx.inv('sex') }}>{{ opts(['Female', 'Male'], form.get('sex')) }}</select>{{ fx.err('sex') }}</label>
+  <label>{{ _('Date of birth') }} <input type="date" name="dob" value="{{ v('dob') }}"{{ fx.inv('dob') }}>{{ fx.err('dob') }}</label>
   {# app.js picks the birth date's nakshatra (the moon at 6:00 AM IST) when the date changes; a choice made by hand stays #}
-  {% set auto = nakshatra_calc and c and c.nakshatra == nakshatra_calc %}
-  <label>{{ _('Nakshatra') }} <select name="nakshatra" data-nakshatra-url="{{ url_for('nakshatra_for') }}" data-calc="{{ nakshatra_calc }}" data-note="nak-auto" aria-describedby="nak-auto nak-hint">
+  {% set auto = nakshatra_calc and form.get('nakshatra') == nakshatra_calc %}
+  <label>{{ _('Nakshatra') }} <select name="nakshatra" data-nakshatra-url="{{ url_for('nakshatra_for') }}" data-calc="{{ nakshatra_calc }}" data-note="nak-auto" aria-describedby="nak-auto nak-hint"{{ fx.inv('nakshatra') }}>
     <option value="">{{ _('Not known') }}</option>
-    {% for n in NAKSHATRAS %}<option value="{{ n.key }}" {{ 'selected' if c and c.nakshatra == n.key }}>{{ n.mr if lang == 'mr' else n.en }}</option>{% endfor %}
+    {% for n in NAKSHATRAS %}<option value="{{ n.key }}" {{ 'selected' if form.get('nakshatra') == n.key }}>{{ n.mr if lang == 'mr' else n.en }}</option>{% endfor %}
   </select>
     <span id="nak-auto" class="small nak-auto" role="status"{% if not auto %} hidden{% endif %}>✓ {{ _('Calculated from birth date, change if needed.') }}</span>
-    <span id="nak-hint" class="small muted">{{ _('Left blank, it is worked out from the date of birth.') }}</span></label>
-  <label>{{ _('Colour / markings') }} <input name="color" value="{{ v('color') }}"></label>
-  <label>{{ _('Weight (kg)') }} <input type="number" step="0.1" name="weight_kg" value="{{ v('weight_kg') }}"></label>
-  <label>{{ _('Source') }} <select name="source">{{ opts(['Born on farm', 'Purchased', 'Donated'], c.source if c) }}</select></label>
-  <label>{{ _('Purchase date') }} <input type="date" name="purchase_date" value="{{ v('purchase_date') }}"></label>
-  <label>{{ _('Purchase price (₹)') }} <input type="number" step="0.01" name="purchase_price" value="{{ v('purchase_price') }}"></label>
-  <label>{{ _('Mother (dam)') }} <select name="dam_id"><option value="">{{ _('Unknown / not on farm') }}</option>
-    {% for d in dams %}<option value="{{ d.id }}" {{ 'selected' if c and c.dam_id == d.id }}>{{ d.tag_no }} {{ d.name|dv }}</option>{% endfor %}</select></label>
-  <label>{{ _('Father (sire / semen)') }} <input name="sire" value="{{ v('sire') }}"></label>
-  <label>{{ _('Status') }} <select name="status">{{ opts(['Active', 'Sold', 'Dead'], c.status if c) }}</select></label>
-  <label>{{ _('Photo') }} <input type="file" name="photo" accept="image/*"></label>
-  <label class="full">{{ _('Notes') }} <textarea name="notes">{{ v('notes') }}</textarea></label>
+    <span id="nak-hint" class="small muted">{{ _('Left blank, it is worked out from the date of birth.') }}</span>{{ fx.err('nakshatra') }}</label>
+  <label>{{ _('Colour / markings') }} <input name="color" value="{{ v('color') }}"{{ fx.inv('color') }}>{{ fx.err('color') }}</label>
+  <label>{{ _('Weight (kg)') }} <input type="number" step="0.1" name="weight_kg" value="{{ v('weight_kg') }}"{{ fx.inv('weight_kg') }}>{{ fx.err('weight_kg') }}</label>
+  <label>{{ _('Source') }} <select name="source"{{ fx.inv('source') }}>{{ opts(['Born on farm', 'Purchased', 'Donated'], form.get('source')) }}</select>{{ fx.err('source') }}</label>
+  <label>{{ _('Purchase date') }} <input type="date" name="purchase_date" value="{{ v('purchase_date') }}"{{ fx.inv('purchase_date') }}>{{ fx.err('purchase_date') }}</label>
+  <label>{{ _('Purchase price (₹)') }} <input type="number" step="0.01" name="purchase_price" value="{{ v('purchase_price') }}"{{ fx.inv('purchase_price') }}>{{ fx.err('purchase_price') }}</label>
+  <label>{{ _('Mother (dam)') }} <select name="dam_id"{{ fx.inv('dam_id') }}><option value="">{{ _('Unknown / not on farm') }}</option>
+    {% for d in dams %}<option value="{{ d.id }}" {{ 'selected' if form.get('dam_id')|string == d.id|string }}>{{ d.tag_no }} {{ d.name|dv }}</option>{% endfor %}</select>{{ fx.err('dam_id') }}</label>
+  <label>{{ _('Father (sire / semen)') }} <input name="sire" value="{{ v('sire') }}"{{ fx.inv('sire') }}>{{ fx.err('sire') }}</label>
+  <label>{{ _('Status') }} <select name="status"{{ fx.inv('status') }}>{{ opts(['Active', 'Sold', 'Dead'], form.get('status')) }}</select>{{ fx.err('status') }}</label>
+  <label>{{ _('Photo') }} <input type="file" name="photo" accept="image/*"{{ fx.inv('photo') }}>{{ fx.err('photo') }}</label>
+  <label class="full">{{ _('Notes') }} <textarea name="notes"{{ fx.inv('notes') }}>{{ v('notes') }}</textarea>{{ fx.err('notes') }}</label>
   <h2 class="full">{{ _('Genetics') }}</h2>
-  <label>{{ _('Breed purity') }} <select name="breed_purity"><option value="">{{ _('Not known') }}</option>{{ opts(purity, c.breed_purity if c) }}</select></label>
-  <label>{{ _('Cross % (for a cross-bred animal)') }} <input type="number" step="0.01" min="0" max="100" name="cross_percent" value="{{ v('cross_percent') }}"></label>
-  <label>{{ _('A2 status') }} <select name="a2_status"><option value="">{{ _('Not known') }}</option>{{ opts(a2_statuses, c.a2_status if c) }}</select></label>
-  <label>{{ _('A2 test date') }} <input type="date" name="a2_test_date" value="{{ v('a2_test_date') }}"></label>
-  <label>{{ _('A2 test lab') }} <input name="a2_test_lab" value="{{ v('a2_test_lab') }}"></label>
-  <label>{{ _('INAPH / Pashu Aadhaar no. (12 digits)') }} <input name="inaph_id" inputmode="numeric" value="{{ v('inaph_id') }}"></label>
-  <label>{{ _('Registration no.') }} <input name="registration_no" value="{{ v('registration_no') }}"></label>
+  <label>{{ _('Breed purity') }} <select name="breed_purity"{{ fx.inv('breed_purity') }}><option value="">{{ _('Not known') }}</option>{{ opts(purity, form.get('breed_purity')) }}</select>{{ fx.err('breed_purity') }}</label>
+  <label>{{ _('Cross % (for a cross-bred animal)') }} <input type="number" step="0.01" min="0" max="100" name="cross_percent" value="{{ v('cross_percent') }}"{{ fx.inv('cross_percent') }}>{{ fx.err('cross_percent') }}</label>
+  <label>{{ _('A2 status') }} <select name="a2_status"{{ fx.inv('a2_status') }}><option value="">{{ _('Not known') }}</option>{{ opts(a2_statuses, form.get('a2_status')) }}</select>{{ fx.err('a2_status') }}</label>
+  <label>{{ _('A2 test date') }} <input type="date" name="a2_test_date" value="{{ v('a2_test_date') }}"{{ fx.inv('a2_test_date') }}>{{ fx.err('a2_test_date') }}</label>
+  <label>{{ _('A2 test lab') }} <input name="a2_test_lab" value="{{ v('a2_test_lab') }}"{{ fx.inv('a2_test_lab') }}>{{ fx.err('a2_test_lab') }}</label>
+  <label>{{ _('INAPH / Pashu Aadhaar no. (12 digits)') }} <input name="inaph_id" inputmode="numeric" value="{{ v('inaph_id') }}"{{ fx.inv('inaph_id') }}>{{ fx.err('inaph_id') }}</label>
+  <label>{{ _('Registration no.') }} <input name="registration_no" value="{{ v('registration_no') }}"{{ fx.inv('registration_no') }}>{{ fx.err('registration_no') }}</label>
   <div class="full actions"><button>{{ _('Save') }}</button> <a class="btn ghost" href="{{ url_for('cattle_profile', cid=c.id) if c else url_for('cattle_list') }}">{{ _('Cancel') }}</a></div>
 </form></div>
 {% endblock %}

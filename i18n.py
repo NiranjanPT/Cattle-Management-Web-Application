@@ -1310,6 +1310,45 @@ MR = {
     "Active cattle in each group": "प्रत्येक गटातील सक्रिय जनावरे",
     "Litres of milk produced and sold": "उत्पादित आणि विकलेले दूध (लिटर)",
     "Chart {n} of {total}": "आलेख {n} / {total}",
+    # checks before saving (services/checks.py and the forms): shown beside the field
+    "Please correct the fields marked below.": "खाली खूण केलेल्या जागा दुरुस्त करा.",
+    "The farm app is busy, please try again in a moment.": "फार्म ॲप सध्या व्यस्त आहे, कृपया थोड्या वेळाने पुन्हा प्रयत्न करा.",
+    "Some values are not valid: please correct the fields marked below.":
+        "काही मूल्ये योग्य नाहीत: खाली खूण केलेल्या जागा दुरुस्त करा.",
+    "{col}: can't be after today.": "{col}: आजनंतरची असू शकत नाही.",
+    "{col}: must be more than 0.": "{col}: 0 पेक्षा जास्त असावे.",
+    "{col}: can't be less than 0.": "{col}: 0 पेक्षा कमी असू शकत नाही.",
+    "{col}: an animal can't be its own father.": "{col}: जनावर स्वतःचा पिता असू शकत नाही.",
+    "{col}: {tag} is not a male.": "{col}: {tag} नर नाही.",
+    "{col}: choose an animal from the list.": "{col}: यादीतून जनावर निवडा.",
+    "{col}: choose one of the list.": "{col}: यादीतील एक निवडा.",
+    "{col}: at most {n} litres in one session.": "{col}: एका वेळेस जास्तीत जास्त {n} लिटर.",
+    "{col}: can't be before the date given.": "{col}: लस दिलेल्या तारखेच्या आधीची असू शकत नाही.",
+    "{col}: {value} is not a number.": "{col}: {value} ही संख्या नाही.",
+    "Choose the pregnancy status.": "गर्भधारणेची स्थिती निवडा.",
+    "Choose at least one animal.": "किमान एक जनावर निवडा.",
+    "Name: required.": "नाव: आवश्यक.",
+    "Price: must be more than 0.": "किंमत: 0 पेक्षा जास्त असावी.",
+    "Stock: can't be less than 0.": "साठा: 0 पेक्षा कमी असू शकत नाही.",
+    "Category: choose one of the list.": "प्रकार: यादीतील एक निवडा.",
+    "Unit: required.": "एकक: आवश्यक.",
+    "Cross %": "संकर %",
+    "{tag} already has a {session} milk record for {date}.": "{tag} ची {date} ची {session} दुधाची नोंद आधीच आहे.",
+    "Open the saved record to change it": "बदलण्यासाठी आधीची नोंद उघडा",
+    "This record is already saved.": "ही नोंद आधीच जतन केली आहे.",
+    "Tag {tag}: the {session} milk record for {date} is already in the register.":
+        "टॅग {tag}: {date} ची {session} दुधाची नोंद आधीच नोंदवहीत आहे.",
+    "Tag {tag}: {session} milk for {date} appears more than once in this file (rows {rows}).":
+        "टॅग {tag}: {date} चे {session} दूध या फाइलमध्ये एकापेक्षा जास्त वेळा आहे (ओळी {rows}).",
+    "Nothing was imported: a milk record in this file was saved meanwhile by someone else. Check the file again.":
+        "काहीही आयात झाले नाही: या फाइलमधील दुधाची एक नोंद दरम्यान दुसऱ्या कोणीतरी जतन केली. फाइल पुन्हा तपासा.",
+    "Choose a quantity of 1 or more.": "1 किंवा जास्त संख्या निवडा.",
+    "Only {n} of {product} in stock.": "{product} फक्त {n} साठ्यात आहे.",
+    "Only {n} of {product} in stock; {c} already in your cart.": "{product} फक्त {n} साठ्यात आहे; {c} आधीच तुमच्या कार्टमध्ये आहेत.",
+    "{product}: only {n} in stock, so your cart now has {n}.": "{product}: साठ्यात फक्त {n} आहे, म्हणून तुमच्या कार्टमध्ये आता {n} आहे.",
+    "{product} is out of stock and was taken out of your cart.": "{product} साठ्यात नाही, म्हणून ते तुमच्या कार्टमधून काढले.",
+    "Nothing was ordered yet. Check your cart and press Place order again.":
+        "अजून काहीही ऑर्डर झालेले नाही. कार्ट तपासा आणि पुन्हा 'ऑर्डर द्या' दाबा.",
 }
 
 MONTHS_MR = ["जाने", "फेब्रु", "मार्च", "एप्रि", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"]

@@ -192,7 +192,15 @@ document.addEventListener('DOMContentLoaded', () => {
       const key = state.month && state.month[b.dataset.calMove];
       if (key) load(key);
     }));
-    return { state, loaded: load(cal.dataset.month), L };
+    // the first month may come with the page (My milk): drawn at once, no request; other months from month.json
+    const first = cal.querySelector('script[data-cal-first]');
+    let loaded;
+    try {
+      loaded = first ? Promise.resolve(render(JSON.parse(first.textContent))) : load(cal.dataset.month);
+    } catch (err) {
+      loaded = load(cal.dataset.month);
+    }
+    return { state, loaded, L };
   };
 
   // ---- My milk: the calendar, and a tapped day opens the day dialog, which shows the parts that apply: change

@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% block title %}{{ _('Edit {what}', what=_(cfg.one)) if r else _('Add {what}', what=_(cfg.one)) }}{% endblock %}
+{% import "_fields.html" as fx with context %}
 {% block content %}
 <h1>{{ _('Edit {what}', what=_(cfg.one)) if r else _('Add {what}', what=_(cfg.one)) }}</h1>
 {% if task %}<div class="flash ok">{{ _('Doing task {title} (due {date}).', title=task.title|dv, date=task.due_date|fdate('%d %b %Y')) }}
@@ -10,17 +11,20 @@
   <input type="hidden" name="back" value="{{ back }}">
   {% if task %}<input type="hidden" name="task" value="{{ task.id }}">{% endif %}
   <label class="full">{{ _('Animal') }}{% if not r %} {{ _('(hold Ctrl or ⌘ to pick several for a group entry)') }}{% endif %} *
-    <select name="cattle_id" {{ '' if r else 'multiple' }} required>
+    <select name="cattle_id" {{ '' if r else 'multiple' }} required{{ fx.inv('cattle_id') }}>
     {% for a in animals %}{% if kind not in ('milk', 'breeding') or a.sex == 'Female' or (r and r.cattle_id == a.id) %}
       <option value="{{ a.id }}" {{ 'selected' if (r and r.cattle_id == a.id) or a.id in pre_ids }}>{{ a.tag_no }} {{ a.name|dv }}</option>
-    {% endif %}{% endfor %}</select></label>
+    {% endif %}{% endfor %}</select>{{ fx.err('cattle_id') }}</label>
   {% for name, label, type, options in cfg.fields %}
-    {% set val = r[name] if r and r[name] is not none else (prefill.get(name) or (today.isoformat() if type == 'date' and name == cfg.date else '')) %}
+    {# after a problem: what was typed; otherwise the saved record, the task's or due dose's values, or today #}
+    {% if request.method == 'POST' %}{% set val = form.get(name) or '' %}
+    {% else %}{% set val = r[name] if r and r[name] is not none else (prefill.get(name) or (today.isoformat() if type == 'date' and name == cfg.date else '')) %}{% endif %}
     <label class="{{ 'full' if type == 'textarea' }}">{{ _(label) }}{{ ' *' if name in cfg.required }}
     {# a value not in the list (e.g. a task's free-text vaccine) is kept as an extra option #}
-    {% if type == 'select' %}<select name="{{ name }}">{% for o in (options if not val or val in options else options + [val]) %}<option value="{{ o }}" {{ 'selected' if val == o }}>{{ _(o) }}</option>{% endfor %}</select>
-    {% elif type == 'textarea' %}<textarea name="{{ name }}">{{ val }}</textarea>
-    {% else %}<input name="{{ name }}" type="{{ type }}" {{ 'step=any min=0' if type == 'number' }} value="{{ val }}" {{ 'required' if name in cfg.required }}>{% endif %}
+    {% if type == 'select' %}<select name="{{ name }}"{{ fx.inv(name) }}>{% for o in (options if not val or val in options else options + [val]) %}<option value="{{ o }}" {{ 'selected' if val == o }}>{{ _(o) }}</option>{% endfor %}</select>
+    {% elif type == 'textarea' %}<textarea name="{{ name }}"{{ fx.inv(name) }}>{{ val }}</textarea>
+    {% else %}<input name="{{ name }}" type="{{ type }}" {{ 'step=any min=0' if type == 'number' }} value="{{ val }}" {{ 'required' if name in cfg.required }}{{ fx.inv(name) }}>{% endif %}
+    {{ fx.err(name) }}{% if name == 'session' and dup_link %} <a class="field-error" href="{{ dup_link }}">{{ _('Open the saved record to change it') }}</a>{% endif %}
     </label>
   {% endfor %}
   {% if task %}<label class="full">{{ _('Note for the admin (optional)') }} <textarea name="task_note"></textarea></label>{% endif %}

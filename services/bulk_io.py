@@ -19,7 +19,6 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import NamedTuple
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
@@ -29,7 +28,9 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from psycopg.rows import tuple_row
 
 import i18n
+from services import checks
 from services import nakshatra as nak
+from services.checks import Msg, msg, norm_tag  # noqa: F401 (Msg and msg are used by app.py as bulk_io.*)
 
 MAX_BYTES = 5 * 1024 * 1024          # the largest file accepted
 MAX_ROWS = 5000                      # rows per file
@@ -42,16 +43,6 @@ FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
-
-class Msg(NamedTuple):
-    """A message in English with its values, e.g. Msg("Tag {tag}: ...", {"tag": "GIR-1"})."""
-    text: str
-    values: dict
-
-
-def msg(text, **values):
-    return Msg(text, values)
 
 
 class FileProblem(Exception):
@@ -82,6 +73,7 @@ class Spec:
     table: str
     slug: str             # start of the file names
     columns: tuple
+    fields: tuple = ()    # records: app.RECORDS[kind]["fields"], for services/checks.record_problems
 
     def labels(self):
         return [c.label for c in self.columns]
@@ -121,7 +113,8 @@ def make_specs(records, species, breeds):
             if name == "session":
                 example = "Morning"
             cols.append(Column(name, label, ctype, name in cfg["required"], tuple(options or ()), example))
-        specs[kind] = Spec(kind, cfg["title"], cfg["table"], cfg["title"].lower().replace(" ", "-"), tuple(cols))
+        specs[kind] = Spec(kind, cfg["title"], cfg["table"], cfg["title"].lower().replace(" ", "-"), tuple(cols),
+                           tuple(cfg["fields"]))
     return specs
 
 
@@ -270,6 +263,7 @@ class Row:
     cells: list                                 # what the file had, in spec.columns order
     values: dict = field(default_factory=dict)  # checked values, ready to save
     errors: list = field(default_factory=list)  # Msg, one per problem
+    bad: set = field(default_factory=set)       # the columns that have a problem
     species: str = None                         # records: the animal's, for the expected calving date
     mother_row: "Row" = None                    # cattle: the dam is another row of this file
 
@@ -332,15 +326,23 @@ def _check(col, text):
     return text, None  # text, tag, newtag, mother
 
 
-def validate(spec, rows, found, animals):
-    """Check every row. `animals`: {tag number: {"id", "sex", "species"}} for the whole register."""
+def validate(spec, rows, found, animals, today=None, milk_taken=None):
+    """Check every row. `animals`: {tag number: {"id", "sex", "species"}} for the whole register.
+
+    The same rules as the forms (services/checks.py): `today` is the farm's date (India time) for "not after today";
+    `milk_taken(keys)`: the (cattle_id, date, session) of `keys` already in milk_records, for one record per session.
+    """
+    today = today or date.today()
     exact = dict(animals)
     loose = defaultdict(list)
     for tag, a in animals.items():
-        loose[tag.lower()].append(a)
+        loose[norm_tag(tag)].append({**a, "tag_no": tag})
 
-    def animal(tag):  # GIR-1 also finds gir-1, unless two tags differ only in case
-        return exact.get(tag) or (loose[tag.lower()][0] if len(loose.get(tag.lower(), ())) == 1 else None)
+    def animal(tag):  # GIR-1 also finds gir-1 and "GIR 1", unless two tags differ only in that way
+        if tag in exact:
+            return {**exact[tag], "tag_no": tag}
+        same = loose.get(norm_tag(tag), ())
+        return same[0] if len(same) == 1 else None
 
     results = []
     for line, cells in rows:
@@ -350,6 +352,7 @@ def validate(spec, rows, found, animals):
             value, problem = _check(col, text)
             if problem:
                 r.errors.append(problem)
+                r.bad.add(col.name)
             else:
                 r.values[col.name] = value
         if spec.kind == "cattle" and not r.values.get("nakshatra") and r.values.get("dob"):
@@ -361,33 +364,67 @@ def validate(spec, rows, found, animals):
                 r.errors.append(msg("Tag {tag}: no animal with this tag number in the register.", tag=tag))
             else:
                 r.values["cattle_id"], r.species = a["id"], a["species"]
+        if spec.kind != "cattle" and spec.fields:
+            _add(r, checks.record_problems(spec.kind, spec.fields, r.values, today))
         results.append(r)
     if spec.kind == "cattle":
-        _check_new_animals(results, animal)
+        _check_new_animals(results, animal, today, {c.name: c.label for c in spec.columns})
+    elif spec.kind == "milk":
+        _check_milk_sessions(results, milk_taken)
     return results
 
 
-def _check_new_animals(results, animal):
-    lines = defaultdict(list)  # tag (any case) -> rows of the file that have it
+def _add(r, problems):
+    """Add the checks' problems for columns that have no problem of their own yet (no message twice)."""
+    for name, m in problems:
+        if name not in r.bad:
+            r.errors.append(m)
+            r.bad.add(name)
+
+
+def _check_milk_sessions(results, milk_taken):
+    """One milk record per animal, day and session: not twice in the file, not one already in the register."""
+    key = lambda r: (r.values.get("cattle_id"), r.values.get("date"), r.values.get("session"))  # noqa: E731
+    keyed = [r for r in results if all(key(r))]
+    taken = milk_taken({key(r) for r in keyed}) if milk_taken and keyed else set()
+    lines = defaultdict(list)
+    for r in keyed:
+        lines[key(r)].append(r)
+    for r in keyed:
+        k = key(r)
+        if k in taken:
+            r.errors.append(msg("Tag {tag}: the {session} milk record for {date} is already in the register.",
+                                tag=r.values["tag_no"], session=k[2], date=k[1].isoformat()))
+        elif len(lines[k]) > 1:
+            r.errors.append(msg("Tag {tag}: {session} milk for {date} appears more than once in this file (rows {rows}).",
+                                tag=r.values["tag_no"], session=k[2], date=k[1].isoformat(),
+                                rows=", ".join(str(x.line) for x in lines[k])))
+
+
+def _check_new_animals(results, animal, today, labels):
+    lines = defaultdict(list)  # tag (any case, no spaces) -> rows of the file that have it
     for r in results:
         if r.values.get("tag_no"):
-            lines[r.values["tag_no"].lower()].append(r)
+            lines[norm_tag(r.values["tag_no"])].append(r)
     for r in results:
         tag = r.values.get("tag_no")
+        _add(r, checks.cattle_problems(r.values, today, {**labels, "dam_id": labels.get("mother_tag", "Mother (dam)")},
+                                       self_tag=tag))
         if not tag:
             continue
         if animal(tag):
             r.errors.append(msg("Tag {tag}: an animal with this tag number is already in the register.", tag=tag))
-        same = lines[tag.lower()]
+        same = lines[norm_tag(tag)]
         if len(same) > 1:
             r.errors.append(msg("Tag {tag} appears more than once in this file (rows {rows}).", tag=tag,
                                 rows=", ".join(str(x.line) for x in same)))
     for r in results:
+        _check_sire(r, animal, lines)
         m = r.values.get("mother_tag")
         if not m:
             continue
-        in_file = lines.get(m.lower(), [])
-        if r.values.get("tag_no") and m.lower() == r.values["tag_no"].lower():
+        in_file = lines.get(norm_tag(m), [])
+        if r.values.get("tag_no") and norm_tag(m) == norm_tag(r.values["tag_no"]):
             r.errors.append(msg("{col}: an animal can't be its own mother.", col="Mother (dam)"))
         elif animal(m):
             if animal(m)["sex"] != "Female":
@@ -412,6 +449,21 @@ def _check_new_animals(results, animal):
                 r.errors.append(msg("{col}: the row for {tag} has problems, so it won't be imported.",
                                     col="Mother (dam)", tag=r.values["mother_tag"]))
                 changed = True
+
+
+def _check_sire(r, animal, lines):
+    """The father, when his text is the tag of an animal (in the register or in this file), must be a male.
+    A free text such as a semen straw's number matches no tag and is kept as written; blank is fine."""
+    sire = (r.values.get("sire") or "").strip()
+    if not sire or "sire" in r.bad:
+        return
+    if r.values.get("tag_no") and norm_tag(sire) == norm_tag(r.values["tag_no"]):
+        return  # checks.cattle_problems has said so already
+    in_file = lines.get(norm_tag(sire), [])
+    sex = animal(sire)["sex"] if animal(sire) else in_file[0].values.get("sex") if len(in_file) == 1 else None
+    if sex is not None and sex != "Male":
+        r.errors.append(msg("{col}: {tag} is not a male.", col="Father (sire / semen)", tag=sire))
+        r.bad.add("sire")
 
 
 def save(conn, spec, results, gestation):
