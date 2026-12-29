@@ -90,7 +90,7 @@ Keep this file under 120 lines.
 ## Current state (29 Dec 2026)
 - Live: commit `8c075b8` on `main` (UI fixes part 2). Branch `ui-fixes` is the same commit.
 - Database version: main is at 0012 (checked on 29 Dec 2026). Newest migration file: 0013 (local `cattle_test` only).
-- Last full suite: 600 passed on the local database (29 Dec 2026).
+- Last full suite: 623 passed on the local database (29 Dec 2026).
 - **Next job: MILK_PLAN.md** (add milk in the Milk module, order once or subscribe, approval). Branch `milk-orders`:
-  steps 1 and 2a pushed (`3d0967d`); step 2b (order once, staff limits) built, not committed. Start step 2c only when
-  I ask. Its [29 Dec] decisions win over C, and C over B. Read its "Progress" first.
+  steps 1 to 2b pushed (`b4b200c`); step 2c (the admin's answer to orders) built, not committed. Start step 2d only
+  when I ask. Its [29 Dec] decisions win over C, and C over B. Read its "Progress" first.

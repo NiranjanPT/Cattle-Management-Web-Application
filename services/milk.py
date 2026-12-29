@@ -33,7 +33,9 @@ EVERY = {"daily": 1, "every_2": 2, "every_3": 3}
 WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun|day"]  # date.weekday() order; "Sun" alone is the sun
 SLOTS = ["Morning", "Evening"]
 SUB_STATUSES = ["Active", "Paused", "Stopped"]
-KINDS = {"Less": "Less milk", "Skip": "Skip", "Extra": "Extra milk", "One-time": "One-time order"}
+# "One-time" (saved value): extra milk on a day with no delivery in the plan; it is on the monthly bill, so the page
+# calls it "Extra day", apart from a shop order of one-time milk ("One time"), which is paid on delivery
+KINDS = {"Less": "Less milk", "Skip": "Skip", "Extra": "Extra milk", "One-time": "Extra day"}
 REQUEST_STATUSES = ["Accepted", "Pending", "Declined"]
 DELIVERY_STATUSES = ["Delivered", "Not delivered"]
 SOURCES = {"Auto": "Planned (not marked)", "Staff": "Marked by staff", "Complaint": "Set by complaint"}
@@ -45,7 +47,7 @@ NOT_ANSWERED = "Not answered before delivery"  # the remark on a request that wa
 # why a day has the quantity it has (plan_day's "reason"), as the delivery list and the customer show it
 REASONS = {"regular": "Regular", "no_delivery": "Not a delivery day", "not_started": "Not started yet",
            "stopped": "Stopped", "paused": "Paused", "Less": "Less milk", "Skip": "Skip", "Extra": "Extra milk",
-           "One-time": "One-time order", "pending": "Request pending: regular for now",
+           "One-time": "Extra day", "pending": "Request pending: regular for now",
            "declined": "Request rejected: regular"}
 
 # what a calendar day looks like (day_state): the word and the icon beside its colour, so colour is never alone

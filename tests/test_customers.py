@@ -163,7 +163,7 @@ def test_confirming_an_order_needs_an_expected_delivery_date(fresh_db, town):
 
     when = today + timedelta(days=3)
     r = staff.post(url, {"status": "Confirmed", "expected_delivery": str(when)}, follow_redirects=True)
-    assert f"confirmed: expected delivery {when:%d %b %Y}" in text(r)
+    assert f"approved: expected delivery {when:%d %b %Y}" in text(r)
     assert order_row(a, oid) == {"status": "Confirmed", "expected_delivery": when}
 
     later = today + timedelta(days=5)  # staff can change it
@@ -201,7 +201,7 @@ def test_an_order_can_be_confirmed_with_delivery_unavailable(fresh_db, town):
         oid = a.ex("INSERT INTO orders (user_id, total, address) VALUES (%s, 90, 'Main road')", (town["deepak"],))
     url = f"/admin/orders/{oid}/status"
     r = staff.post(url, {"status": "Confirmed", "delivery_unavailable": "1"}, follow_redirects=True)
-    assert f"Order #{oid} confirmed: delivery unavailable." in text(r)
+    assert f"Order #{oid} approved: delivery unavailable." in text(r)
     assert order_row(a, oid) == {"status": "Confirmed", "expected_delivery": None}
     assert "Expected delivery</dt><dd><b>Delivery unavailable</b>" in text(customer.get(f"/orders/{oid}"))
     assert re.search(r'<td class="nw" data-label="[^"]+">Delivery unavailable</td>', text(customer.get("/orders")))

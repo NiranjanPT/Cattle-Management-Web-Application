@@ -1,0 +1,39 @@
+{# The admin's answer to an order (Customer orders and the order's page). Each form is order-N or reject-N and posts
+   to order_status; answer=1: if someone answered first, nothing changes and the page says so. The server checks
+   every field again. Use as {% import "_order_answer.html" as oa with context %}. #}
+{% import "_fields.html" as fx with context %}
+
+{# the day (the milk day, or the expected delivery with "Delivery unavailable"), Morning/Evening for milk, and the
+   collection time and message for farm pickup; filled in with what is saved #}
+{% macro answer_fields(o) -%}
+  {%- if o.milk_slot %}
+  {{ fx.field('expected_delivery', _('Milk day'), o.expected_delivery or '', 'date', true, form='order-%s' % o.id, min=today.isoformat() if o.status == 'Pending' else none) }}
+  {% call fx.field('milk_slot', _('Morning or evening'), required=true) %}<select name="milk_slot" form="order-{{ o.id }}">{% for s in MILK.SLOTS %}<option value="{{ s }}" {{ 'selected' if o.milk_slot == s }}>{{ _(s) }}</option>{% endfor %}</select>{% endcall %}
+  {%- else %}{% include "_order_date.html" %}{% endif %}
+  {%- if o.farm_pickup and o.status in ('Pending', 'Confirmed') %}
+  {{ fx.field('collect_from', _('Collect from'), o.collect_from.strftime('%H:%M') if o.collect_from else '', 'time', true, form='order-%s' % o.id) }}
+  {{ fx.field('collect_to', _('Collect until'), o.collect_to.strftime('%H:%M') if o.collect_to else '', 'time', true, form='order-%s' % o.id) }}
+  {{ fx.field('pickup_message', _('Message to the customer (optional)'), o.pickup_message or '', full=true, form='order-%s' % o.id, maxlength='200', placeholder=_('Please collect the milk from the farm between 6:00 and 8:00 AM')) }}
+  {%- endif %}
+{%- endmacro %}
+
+{# Approve and Reject, for an order waiting for approval #}
+{% macro answer(o) -%}
+<div class="order-answer">
+  <form id="order-{{ o.id }}" method="post" action="{{ url_for('order_status', oid=o.id) }}" class="stack two" data-once data-remember="answer:{{ o.id }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="status" value="Confirmed"><input type="hidden" name="answer" value="1">
+    {{ answer_fields(o) }}
+    <div class="full actions"><button aria-label="{{ _('Approve order #{id}', id=o.id) }}">✓ {{ _('Approve') }}</button></div>
+  </form>
+  <form id="reject-{{ o.id }}" method="post" action="{{ url_for('order_status', oid=o.id) }}" class="row" data-once data-remember="reject:{{ o.id }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="status" value="Cancelled"><input type="hidden" name="answer" value="1">
+    {{ fx.field('reason', _('Reason for rejecting'), '', required=true, maxlength='200', placeholder=_('Milk not available that day')) }}
+    <button class="danger" aria-label="{{ _('Reject order #{id}', id=o.id) }}">✕ {{ _('Reject') }}</button>
+  </form>
+</div>
+{%- endmacro %}
+
+{# what was ordered, in short: milk in litres, other products by count #}
+{% macro items_text(lines) -%}
+  {%- for i in lines %}{{ i.name|dv }} {% if i.milk %}{{ i.qty|num }} L{% else %}× {{ i.qty|num }}{% endif %}{{ ', ' if not loop.last }}{% endfor -%}
+{%- endmacro %}

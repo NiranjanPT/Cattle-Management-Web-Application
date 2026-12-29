@@ -353,7 +353,9 @@ def test_order_then_cancel_returns_stock(fresh_db, farm):
     assert staff.post(f"/admin/orders/{oid}/status", {"status": "Cancelled"}).status_code == 403
     assert stock(fresh_db, pid) == before - 3
     admin = login(fresh_db, "admin", "admin123")
-    admin.post(f"/admin/orders/{oid}/status", {"status": "Cancelled"})
+    admin.post(f"/admin/orders/{oid}/status", {"status": "Cancelled"})  # a waiting order: rejecting needs a reason
+    assert stock(fresh_db, pid) == before - 3
+    admin.post(f"/admin/orders/{oid}/status", {"status": "Cancelled", "reason": "Out of jars"})
     assert stock(fresh_db, pid) == before
     admin.post(f"/admin/orders/{oid}/status", {"status": "Cancelled"})  # again: no double return
     assert stock(fresh_db, pid) == before

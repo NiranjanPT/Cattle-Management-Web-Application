@@ -6,6 +6,19 @@ Dates are commit dates. New entries go at the top of "Changes": date, what, why,
 
 # Changes
 
+## 2026-12-29: Milk orders, step 2c: the admin's answer to orders (branch `milk-orders`, not committed)
+- **What:** Customer orders lists waiting orders first with a count and what each needs. The admin approves (day,
+  Morning/Evening, collection time and message for farm pickup; prices unchanged) or rejects with a reason (Cancelled
+  + rejected mark, stock back once). One answer only (row lock, "already answered" message). The customer sees Waiting
+  for approval, Approved, Rejected with the reason, Delivered, and the pickup time. Approved one-time milk is on
+  Milk > Today ("One time" / "Farm pickup"), in the totals, Excel and dashboard tile, never on a monthly bill. A
+  subscriber's extra milk on a non-delivery day is now "Extra day". Full suite: 623 passed.
+- **Why:** MILK_PLAN.md B "Approval" (orders) and "After approval".
+- **Files:** `app.py` (`order_status`, `_approval`, `order_word`, `manage_orders`, `_one_time_orders`, `_delivery_sheet`,
+  `milk_dashboard`, `dashboard`, `farm_milk_order_done`), `services/milk.py`, `templates/_order_answer.html` (new),
+  `orders`, `order_detail`, `milk_farm_today`, `i18n.py`, `tests/test_order_answer.py` (new); messages in
+  `test_app`, `test_customers`, `test_milk_order_once`. **Migration:** none (uses 0013's columns).
+
 ## 2026-12-29: Milk orders, step 2b: order milk once, staff limits (branch `milk-orders`, not committed)
 - **What:** the shop sells milk by the half litre with "Order once", never with stock. The cart has one milk day and
   Morning/Evening for all its milk, priced on that day; hidden or unpriced milk is named and refused; old carts open.

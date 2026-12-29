@@ -494,7 +494,7 @@ def test_only_the_admin_confirms_or_cancels_and_staff_mark_confirmed_orders_deli
     assert one(a, "SELECT status FROM orders WHERE id=%s", (oid,))["status"] == "Pending"
     page = text(staff.get("/admin/orders"))
     row = re.search(r'<tr><td class="title"><a href="/orders/%d">.*?</tr>' % oid, page, re.S)[0]
-    assert "<select" not in row and "Pending" in row and "Wed 16 Dec 2026, Evening" in row
+    assert "<select" not in row and "Waiting for approval" in row and "Wed 16 Dec 2026, Evening" in row
     detail = text(staff.get(f"/orders/{oid}"))
     assert 'name="status"' not in detail and "Mark delivered" not in detail
     # the admin confirms; "Delivery unavailable" does not take the milk's day away

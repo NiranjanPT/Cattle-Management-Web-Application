@@ -4,7 +4,7 @@ Written on 28 Dec 2026. Changed on 29 Dec 2026 with the user's four decisions (m
 
 **State:** step 1 is done on the local branch `milk-orders`, not committed: migration 0013 is approved, and is in
 `schema.sql` and `tests/test_scripts.py`. It has run on the local `cattle_test` database only, never on Neon.
-Steps 2a (milk form, one milk price) and 2b (order once, staff limits) are built; 2b is not committed. See "Progress".
+Steps 2a, 2b and 2c (the admin's answer to orders) are built; 2c is not committed. See "Progress".
 
 - **A.** The user's request, word for word
 - **B.** The approved plan, changed only where a **[29 Dec]** decision replaces it
@@ -443,7 +443,8 @@ At commit `8c075b8`, branch `ui-fixes`. Search by name if the numbers have moved
 | 1. Migration 0013, `schema.sql`, migration tests | done 29 Dec 2026, local `cattle_test` only, not committed |
 | 2a. Milk form and one milk price | done 29 Dec 2026, not committed. Full suite 580 passed (local `cattle_test`) |
 | 2b. Order once, and staff limits on all products and orders | done 29 Dec 2026, not committed. Full suite 600 passed (local `cattle_test`) |
-| 2c. Reject reason, collection time and message, subscription approval, the rest of B | not started |
+| 2c. The admin's answer to orders, and one-time milk on Milk > Today | done 29 Dec 2026, not committed. Full suite 623 passed (local `cattle_test`) |
+| 2d. Subscription approval and "more milk" approval, Analytics for one-time milk, the rest of B | not started |
 | 3. Neon test branch, then main, then push | not started; each needs the user's yes |
 
 Tests of step 1, in `tests/test_scripts.py` (search "0013"): old rows stay the same and become Approved; wrong rows are
@@ -522,4 +523,45 @@ refused, also a request without `plan_before`; undo with new rows and upgrade ag
 milk" approval, "Waiting for approval" as the shown word, the One time badge on Milk > Today, Analytics for one-time
 milk, the shop's Subscribe button and login keeping the litres, and the menu's green count for staff.
 
-**Next step:** 2c only when the user asks: approval (B "Approval", additions 4 to 6).
+**Step 2c (29 Dec 2026), built as the user asked: the admin's answer to orders.**
+- **Customer orders** (`manage_orders`): "Waiting for approval (n)" first, oldest first, following the list's search and
+  area filters (hidden while another status is chosen). Each: items (milk in litres), total, milk day and
+  Morning/Evening, phone, address, "Home delivery" or "Farm pickup", notes. The admin answers there
+  (`templates/_order_answer.html`); staff see it without forms. In the list below a waiting order has no status box,
+  only "Answer". Words shown: Waiting for approval, Approved, Delivered, Cancelled, Rejected (`ORDER_WORDS`,
+  `order_word`; saved values unchanged).
+- **One endpoint** (`order_status`, row locked `FOR UPDATE`). Pending -> Confirmed = Approve (`_approval`): a day (not
+  in the past), Morning/Evening for milk, for pickup `collect_from` < `collect_to` and a message of 200 at most; sets
+  `decided_by`, `decided_at`; prices and total are never touched. Pending -> Cancelled = Reject: a reason (200 at most)
+  is required; saved as Cancelled, `rejected=1`, `owner_remark`; stock of products that are not milk returns once.
+  Pending -> Delivered is refused. Forms from the answer (`answer=1`) find an answered order and say "Order #N was
+  already answered: X. Nothing was changed." Leaving Cancelled drops the mark and the reason.
+- **Later changes:** on the order's page the admin changes the status, the day, Morning/Evening and, while approved,
+  the collection time and message. The list's row form has no time fields: it keeps what is saved.
+- **Customer's order page:** Status (with the reason when rejected), milk day and Morning/Evening, Home delivery or
+  Collect from the farm, collection time and message (not when cancelled). My orders shows the same words.
+- **Milk > Today** (`_one_time_orders`, `_delivery_sheet`): approved (and delivered) one-time milk for the day and slot,
+  in its own table "One-time milk", marked "One time" or "Farm pickup" (with the collection time), no prices, its
+  litres in the day's totals, the first line, the Excel list and the dashboard's tile (read in the dashboard's order
+  count statement, so it stays at 20 statements). ✓ Delivered (`farm_milk_order_done`, staff too) on its day or later;
+  it is never on a monthly bill (`bill_with_milk` stays 0).
+- From the plan: a subscriber's extra milk on a non-delivery day is now called **"Extra day"** (`msub.KINDS`,
+  `REASONS`; the saved value stays "One-time").
+- Tests: `tests/test_order_answer.py` (23, English and Marathi), including two admins answering at the same moment.
+  Changed old tests (rule or word changed): `test_app.py` cancel test (rejecting a waiting order now needs a reason,
+  one refused try added); `test_customers.py` two messages "confirmed:" -> "approved:"; `test_milk_order_once.py`
+  "Pending" -> "Waiting for approval" in the staff list. No check on saved data weakened.
+
+**Choices in 2c, tell me if one should change:**
+1. A waiting order can only be approved or rejected: the status box no longer offers Pending, and cancelling a waiting
+   order is always a reject with a reason.
+2. The waiting list follows the search and area filters.
+3. Un-cancelling a rejected order removes the rejected mark and the reason.
+4. Staff see the waiting list, read only.
+
+**Not built yet:** subscription approval and "more milk" approval (and their red count), Analytics for one-time milk
+(the plan: under its milk, not under Shop), the shop's Subscribe button, login keeping the litres, the green count for
+staff.
+
+**Next step:** 2d only when the user asks: subscription approval (B "Approval", "New subscriptions and plan changes to
+more milk", additions 5 and 6).

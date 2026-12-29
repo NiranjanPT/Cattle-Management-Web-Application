@@ -87,7 +87,25 @@
     </tbody>
   </table>
   {% if not markable %}<p class="small muted no-print">{{ _('Delivered is assumed. Note anything not delivered on the day itself, on the Today list.') }}</p>{% endif %}
-  {% else %}<p class="muted">{{ _('No milk to deliver on this day.') }}</p>{% endif %}
+  {% elif not once %}<p class="muted">{{ _('No milk to deliver on this day.') }}</p>{% endif %}
+
+  {# approved one-time milk from the shop: in the totals above, paid on delivery (never on a monthly bill) #}
+  {% if once %}<h3>{{ _('One-time milk') }}</h3>
+  <table class="compact cards delivery-list once-list">
+    <thead><tr><th>#</th><th>{{ _('Customer') }}</th><th>{{ _('Area') }}</th><th class="n">{{ _('Litres') }}</th><th>{{ _('Also bring') }}</th>{% if markable %}<th class="no-print">{{ _('Delivered?') }}</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for o in once %}<tr class="changed" data-row>
+      <td class="nr">{{ loop.index }}</td>
+      <td class="title fm-who"><b>{{ o.full_name|dn }}</b>{% if not show or show == 'today' %} · {{ _(o.milk_slot) }}{% endif %}
+        <span class="badge warn">{{ once_text(o) }}</span> <span class="small muted">#{{ o.id }}</span>{% if o.phone %}<br><span class="small muted">{{ o.phone }}</span>{% endif %}</td>
+      <td class="where" data-label="{{ _('Area') }}">{% if o.farm_pickup %}{{ _('Collect from the farm') }}{% if o.collect_from %}: {{ _('{start} to {end}', start=o.collect_from|clock, end=o.collect_to|clock) }}{% endif %}{% else %}{{ o.address|dn }}{% endif %}</td>
+      <td class="n side litres">{% for i in o.milk %}<b>{{ i.qty|num }} L</b> {{ i.now_name|dv }}{{ '<br>'|safe if not loop.last }}{% endfor %}</td>
+      <td class="bring" data-label="{{ _('Also bring') }}">{% for i in o.other %}{{ i.name|dv }} × {{ i.qty|num }}{{ ', ' if not loop.last }}{% endfor %}</td>
+      {% if markable %}<td class="mark-cell no-print">{% if o.status == 'Delivered' %}<span class="badge ok">✓ {{ _('Delivered') }}</span>
+        {%- else %}<form method="post" action="{{ url_for('farm_milk_order_done', oid=o.id) }}" class="inline" data-inline data-inline-done="✓ {{ _('Delivered') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ request.full_path }}"><button class="ghost sm" aria-label="{{ _('Order #{id} delivered', id=o.id) }}">✓ {{ _('Delivered') }}</button></form>{% endif %}</td>{% endif %}
+    </tr>{% endfor %}
+    </tbody>
+  </table>{% endif %}
 
   {% if not_going %}<p class="small"><b>{{ _('No milk for') }}:</b> {% for r in not_going %}{{ r.sub.full_name|dn }} <span class="muted">({{ _(MILK.REASONS[r.reason]) }})</span>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
 

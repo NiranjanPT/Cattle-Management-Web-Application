@@ -2680,16 +2680,41 @@ def order_detail(oid):
           (oid,), one=True) or abort(404)
     if current_user()["role"] == "customer" and o["user_id"] != current_user()["id"]:
         abort(403)
-    items = q("SELECT * FROM order_items WHERE order_id=%s", (oid,))
+    items = q("SELECT * FROM order_items WHERE order_id=%s ORDER BY id", (oid,))
     return render_template("order_detail.html", o=o, items=items, statuses=ORDER_STATUSES)
 
 
 ORDER_STATUSES = ["Pending", "Confirmed", "Delivered", "Cancelled"]
+# what the pages call them (the saved values stay); a Cancelled order with the rejected mark is "Rejected"
+ORDER_WORDS = {"Pending": "Waiting for approval", "Confirmed": "Approved", "Delivered": "Delivered",
+               "Cancelled": "Cancelled"}
+ORDER_REASON_MAX = PICKUP_MESSAGE_MAX = 200
+
+
+def order_word(o):
+    """An order's status as shown: Waiting for approval, Approved, Delivered, Cancelled or Rejected (English)."""
+    return "Rejected" if o["status"] == "Cancelled" and o.get("rejected") else ORDER_WORDS[o["status"]]
+
+
+app.jinja_env.globals.update(order_word=order_word, ORDER_WORDS=ORDER_WORDS)
+
+
+def _order_lines(ids):
+    """{order id: [its items, with "milk": true for milk]}."""
+    out = {i: [] for i in ids}
+    if ids:
+        for i in q("SELECT i.*, (p.category='Milk') AS milk FROM order_items i LEFT JOIN products p ON p.id=i.product_id"
+                   " WHERE i.order_id = ANY(%s) ORDER BY i.id", (list(ids),)):
+            out[i["order_id"]].append(i)
+    return out
 
 
 @app.route("/admin/orders")
 @login_required(*FARM)
 def manage_orders():
+    """Customer orders. First the orders waiting for approval, oldest first, each with what was ordered, its day
+    and Morning/Evening, phone, and home delivery or farm pickup: the admin approves (a day; Morning/Evening for
+    milk; a collection time for pickup) or rejects with a reason. Then every order, as a list to filter."""
     status, s = request.args.get("status", ""), request.args.get("q", "").strip().lstrip("#")
     city, pin = _place_filters()
     sql, args = "SELECT o.*, u.full_name, u.city, u.pincode FROM orders o JOIN users u ON u.id=o.user_id WHERE TRUE", []
@@ -2708,34 +2733,95 @@ def manage_orders():
     rows, pager = paged(sql, args, order="id DESC")
     cities = q("SELECT min(u.city) AS city, COUNT(*) AS n FROM orders o JOIN users u ON u.id=o.user_id"
                " WHERE u.city IS NOT NULL GROUP BY lower(u.city) ORDER BY lower(min(u.city))")
+    # the same search and area; none while another status is chosen
+    waiting = [] if status not in ("", "Pending") else q(
+        sql.replace("WHERE TRUE", "WHERE o.status='Pending'", 1) + " ORDER BY o.id", args)
+    lines = _order_lines([o["id"] for o in waiting])
     return render_template("orders.html", rows=rows, pager=pager, manage=True, status=status, s=s, city=city,
-                           pin=pin, cities=cities, statuses=ORDER_STATUSES)
+                           pin=pin, cities=cities, statuses=ORDER_STATUSES,
+                           waiting=[{**o, "lines": lines[o["id"]]} for o in waiting])
+
+
+def _parse_clock(text):
+    """A time typed in a form (6:00, 06:00 or 18:30:00) as a time of day; None if it isn't one."""
+    for fmt in ("%H:%M", "%H:%M:%S"):
+        try:
+            return datetime.strptime((text or "").strip(), fmt).time()
+        except ValueError:
+            pass
+    return None
+
+
+def _approval(o, f):
+    """(values to save, None) for Approved, or (None, (field, problem)). The day (required unless "Delivery
+    unavailable", which an order with milk never is; when answering, not in the past; a day saved before may have
+    passed); Morning/Evening for milk; for farm pickup the collection time, from and to, and a short message. A form
+    without a field keeps what is saved (the list's row has no collection time)."""
+    answering, today = o["status"] == "Pending", farm_today()
+    unavailable = bool(f.get("delivery_unavailable")) and not o["milk_slot"]
+    expected = None if unavailable else parse_date(f.get("expected_delivery"))
+    if not unavailable:  # approving promises a date, which the customer then sees
+        if expected is None:
+            return None, ("expected_delivery", tr("Please enter the expected delivery date to confirm this order."))
+        if expected < today and (answering or expected != o["expected_delivery"]):
+            return None, ("expected_delivery", tr("The expected delivery date cannot be in the past."))
+    slot = o["milk_slot"]
+    if slot and "milk_slot" in f:
+        slot = f.get("milk_slot")
+        if slot not in msub.SLOTS:
+            return None, ("milk_slot", tr("Choose Morning or Evening."))
+    start, end, message = o["collect_from"], o["collect_to"], o["pickup_message"]
+    if o["farm_pickup"] and (answering or "collect_from" in f):
+        start, end = _parse_clock(f.get("collect_from")), _parse_clock(f.get("collect_to"))
+        message = " ".join((f.get("pickup_message") or "").split()) or None
+        if start is None:
+            return None, ("collect_from", tr("Enter the collection time: from when."))
+        if end is None:
+            return None, ("collect_to", tr("Enter the collection time: until when."))
+        if end <= start:
+            return None, ("collect_to", tr("The collection time must end after it starts."))
+        if message and len(message) > PICKUP_MESSAGE_MAX:
+            return None, ("pickup_message", tr("Keep the message to {n} characters or fewer.", n=PICKUP_MESSAGE_MAX))
+    return {"expected_delivery": expected, "delivery_unavailable": 1 if unavailable else 0, "milk_slot": slot,
+            "collect_from": start, "collect_to": end, "pickup_message": message}, None
 
 
 @app.route("/admin/orders/<int:oid>/status", methods=["POST"])
 @login_required(*FARM)
 def order_status(oid):
-    """The admin confirms, cancels or sets any status. Staff only mark a confirmed order Delivered (refused here
-    too, not only hidden). An order with one-time milk always has its day: "Delivery unavailable" does not apply."""
-    new = request.form["status"]
+    """The admin's answer to an order and any later status. Waiting for approval: Approve (Approved, with its day,
+    Morning/Evening for milk and the collection time for pickup; prices and total never change) or Reject with a
+    reason (Cancelled with the rejected mark). Staff only mark an approved order Delivered (refused here too, not only
+    hidden). One answer only: the row is locked, and a form sent from the waiting list (answer=1) finds the order
+    answered already and says so. Stock of products that are not milk returns once on cancel, and is taken again on
+    un-cancel (which drops the rejected mark)."""
+    f = request.form
+    new = f.get("status")
     if new not in ORDER_STATUSES:
         abort(400)
+    back = safe_local_url(request.referrer, url_for("manage_orders"))
     with get_db().transaction():
-        # the row lock stops two clicks on "Cancelled" from returning the stock twice
+        # the row lock: a second click, or a second admin, waits here and then sees the first answer
         o = q("SELECT * FROM orders WHERE id=%s FOR UPDATE", (oid,), one=True) or abort(404)
         if current_user()["role"] != "admin" and not (o["status"] == "Confirmed" and new == "Delivered"):
             abort(403)
-        unavailable = bool(request.form.get("delivery_unavailable")) and not o["milk_slot"]
-        expected = None if unavailable else parse_date(request.form.get("expected_delivery"))
-        if new == "Confirmed" and not unavailable:  # confirming promises a date, which the customer then sees
-            problem = None
-            if expected is None:
-                problem = tr("Please enter the expected delivery date to confirm this order.")
-            elif expected < farm_today() and expected != o["expected_delivery"]:
-                problem = tr("The expected delivery date cannot be in the past.")  # a date already saved may have passed
-            if problem:
-                flash(problem, "error:expected_delivery")
-                return redirect(safe_local_url(request.referrer, url_for("manage_orders")))
+        if f.get("answer") and o["status"] != "Pending":
+            flash(tr("Order #{id} was already answered: {status}. Nothing was changed.", id=oid,
+                     status=tr(order_word(o))), "error")
+            return redirect(back)
+        if o["status"] == "Pending" and new == "Delivered":
+            flash(tr("Approve order #{id} before it is delivered.", id=oid), "error")
+            return redirect(back)
+        rejecting = o["status"] == "Pending" and new == "Cancelled"
+        vals, problem = _approval(o, f) if new == "Confirmed" else ({}, None)
+        reason = " ".join((f.get("reason") or "").split())
+        if rejecting and not reason:
+            problem = ("reason", tr("Write the reason for rejecting the order."))
+        elif rejecting and len(reason) > ORDER_REASON_MAX:
+            problem = ("reason", tr("Keep the reason to {n} characters or fewer.", n=ORDER_REASON_MAX))
+        if problem:
+            flash(problem[1], f"error:{problem[0]}")
+            return redirect(back)
         # return stock when an order is cancelled, take it again if un-cancelled (never for milk: it has no stock)
         if new == "Cancelled" and o["status"] != "Cancelled":
             ex("UPDATE products SET stock=stock+(SELECT qty FROM order_items i WHERE i.order_id=%s AND"
@@ -2745,18 +2831,37 @@ def order_status(oid):
             ex("UPDATE products SET stock=stock-(SELECT qty FROM order_items i WHERE i.order_id=%s AND"
                " i.product_id=products.id) WHERE id IN (SELECT product_id FROM order_items WHERE order_id=%s)"
                " AND category<>'Milk'", (oid, oid))
+        me = current_user()["id"]
         if new == "Confirmed":
-            ex("UPDATE orders SET status=%s, expected_delivery=%s, delivery_unavailable=%s WHERE id=%s",
-               (new, expected, 1 if unavailable else 0, oid))
-        else:  # what was promised stays on record
-            ex("UPDATE orders SET status=%s WHERE id=%s", (new, oid))
-    if new == "Confirmed" and unavailable:
-        flash(tr("Order #{id} confirmed: delivery unavailable.", id=oid), "ok")
+            ex("UPDATE orders SET status='Confirmed', expected_delivery=%s, delivery_unavailable=%s, milk_slot=%s,"
+               " collect_from=%s, collect_to=%s, pickup_message=%s, rejected=0,"
+               " owner_remark=CASE WHEN status='Cancelled' THEN NULL ELSE owner_remark END,"
+               " decided_by=CASE WHEN status='Pending' THEN %s ELSE decided_by END,"
+               " decided_at=CASE WHEN status='Pending' THEN now() ELSE decided_at END WHERE id=%s",
+               (vals["expected_delivery"], vals["delivery_unavailable"], vals["milk_slot"], vals["collect_from"],
+                vals["collect_to"], vals["pickup_message"], me, oid))
+        elif rejecting:
+            ex("UPDATE orders SET status='Cancelled', rejected=1, owner_remark=%s, decided_by=%s, decided_at=now()"
+               " WHERE id=%s", (reason, me, oid))
+        else:  # what was promised stays on record; leaving Cancelled drops the rejected mark
+            ex("UPDATE orders SET status=%s, rejected=CASE WHEN %s='Cancelled' THEN rejected ELSE 0 END,"
+               " owner_remark=CASE WHEN %s='Cancelled' OR status<>'Cancelled' THEN owner_remark END WHERE id=%s",
+               (new, new, new, oid))
+    if rejecting:
+        flash(tr("Order #{id} rejected: {reason}", id=oid, reason=reason), "ok")
+    elif new == "Confirmed" and vals["delivery_unavailable"]:
+        flash(tr("Order #{id} approved: delivery unavailable.", id=oid), "ok")
+    elif new == "Confirmed" and vals["milk_slot"]:
+        flash(tr("Order #{id} approved: milk on {date}, {slot}.", id=oid, date=fdate(vals["expected_delivery"]),
+                 slot=tr(vals["milk_slot"])), "ok")
     elif new == "Confirmed":
-        flash(tr("Order #{id} confirmed: expected delivery {date}.", id=oid, date=fdate(expected)), "ok")
+        flash(tr("Order #{id} approved: expected delivery {date}.", id=oid, date=fdate(vals["expected_delivery"])), "ok")
     else:
-        flash(tr("Order #{id} marked {status}.", id=oid, status=tr(new)), "ok")
-    return redirect(safe_local_url(request.referrer, url_for("manage_orders")))
+        flash(tr("Order #{id} marked {status}.", id=oid, status=tr(ORDER_WORDS[new])), "ok")
+    if new == "Confirmed" and vals["collect_from"]:
+        flash(tr("Collection from the farm: {start} to {end}.", start=clock(vals["collect_from"]),
+                 end=clock(vals["collect_to"])), "ok")
+    return redirect(back)
 
 
 @app.route("/admin/home-delivery", methods=["POST"])
@@ -3652,19 +3757,47 @@ def _delivery_orders(d):
     return out
 
 
+def _one_time_orders(d):
+    """Approved one-time milk for day d, in delivery-round order (morning first, then by area): each order with its
+    "milk" lines (the milk's name now, litres) and "other" products. Delivered ones stay on the list, marked. It is
+    paid on delivery: never on a monthly bill (bill_with_milk is 0 for these orders)."""
+    orders = q("SELECT o.*, u.full_name, u.city, u.pincode FROM orders o JOIN users u ON u.id=o.user_id"
+               " WHERE o.milk_slot IS NOT NULL AND o.status IN ('Confirmed', 'Delivered') AND o.expected_delivery=%s"
+               " ORDER BY o.milk_slot='Evening', o.farm_pickup, lower(u.city) NULLS LAST, u.pincode NULLS LAST,"
+               " lower(u.full_name), o.id", (d,))
+    lines = {o["id"]: {"milk": [], "other": []} for o in orders}
+    if orders:
+        for i in q("SELECT i.*, p.category, COALESCE(p.name, i.name) AS now_name FROM order_items i"
+                   " LEFT JOIN products p ON p.id=i.product_id WHERE i.order_id = ANY(%s) ORDER BY i.id",
+                   ([o["id"] for o in orders],)):
+            lines[i["order_id"]]["milk" if i["category"] == "Milk" else "other"].append(i)
+    return [{**o, **lines[o["id"]]} for o in orders]
+
+
 def _delivery_sheet(d):
-    """The delivery list for day d: who gets milk, who doesn't (and why), totals by milk and slot, and orders."""
+    """The delivery list for day d: who gets milk, who doesn't (and why), totals by milk and slot (subscriptions and
+    approved one-time milk), the shop orders that come with the milk, and the one-time milk orders."""
     rows = milk_plan(d)
     going = [r for r in rows if r["qty"] > 0]
     not_going = [r for r in rows if r["qty"] == 0 and r["reason"] in ("Skip", "paused")]
+    once = _one_time_orders(d)
     totals = {}
     for r in going:
         key = (r["sub"]["milk"], r["sub"]["slot"])
         totals[key] = totals.get(key, Decimal(0)) + r["qty"]
+    for o in once:
+        for i in o["milk"]:
+            key = (i["now_name"], o["milk_slot"])
+            totals[key] = totals.get(key, Decimal(0)) + i["qty"]
     by_milk = {}
     for (milk, _), litres in totals.items():
         by_milk[milk] = by_milk.get(milk, Decimal(0)) + litres
-    return going, not_going, totals, by_milk, _delivery_orders(d)
+    return going, not_going, totals, by_milk, _delivery_orders(d), once
+
+
+def _once_text(o):
+    """The mark of a one-time milk order on the delivery list."""
+    return tr("Farm pickup") if o["farm_pickup"] else tr("One time")
 
 
 def _change_text(r):
@@ -3688,7 +3821,7 @@ def milk_delivery():
 @login_required(*FARM)
 def milk_delivery_export():
     d = parse_date(request.args.get("date")) or farm_today() + timedelta(days=1)
-    going, not_going, totals, by_milk, orders = _delivery_sheet(d)
+    going, not_going, totals, by_milk, orders, once = _delivery_sheet(d)
     header = [tr(h) for h in ("Slot", "Customer", "Phone", "Address", "City", "Pincode", "Milk", "Litres", "Change",
                               "Also bring")]
 
@@ -3699,6 +3832,9 @@ def milk_delivery_export():
             for r in going]
     rows += [[tr(r["sub"]["slot"]), r["sub"]["full_name"], r["sub"]["phone"], r["sub"]["address"], r["sub"]["city"],
               r["sub"]["pincode"], r["sub"]["milk"], 0, _change_text(r), ""] for r in not_going]
+    rows += [[tr(o["milk_slot"]), o["full_name"], o["phone"], tr("Farm pickup") if o["farm_pickup"] else o["address"],
+              o["city"], o["pincode"], i["now_name"], i["qty"], _once_text(o),
+              "; ".join(f"{x['name']} × {num(x['qty'])}" for x in o["other"])] for o in once for i in o["milk"]]
     rows += [[]] + [[tr(slot), tr("Total"), None, None, None, None, milk, litres, None, None]
                     for (milk, slot), litres in sorted(totals.items(), key=lambda x: (x[0][1] == "Evening", x[0][0]))]
     return _spreadsheet(bulk_io.workbook(tr("Delivery list") + f" {d}", header, rows), f"milk-delivery-{d}.xlsx")
@@ -4106,9 +4242,10 @@ def _open_complaints():
 
 def _milk_top(tomorrow):
     """The Today tab's first line: tomorrow's litres in all and by milk, customers getting milk, and paused."""
-    going, not_going, _, by_milk, _ = _delivery_sheet(tomorrow)
+    going, not_going, _, by_milk, _, once = _delivery_sheet(tomorrow)
     return {"litres": sum(by_milk.values(), Decimal(0)), "by_milk": sorted(by_milk.items()),
-            "customers": len({r["sub"]["customer_id"] for r in going}), "paused": len(not_going)}
+            "customers": len({r["sub"]["customer_id"] for r in going} | {o["user_id"] for o in once}),
+            "paused": len(not_going)}
 
 
 @app.route("/farm/milk")
@@ -4128,12 +4265,13 @@ def farm_milk():
         show = "today"
     slot = {"morning": "Morning", "evening": "Evening"}.get(show)
     top = _milk_top(tomorrow)
-    going, not_going, totals, by_milk, orders = _delivery_sheet(d)
+    going, not_going, totals, by_milk, orders, once = _delivery_sheet(d)
     markable = d <= today
     rows = _mark_rows(d) if markable else going
     if slot:
         rows = [r for r in rows if r["sub"]["slot"] == slot]
         not_going = [r for r in not_going if r["sub"]["slot"] == slot]
+        once = [o for o in once if o["milk_slot"] == slot]
     with_milk = {r["sub"]["customer_id"] for r in rows}
     admin = user["role"] == "admin"
     return render_template(
@@ -4141,7 +4279,7 @@ def farm_milk():
         not_going=not_going, totals=totals, by_milk=by_milk, orders=orders, markable=markable,
         other_orders=[o for uid, os in orders.items() if uid not in with_milk for o in os],
         requests=_open_requests(today) if admin else [], complaints=_open_complaints() if admin else [],
-        change_text=_change_text)
+        change_text=_change_text, once=once, once_text=_once_text)
 
 
 @app.route("/farm/milk/deliveries/<int:sid>", methods=["POST"])
@@ -4188,13 +4326,17 @@ def farm_milk_mark(sid):
 @app.route("/farm/milk/orders/<int:oid>/delivered", methods=["POST"])
 @login_required(*FARM)
 def farm_milk_order_done(oid):
-    """A shop order on the milk bill, brought with the milk: Delivered, so it goes on the customer's bill."""
-    o = q("SELECT * FROM orders WHERE id=%s AND bill_with_milk=1", (oid,), one=True) or abort(404)
+    """✓ on the delivery list, on the day or later: a shop order on the milk bill, brought with the milk (Delivered,
+    so it goes on the customer's bill), or an approved one-time milk order (paid on delivery, never on the bill)."""
+    o = q("SELECT * FROM orders WHERE id=%s AND (bill_with_milk=1 OR milk_slot IS NOT NULL)", (oid,), one=True) \
+        or abort(404)
     back = url_for("farm_milk", show="today")
     if o["status"] != "Confirmed" or o["expected_delivery"] is None or o["expected_delivery"] > farm_today():
         return _reply(tr("Order #{id} can't be marked delivered now.", id=oid), ok=False, back=back, status=409)
     ex("UPDATE orders SET status='Delivered' WHERE id=%s AND status='Confirmed'", (oid,))
-    return _reply(tr("Order #{id} delivered: it goes on the milk bill.", id=oid), back=back)
+    if o["bill_with_milk"]:
+        return _reply(tr("Order #{id} delivered: it goes on the milk bill.", id=oid), back=back)
+    return _reply(tr("Order #{id} delivered.", id=oid), back=back)
 
 
 @app.route("/farm/milk/customers")
@@ -4290,12 +4432,23 @@ def farm_milk_settings():
                            cutoff_value=typed if typed is not None else milk_cutoff().strftime("%H:%M"))
 
 
-def milk_dashboard(today, admin):
-    """The dashboard's milk tile: tomorrow's litres by milk; for the admin also requests, complaints and dues."""
+# approved one-time milk for a day as {milk: litres as text}: one value, so the dashboard reads it in a statement it
+# sends anyway (its order counts)
+_ONCE_LITRES_SQL = ("(SELECT COALESCE(json_object_agg(x.milk, x.litres::text), '{}') FROM (SELECT p.name AS milk,"
+                    " SUM(i.qty) AS litres FROM orders o JOIN order_items i ON i.order_id=o.id JOIN products p ON"
+                    " p.id=i.product_id WHERE o.milk_slot IS NOT NULL AND o.status IN ('Confirmed', 'Delivered')"
+                    " AND o.expected_delivery=%s AND p.category='Milk' GROUP BY p.name) x)")
+
+
+def milk_dashboard(today, admin, once):
+    """The dashboard's milk tile: tomorrow's litres by milk, subscriptions and approved one-time milk (`once`:
+    {milk: litres} from _ONCE_LITRES_SQL); for the admin also requests, complaints and dues."""
     by_milk = {}
     for r in milk_plan(today + timedelta(days=1)):
         if r["qty"] > 0:
             by_milk[r["sub"]["milk"]] = by_milk.get(r["sub"]["milk"], Decimal(0)) + r["qty"]
+    for milk, litres in once.items():
+        by_milk[milk] = by_milk.get(milk, Decimal(0)) + Decimal(litres)
     card = {"litres": sum(by_milk.values(), Decimal(0)), "by_milk": sorted(by_milk.items())}
     if admin:
         settle_deliveries(today)
@@ -4385,8 +4538,10 @@ def dashboard():
          " (SELECT COALESCE(SUM(litres),0) FROM milk_records WHERE date>=%s) AS milk_month"
          " FROM cattle WHERE status='Active'", (t, t.replace(day=1))),
         # orders waiting for a decision, and confirmed orders whose delivery day is today or has passed
+        # and, for the milk tile, tomorrow's approved one-time milk
         ("SELECT COUNT(*) FILTER (WHERE status='Pending') AS pending_orders,"
-         " COUNT(*) FILTER (WHERE status='Confirmed' AND expected_delivery<=%s) AS deliveries_due FROM orders", (t,)),
+         " COUNT(*) FILTER (WHERE status='Confirmed' AND expected_delivery<=%s) AS deliveries_due,"
+         f" {_ONCE_LITRES_SQL} AS once_milk FROM orders", (t, t + timedelta(days=1))),
         ("SELECT v.id, v.cattle_id, v.vaccine, v.next_due, c.tag_no FROM vaccinations v"
          f" JOIN cattle c ON c.id=v.cattle_id WHERE c.status='Active' AND v.next_due<=%s AND NOT {_VACC_GIVEN_LATER}"
          " ORDER BY v.next_due LIMIT 8", (t + timedelta(days=VACC_DUE_SOON_DAYS),)),
@@ -4416,6 +4571,7 @@ def dashboard():
         _stage_counts_sql(""))
     counts = counts[0]
     nk_missing = counts.pop("nk_missing")
+    once = orders[0].pop("once_milk")
     stats = {**counts, **orders[0], **task_counts[0]}
     # one list, soonest first: vaccines due in 14 days and calvings in 30 (at most 8 of each, from the queries)
     upcoming = sorted([{"due": v["next_due"], "cattle_id": v["cattle_id"], "tag_no": v["tag_no"], "what": v["vaccine"],
@@ -4427,7 +4583,7 @@ def dashboard():
     milk = [{"d": d, "l": by_day.get(d, 0)} for d in days]
     # Nakshatra cattle: the wheel of active animals, each segment opening the register filtered to it
     nk_counts = nak.counts_by_key(nk_rows)
-    return render_template("dashboard.html", stats=stats, milk_card=milk_dashboard(t, user["role"] == "admin"), counts=stage_counts[0], upcoming=upcoming, recent=recent,
+    return render_template("dashboard.html", stats=stats, milk_card=milk_dashboard(t, user["role"] == "admin", once), counts=stage_counts[0], upcoming=upcoming, recent=recent,
                            milk=milk, milk_max=max([x["l"] for x in milk] + [1]), pt=panchang.day_info(t),
                            task_rows=task_rows, breeding_rows=breeding_reminders(t),
                            wheel=nakshatra_wheel(nk_counts, lambda k: url_for("cattle_list", nakshatra=k)),
