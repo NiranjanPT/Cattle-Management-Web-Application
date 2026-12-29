@@ -7,7 +7,8 @@
   {{ fx.field('name', _('Name'), fx.val('name'), required=true) }}
   {% if user.role == 'admin' %}<p class="small muted full">{{ _('Milk is added and changed in Milk > Settings.') }} <a href="{{ url_for('farm_milk_kind', back=url_for('products')) }}">+ {{ _('Add milk') }}</a></p>{% endif %}
   {% call fx.field('category', _('Category')) %}<select name="category"{{ fx.inv('category') }}>{% for c in cats %}<option value="{{ c }}" {{ 'selected' if form.get('category') == c }}>{{ _(c) }}</option>{% endfor %}</select>{% endcall %}
-  {{ fx.field('price', _('Price (₹)'), fx.val('price'), 'number', true, step='0.01', min='0.01') }}
+  {% if user.role == 'admin' %}{{ fx.field('price', _('Price (₹)'), fx.val('price'), 'number', true, step='0.01', min='0.01') }}
+  {%- else %}{{ fx.field('price', _('Price (₹)'), p.price, 'number', true, hint=_('Only the admin can change prices.'), step='0.01', min='0.01', readonly=true) }}{% endif %}
   <label>{{ _('Unit') }} * <input name="unit" list="units" value="{{ fx.val('unit') }}" required placeholder="{{ _('litre, kg, 500 g jar') }}"{{ fx.inv('unit') }}><datalist id="units"><option>litre</option><option>kg</option><option>500 g</option><option>250 g</option><option>piece</option><option>bottle</option></datalist>{{ fx.err('unit') }}</label>
   {{ fx.field('stock', _('Stock'), fx.val('stock'), 'number', step='any', min='0') }}
   <label class="check"><input type="checkbox" name="active" {{ 'checked' if form.get('active') }}> {{ _('Show in shop') }}</label>

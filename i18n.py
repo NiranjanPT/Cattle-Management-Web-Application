@@ -1141,6 +1141,43 @@ MR = {
     "{milk} saved.": "{milk} जतन केले.",
     "Not needed": "गरज नाही",
     "Milk is added and changed in Milk > Settings.": "दूध «दूध > सेटिंग्ज» मध्ये जोडले व बदलले जाते.",
+    # order milk once (the shop and the cart), and the staff limits on products and orders
+    "Order once": "एकदाच ऑर्डर करा",
+    "Litres of {product}": "{product} किती लिटर",
+    "Added {qty} L of {product} to your cart.": "{qty} लिटर {product} कार्टमध्ये टाकले.",
+    "Choose 0.5 to 50 litres, in steps of half a litre.": "0.5 ते 50 लिटर निवडा, अर्ध्या लिटरच्या टप्प्याने.",
+    "At most {n} L of each milk per order: your cart already has {c} L.":
+        "एका ऑर्डरमध्ये प्रत्येक दूध जास्तीत जास्त {n} लिटर: तुमच्या कार्टमध्ये आधीच {c} लिटर आहे.",
+    "Milk day": "दुधाचा दिवस",
+    "From {date}. Orders for tomorrow close at {time}.": "{date} पासून. उद्याच्या ऑर्डर {time} ला बंद होतात.",
+    "Morning or evening": "सकाळ की संध्याकाळ",
+    "Choose the day for your milk.": "दुधाचा दिवस निवडा.",
+    "Milk for tomorrow can be ordered until {time}. Choose a later day.":
+        "उद्याचे दूध {time} पर्यंत ऑर्डर करता येते. नंतरचा दिवस निवडा.",
+    "Choose a day from {date}.": "{date} पासूनचा दिवस निवडा.",
+    "Milk can be ordered at most {n} days ahead.": "दूध जास्तीत जास्त {n} दिवस आधी ऑर्डर करता येते.",
+    "Choose Morning or Evening.": "सकाळ किंवा संध्याकाळ निवडा.",
+    "You can still order milk and collect it from the farm.": "तरीही तुम्ही दूध ऑर्डर करून फार्मवरून घेऊन जाऊ शकता.",
+    "I will collect it from the farm": "मी फार्मवरून घेऊन जाईन",
+    "the whole order": "पूर्ण ऑर्डर",
+    "There is no home delivery for now: tick that you will collect the order from the farm.":
+        "सध्या घरपोच सेवा नाही: तुम्ही ऑर्डर फार्मवरून घेऊन जाल यावर खूण करा.",
+    "Cannot be ordered now": "आता ऑर्डर करता येत नाही",
+    "{product} cannot be ordered now ({why}). Remove it from your cart to order the rest.":
+        "{product} आता ऑर्डर करता येत नाही ({why}). बाकीचे ऑर्डर करण्यासाठी ते कार्टमधून काढा.",
+    "{product} cannot be ordered now.": "{product} आता ऑर्डर करता येत नाही.",
+    "The price of {product} is now {price}.": "{product} ची किंमत आता {price} आहे.",
+    "Order #{id} is already placed.": "ऑर्डर #{id} आधीच दिली आहे.",
+    "An order was placed since this page was opened. Check your cart and press Place order again.":
+        "हे पान उघडल्यानंतर एक ऑर्डर दिली गेली. कार्ट तपासा आणि पुन्हा «ऑर्डर द्या» दाबा.",
+    "Milk on {date}, {slot}. The order waits for the farm's approval.":
+        "दूध {date}, {slot}. ऑर्डर फार्मच्या मंजुरीची वाट पाहत आहे.",
+    "You will collect the order from the farm.": "तुम्ही ऑर्डर फार्मवरून घेऊन जाल.",
+    "The order waits for the farm to approve it.": "ऑर्डर फार्मने मंजूर करेपर्यंत थांबते.",
+    "Delivery": "वितरण",
+    "Collect from the farm": "फार्मवरून घेऊन जाणे",
+    "Mark delivered": "दिले म्हणून नोंदवा",
+    "Only the admin can change prices.": "किंमत फक्त ॲडमिन बदलू शकतात.",
     "Price history": "दरांचा इतिहास",
     "Per litre": "प्रति लिटर",
     "Set by": "ठरवणारे",

@@ -393,7 +393,7 @@ def test_a_dose_given_the_same_day_is_no_longer_due(fresh_db, farm):
 ])
 def test_product_rules_beside_the_field(fresh_db, farm, form, field, message):
     a = fresh_db
-    b = login(a, "staff", "staff123")
+    b = login(a, "admin", "admin123")  # only the admin adds products
     data = {"name": "Typed ghee", "category": "Ghee", "price": "500", "unit": "jar", "stock": "2", **form}
     before = count(a, "SELECT COUNT(*) AS n FROM products")
     page = text(b.post("/admin/products/new", data))
@@ -469,7 +469,7 @@ def test_place_order_with_too_little_stock_orders_nothing_and_cuts_the_cart(fres
     assert "Nothing was ordered yet. Check your cart and press Place order again." in page
     if left:
         assert "Ghee: only 1 in stock, so your cart now has 1." in page and cart_qty(b, pid) == 1
-        r = b.post("/cart", {f"qty_{pid}": "1", **CHECKOUT})  # pressed again: now it is ordered
+        r = b.post("/cart", {f"qty_{pid}": "1", f"price_{pid}": "500", **CHECKOUT})  # pressed again: now it is ordered
         assert "/orders/" in r.headers["Location"]
         assert orders_and_stock(a, pid) == (before[0] + 1, 0)
     else:

@@ -644,7 +644,7 @@ body.home > header.top { flex: none; }
 .milk-forms details { border-top: 1px solid var(--border); padding: 6px 0; }
 .milk-forms summary { cursor: pointer; font-weight: 600; color: var(--accent); padding: 4px 0; }
 .milk-forms form { margin-top: 8px; }
-fieldset.weekdays, fieldset.orders-done { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 12px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+fieldset.weekdays, fieldset.orders-done, fieldset.choice { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 12px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
 fieldset.orders-done { flex-direction: column; margin: 12px 0; }
 .month-nav { gap: 8px; margin-bottom: 12px; align-items: flex-end; }
 .month-nav .row { gap: 8px; }

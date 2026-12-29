@@ -203,9 +203,8 @@ def test_staff_and_customers_cannot_add_milk_or_change_its_price(fresh_db, farm)
     assert staff.get(f"/admin/products/{pid}/edit").status_code == 403
     assert staff.post(f"/admin/products/{pid}/edit", {"name": "Cow A2 milk", "category": "Milk", "price": "1",
                                                       "unit": "litre", "stock": "5"}).status_code == 403
-    page = text(staff.post("/admin/products/new", {"name": "Staff milk", "category": "Milk", "price": "1",
-                                                   "unit": "litre", "stock": "5"}))
-    assert beside(page, "category") == "Category: choose one of the list."
+    assert staff.post("/admin/products/new", {"name": "Staff milk", "category": "Milk", "price": "1",
+                                              "unit": "litre", "stock": "5"}).status_code == 403  # admin only
     assert before == (one(a, "SELECT * FROM products WHERE id=%s", (pid,)), prices(a, pid))
     assert one(a, "SELECT COUNT(*) n FROM products WHERE name='Staff milk'")["n"] == 0
 
@@ -287,7 +286,7 @@ def shown_prices(a, pid, customer, admin):
     out["website"] = m and m[1]
     m = re.search(r'<td class="title">%s</td>.*?data-label="Price">(.*?)</td>' % name, text(admin.get("/admin/products")), re.S)
     out["products"] = m and m[1]
-    m = re.search(r'<td class="title">%s</td><td class="n" data-label="Price">(₹[\d,.]+)' % name, text(customer.get("/cart")))
+    m = re.search(r'<td class="title">%s</td>.*?data-price-text>(₹[\d,.]+) / litre' % name, text(customer.get("/cart")), re.S)
     out["cart"] = m and m[1]
     m = re.search(r'<b>%s</b> – <span data-price-text>(₹[\d,.]+) / litre' % name, text(customer.get("/milk/new")))
     out["subscribe"] = m and m[1]
@@ -297,18 +296,18 @@ def shown_prices(a, pid, customer, admin):
 def test_milk_has_one_price_in_the_shop_website_cart_products_and_subscriptions(fresh_db, farm, clock):
     a, admin, meera = fresh_db, login(fresh_db, "admin", "admin123"), login(fresh_db, "meera", "meera123")
     pid = milk_id(a, "Cow A2 milk")
-    with a.app.app_context():  # stock for milk is the cart's next step; here it only lets the cart hold the milk
-        a.ex("UPDATE products SET stock=10, price=1 WHERE id=%s", (pid,))  # an old shop price is never shown
+    with a.app.app_context():  # an old shop price and stock are never shown or used for milk
+        a.ex("UPDATE products SET stock=0, price=1 WHERE id=%s", (pid,))
     meera.post(f"/cart/add/{pid}", {"qty": "1"})
     assert set(shown_prices(a, pid, meera, admin).values()) == {"₹90.00"}
     follow(admin, admin.post(f"/farm/milk/settings/milk/{pid}", {**FORM, "price": "95"}))
     assert set(shown_prices(a, pid, meera, admin).values()) == {"₹95.00"}
     assert one(a, "SELECT price FROM products WHERE id=%s", (pid,))["price"] == D("95.00")  # the copy for the old code
-    # a price from a later date starts by itself on that day, everywhere. The subscribe form shows the price on its
-    # first possible day (tomorrow), as it always has
+    # a price from a later date starts by itself on that day, everywhere. The subscribe form and the cart show the
+    # price on the milk's day (the first possible one is tomorrow)
     admin.post("/admin/milk/prices", {"product_id": pid, "price": "99", "effective_from": "2026-12-11"})
-    assert shown_prices(a, pid, meera, admin) == {**dict.fromkeys(("shop", "website", "products", "cart"), "₹95.00"),
-                                                  "subscribe": "₹99.00"}
+    assert shown_prices(a, pid, meera, admin) == {**dict.fromkeys(("shop", "website", "products"), "₹95.00"),
+                                                  "cart": "₹99.00", "subscribe": "₹99.00"}
     clock("2026-12-11 10:00")
     assert set(shown_prices(a, pid, meera, admin).values()) == {"₹99.00"}
     assert text(admin.get(f"/farm/milk/settings/milk/{pid}")).count('value="99.00"') == 1
@@ -329,10 +328,11 @@ def test_milk_with_no_price_yet_cannot_be_ordered_and_its_form_offers_the_old_sh
     assert "Price not set yet for Desi milk. Please choose another milk or ask the farm." in follow(meera, r)
     with meera.client.session_transaction() as s:
         assert str(pid) not in s.get("cart", {})
-    with meera.client.session_transaction() as s:  # a cart from before: the milk is left out, nothing breaks
+    with meera.client.session_transaction() as s:  # a cart from before: the milk is named, nothing breaks
         s["cart"] = {**s.get("cart", {}), str(pid): 2}
     page = text(meera.get("/cart"))
-    assert "Desi milk" not in page
+    assert re.search(r"Desi milk <span class=\"badge bad\">Cannot be ordered now: Price not set yet", page)
+    meera.post(f"/cart/remove/{pid}")
     mr = text(in_marathi(meera).get("/shop"))
     assert "दर अजून ठरलेला नाही" in mr
     in_english(meera)

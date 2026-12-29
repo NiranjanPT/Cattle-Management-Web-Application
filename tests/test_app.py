@@ -68,7 +68,7 @@ def farm_pages(f):
     T = farm_today()
     pages = ["/dashboard", "/cattle", "/cattle?status=&q=gir", "/cattle/new", f"/cattle/{f['cow']}",
              f"/cattle/{f['cow']}/edit", f"/cattle/{f['calf']}", "/admin/orders", "/admin/orders?status=Pending",
-             "/admin/products", "/admin/products/new", f"/admin/products/{f['product']}/edit"]
+             "/admin/products", f"/admin/products/{f['product']}/edit"]
     for kind, rid in f["rid"].items():
         pages += [f"/records/{kind}", f"/records/{kind}/new", f"/records/{kind}/{rid}/edit",
                   f"/records/{kind}?cattle_id={f['cow']}&from={T - timedelta(days=30)}&to={T}",
@@ -83,7 +83,7 @@ def everyone_pages(f):
 
 
 ADMIN_ONLY = ["/admin/users", "/admin/users?role=staff", "/admin/users/new", "/tasks/new",
-              "/tasks/export.xlsx", "/tasks/export.xlsx?tab=done", "/farm/milk/settings/milk/new"]
+              "/tasks/export.xlsx", "/tasks/export.xlsx?tab=done", "/farm/milk/settings/milk/new", "/admin/products/new"]
 
 
 def assert_pages(b, urls, status):
@@ -338,7 +338,7 @@ def test_order_then_cancel_returns_stock(fresh_db, farm):
     shopper = login(fresh_db, "customer", "customer123")
     shopper.post(f"/cart/add/{pid}", {"qty": "3"})
     r = shopper.post("/cart", {f"qty_{pid}": "3", "action": "checkout", "phone": "98220 00000",
-                               "address": "Kothrud, Pune"})
+                               "address": "Kothrud, Pune", f"price_{pid}": "450.50"})  # the price the cart showed
     assert r.status_code == 302
     oid = int(re.search(r"/orders/(\d+)$", r.headers["Location"]).group(1))
     assert stock(fresh_db, pid) == before - 3
@@ -349,14 +349,17 @@ def test_order_then_cancel_returns_stock(fresh_db, farm):
     assert [(i["qty"], i["price"]) for i in items] == [(Decimal("3"), Decimal("450.50"))]
     assert "₹1,351.50" in shopper.get(f"/orders/{oid}").get_data(as_text=True)
 
-    staff = login(fresh_db, "staff", "staff123")
-    staff.post(f"/admin/orders/{oid}/status", {"status": "Cancelled"})
-    assert stock(fresh_db, pid) == before
-    staff.post(f"/admin/orders/{oid}/status", {"status": "Cancelled"})  # again: no double return
-    assert stock(fresh_db, pid) == before
-    staff.post(f"/admin/orders/{oid}/status", {"status": "Confirmed", "expected_delivery": str(T)})  # un-cancel takes it again
+    staff = login(fresh_db, "staff", "staff123")  # only the admin confirms or cancels: staff are refused
+    assert staff.post(f"/admin/orders/{oid}/status", {"status": "Cancelled"}).status_code == 403
     assert stock(fresh_db, pid) == before - 3
-    staff.post(f"/admin/orders/{oid}/status", {"status": "Cancelled"})
+    admin = login(fresh_db, "admin", "admin123")
+    admin.post(f"/admin/orders/{oid}/status", {"status": "Cancelled"})
+    assert stock(fresh_db, pid) == before
+    admin.post(f"/admin/orders/{oid}/status", {"status": "Cancelled"})  # again: no double return
+    assert stock(fresh_db, pid) == before
+    admin.post(f"/admin/orders/{oid}/status", {"status": "Confirmed", "expected_delivery": str(T)})  # un-cancel takes it again
+    assert stock(fresh_db, pid) == before - 3
+    admin.post(f"/admin/orders/{oid}/status", {"status": "Cancelled"})
     assert stock(fresh_db, pid) == before
 
 
@@ -372,7 +375,7 @@ def test_checkout_refuses_more_than_stock(fresh_db, farm):
     with fresh_db.app.app_context():
         fresh_db.ex("UPDATE products SET stock=stock-1 WHERE id=%s", (pid,))
     r = shopper.post("/cart", {f"qty_{pid}": str(int(before)), "action": "checkout", "phone": "98220 00000",
-                               "address": "Kothrud, Pune"}, follow_redirects=True)
+                               "address": "Kothrud, Pune", f"price_{pid}": "450.50"}, follow_redirects=True)
     with fresh_db.app.app_context():
         fresh_db.ex("UPDATE products SET stock=stock+1 WHERE id=%s", (pid,))
     assert "Not enough stock for: Test ghee" in r.get_data(as_text=True)

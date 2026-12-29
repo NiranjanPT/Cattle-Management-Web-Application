@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}{{ _('Products and stock') }}{% endblock %}
 {% block content %}{% import "_filters.html" as fl with context %}
-<div class="row spread page-head"><h1>{{ _('Products and stock') }}</h1><a class="btn" href="{{ url_for('product_form') }}">+ {{ _('Add product') }}</a></div>
+<div class="row spread page-head"><h1>{{ _('Products and stock') }}</h1>{% if user.role == 'admin' %}<a class="btn" href="{{ url_for('product_form') }}">+ {{ _('Add product') }}</a>{% endif %}</div>
 {% call fl.bar(url_for('products'), s, plural(pager.total, '{n} product', '{n} products')) %}
   <label>{{ _('Search') }} <input type="search" name="q" value="{{ s }}" placeholder="{{ _('Product or category') }}"></label>
 {% endcall %}

@@ -584,7 +584,8 @@ def inject():
     return {"user": user, "csrf_token": session.get("csrf", ""), "tasks_due": tasks_due, "new_orders": new_orders,
             "milk_requests": milk_requests, "milk_complaints": milk_complaints,
             "home_delivery": home_delivery(),
-            "cart_count": sum(cart.values()) if cart else 0, "today": farm_today(), "lang": lang()}
+            "cart_count": (sum(cart.values()) if cart else 0) + len(session.get("milk_cart") or {}),  # milk: 1 a line
+            "today": farm_today(), "lang": lang()}
 
 
 # ---------------------------------------------------------------- where each page sits: Back button and breadcrumbs
@@ -891,6 +892,8 @@ def login():
 def logout():
     session.pop("user_id", None)
     session.pop("cart", None)
+    session.pop("milk_cart", None)
+    session.pop("milk_when", None)
     return redirect(url_for("login"))
 
 
@@ -2348,15 +2351,84 @@ def _cart_cut_to_stock(short):
     flash(tr("Nothing was ordered yet. Check your cart and press Place order again."), "error")
 
 
-def _cart_lines():
-    cart = session.get("cart", {})
+ORDER_LOCK = 20261229  # pg_advisory_xact_lock(ORDER_LOCK, customer id): one Place order at a time per customer
+
+
+def _milk_cart():
+    """{product id (text): litres (Decimal)}: the one-time milk in the cart. It is kept in session["milk_cart"], apart
+    from session["cart"], whose whole numbers the version before this one adds up. Milk put in session["cart"] by that
+    version moves here as it is, and the customer chooses its day in the cart."""
+    cart, milk = session.get("cart", {}), dict(session.get("milk_cart", {}))
+    if cart:
+        old = [str(r["id"]) for r in q("SELECT id FROM products WHERE id = ANY(%s) AND category='Milk'",
+                                       ([int(k) for k in cart],))]
+        if old:
+            cart = dict(cart)
+            for pid in old:
+                milk[pid] = str(Decimal(str(milk.get(pid, 0))) + Decimal(str(cart.pop(pid))))
+            session["cart"], session["milk_cart"] = cart, milk
+    return {k: Decimal(str(v)) for k, v in milk.items()}
+
+
+def _save_milk_cart(milk):
+    session["milk_cart"] = {k: str(v) for k, v in milk.items()}
+
+
+def _milk_when():
+    """(day, slot) chosen in the cart for all of its milk; None for what is not chosen (or not valid)."""
+    w = session.get("milk_when") or {}
+    return parse_date(w.get("date")), (w.get("slot") if w.get("slot") in msub.SLOTS else None)
+
+
+def _milk_days():
+    """(first, last) day one-time milk can be ordered for now: tomorrow until the cutoff of Milk > Settings, then the
+    day after; never today, and at most msub.AHEAD_DAYS ahead."""
+    now = farm_now()
+    return msub.earliest_start(now, milk_cutoff()), now.date() + timedelta(days=msub.AHEAD_DAYS)
+
+
+def _milk_day_problem(d):
+    """Why one-time milk cannot be ordered for day d (in the visitor's language), or None."""
+    first, last = _milk_days()
+    if d is None:
+        return tr("Choose the day for your milk.")
+    if d < first:
+        if d == farm_today() + timedelta(days=1):
+            return tr("Milk for tomorrow can be ordered until {time}. Choose a later day.", time=cutoff_text())
+        return tr("Choose a day from {date}.", date=fdate(first))
+    if d > last:
+        return tr("Milk can be ordered at most {n} days ahead.", n=msub.AHEAD_DAYS)
+    return None
+
+
+def _cart_lines(day=None):
+    """(lines, total) of the cart. A line: {"p", "qty", "price", "sub", "milk", "blocked"}.
+    Other products: at their price, as before (a hidden one drops out). Milk: litres at its price on `day` (the milk
+    day chosen, else the first possible one). A hidden milk, or one with no price that day, stays in the cart with
+    "blocked" saying why, counts for nothing and cannot be ordered."""
+    milk = _milk_cart()  # first: it takes any milk out of an old cart
     lines, total = [], Decimal(0)
-    for pid, qty in cart.items():
+    for pid, qty in session.get("cart", {}).items():
         p = q("SELECT * FROM products WHERE id=%s AND active=1", (int(pid),), one=True)
-        p = p and with_milk_price([p])[0]
-        if p and p["price"] is not None:  # milk with no price yet cannot be ordered
-            lines.append({"p": p, "qty": qty, "sub": p["price"] * qty})
+        if p and p["category"] != "Milk":
+            lines.append({"p": p, "qty": qty, "price": p["price"], "sub": p["price"] * qty, "milk": False,
+                          "blocked": None})
             total += p["price"] * qty
+    if milk:
+        day = day or _milk_days()[0]
+        rows = {str(r["id"]): r for r in q("SELECT * FROM products WHERE id = ANY(%s) AND category='Milk'",
+                                           ([int(k) for k in milk],))}
+        history = _price_history([r["id"] for r in rows.values()])
+        for pid, qty in milk.items():
+            p = rows.get(pid)
+            if p is None:  # deleted
+                continue
+            price = msub.price_on(history[p["id"]], day)
+            blocked = tr("Not for sale") if not p["active"] else tr("Price not set yet") if price is None else None
+            sub = Decimal(0) if blocked else msub.amount(qty, price)
+            lines.append({"p": p, "qty": qty, "price": None if blocked else price, "sub": sub, "milk": True,
+                          "blocked": blocked, "history": [(d.isoformat(), str(v)) for d, v in history[p["id"]]]})
+            total += sub
     return lines, total
 
 
@@ -2364,13 +2436,12 @@ def _cart_lines():
 @login_required()
 def cart_add(pid):
     p = with_milk_price([q("SELECT * FROM products WHERE id=%s AND active=1", (pid,), one=True) or abort(404)])[0]
+    if p["category"] == "Milk":
+        return _milk_add(p)
     qty = request.form.get("qty", 1, type=int) or 0
     cart = session.get("cart", {})
     total = cart.get(str(pid), 0) + qty
-    if p["price"] is None:
-        flash(tr("Price not set yet for {milk}. Please choose another milk or ask the farm.", milk=data_text(p["name"])),
-              "error")
-    elif qty < 1:
+    if qty < 1:
         flash(tr("Choose a quantity of 1 or more."), "error:qty")
     elif total > p["stock"]:  # the whole cart, not only this click, must fit the stock
         flash(_stock_msg(p, cart.get(str(pid), 0)), "error:qty")
@@ -2378,6 +2449,26 @@ def cart_add(pid):
         cart[str(pid)] = total
         session["cart"] = cart
         flash(tr("Added {product} to your cart.", product=data_text(p["name"])), "ok")
+    return redirect(safe_local_url(request.referrer, url_for("shop")))
+
+
+def _milk_add(p):
+    """Order once: litres of one milk into the cart, in half litres, at most msub.MAX_LITRES of it in all. No stock:
+    milk never runs out in the shop. The day and Morning/Evening are chosen in the cart."""
+    qty, milk = msub.parse_qty(request.form.get("qty", ""), allow_zero=False), _milk_cart()
+    had = milk.get(str(p["id"]), Decimal(0))
+    if p["price"] is None:
+        flash(tr("Price not set yet for {milk}. Please choose another milk or ask the farm.", milk=data_text(p["name"])),
+              "error")
+    elif qty is None:
+        flash(tr("Choose 0.5 to 50 litres, in steps of half a litre."), "error:qty")
+    elif had + qty > msub.MAX_LITRES:
+        flash(tr("At most {n} L of each milk per order: your cart already has {c} L.", n=num(msub.MAX_LITRES),
+                 c=num(had)), "error:qty")
+    else:
+        milk[str(p["id"])] = had + qty
+        _save_milk_cart(milk)
+        flash(tr("Added {qty} L of {product} to your cart.", qty=num(qty), product=data_text(p["name"])), "ok")
     return redirect(safe_local_url(request.referrer, url_for("shop")))
 
 
@@ -2391,9 +2482,10 @@ def _stock_msg(p, in_cart):
 @app.route("/cart/remove/<int:pid>", methods=["POST"])
 @login_required()
 def cart_remove(pid):
-    cart = session.get("cart", {})
-    if cart.pop(str(pid), None) is not None:
+    cart, milk = session.get("cart", {}), _milk_cart()
+    if cart.pop(str(pid), None) is not None or milk.pop(str(pid), None) is not None:
         session["cart"] = cart
+        _save_milk_cart(milk)
         p = q("SELECT name FROM products WHERE id=%s", (pid,), one=True)
         flash(tr("Removed {product} from your cart.", product=data_text(p["name"]) if p else tr("the item")), "ok")
     return redirect(url_for("cart"))
@@ -2404,66 +2496,174 @@ def _valid_phone(phone):
     return bool(re.fullmatch(r"[0-9 +()-]+", phone)) and 10 <= len(re.sub(r"\D", "", phone)) <= 13
 
 
+def _last_order_id(uid):
+    return q("SELECT COALESCE(max(id), 0) AS id FROM orders WHERE user_id=%s", (uid,), one=True)["id"]
+
+
+def _cart_page(lines, total, day, slot, **extra):
+    """The cart. With milk: one day and Morning/Evening for all of it (the day from the first possible one), its
+    price on that day, and while home delivery is off the box "I will collect it from the farm". The page sends back
+    the prices it shows and the customer's newest order number: Place order checks both."""
+    first, last = _milk_days()
+    has_milk = any(l["milk"] for l in lines)
+    uid = current_user()["id"]
+    return render_template("cart.html", lines=lines, total=total, has_milk=has_milk, milk_day=day or first,
+                           milk_slot=slot, milk_first=first, milk_last=last, pickup_needed=has_milk and not home_delivery(),
+                           subscriber=is_milk_subscriber(uid), last_order=_last_order_id(uid), **extra)
+
+
+def _cart_update(f):
+    """Update quantities (and the first part of Place order): saves the quantities, the litres, the milk day and
+    Morning/Evening. True when something typed was refused (the cart then opens again with the message)."""
+    milk = _milk_cart()  # first: it takes any milk out of an old cart
+    new, too_many = {}, []
+    old = session.get("cart", {})
+    for pid in old:
+        qty = f.get(f"qty_{pid}", 0, type=int) or 0
+        p = q("SELECT id, name, stock FROM products WHERE id=%s", (int(pid),), one=True)
+        if qty > 0 and p and qty > p["stock"]:
+            too_many.append(p)
+            qty = old[pid] if old[pid] <= p["stock"] else int(p["stock"])  # keep what fits, never more
+        if qty > 0:
+            new[pid] = qty
+    session["cart"] = new
+    if too_many and f.get("action") == "checkout":  # the same answer as the locked check of Place order
+        _cart_cut_to_stock(too_many)
+        return True
+    for m in too_many:
+        flash(_stock_msg(m, 0), f"error:qty_{m['id']}")
+    refused = bool(too_many)
+    for pid in list(milk):
+        raw = f.get(f"litres_{pid}")
+        if raw is None:
+            continue
+        qty = msub.parse_qty(raw)
+        if qty is None:
+            flash(tr("Choose 0.5 to 50 litres, in steps of half a litre."), f"error:litres_{pid}")
+            refused = True
+        elif qty == 0:
+            milk.pop(pid)
+        else:
+            milk[pid] = qty
+    _save_milk_cart(milk)
+    if "milk_date" in f or "milk_slot" in f:
+        session["milk_when"] = {"date": f.get("milk_date", ""), "slot": f.get("milk_slot", "")}
+    return refused
+
+
 @app.route("/cart", methods=["GET", "POST"])
 @login_required()
 def cart():
     if request.method == "POST":
-        new, too_many = {}, []
-        old = session.get("cart", {})
-        for pid in old:
-            qty = request.form.get(f"qty_{pid}", 0, type=int) or 0
-            p = q("SELECT id, name, stock FROM products WHERE id=%s", (int(pid),), one=True)
-            if qty > 0 and p and qty > p["stock"]:
-                too_many.append(p)
-                qty = old[pid] if old[pid] <= p["stock"] else int(p["stock"])  # keep what fits, never more
-            if qty > 0:
-                new[pid] = qty
-        session["cart"] = new
-        if too_many and request.form.get("action") == "checkout":  # the same answer as the locked check below
-            _cart_cut_to_stock(too_many)
+        if _cart_update(request.form) or request.form.get("action") != "checkout":
             return redirect(url_for("cart"))
-        for m in too_many:
-            flash(_stock_msg(m, 0), f"error:qty_{m['id']}")
-        if too_many or request.form.get("action") != "checkout":
-            return redirect(url_for("cart"))
-        lines, total = _cart_lines()
-        if not lines:
-            flash(tr("Your cart is empty."), "error")
-            return redirect(url_for("shop"))
-        f = request.form
-        phone, address = f.get("phone", "").strip(), f.get("address", "").strip()
-        subscriber = is_milk_subscriber(current_user()["id"])
-        on_bill = 1 if subscriber and f.get("bill_with_milk") else 0
-        errors = {}
-        if not _valid_phone(phone):
-            errors["phone"] = tr("Please enter a phone number of 10 to 13 digits.")
-        if not address:
-            errors["address"] = tr("Please enter the delivery address.")
+        return _place_order(request.form)
+    day, slot = _milk_when()
+    return _cart_page(*_cart_lines(day), day, slot)
+
+
+def _place_order(f):
+    """Place order. Nothing is ordered (and no stock taken) when a field is wrong, a milk cannot be ordered, a price
+    is not the one the page showed (the new one is shown: press Place order again), there is too little stock, or an
+    order was placed since the page was shown (a double click: the order already placed is shown). The order waits
+    for the farm (Pending). Milk: on the day and Morning/Evening chosen, at its price that day, paid on delivery; while
+    home delivery is off the customer confirms collecting the whole order from the farm."""
+    uid = current_user()["id"]
+    day, slot = _milk_when()
+    lines, total = _cart_lines(day)
+    if not lines:
+        flash(tr("Your cart is empty."), "error")
+        return redirect(url_for("shop"))
+    has_milk = any(l["milk"] for l in lines)
+    phone, address = f.get("phone", "").strip(), f.get("address", "").strip()
+    on_bill = 1 if not has_milk and is_milk_subscriber(uid) and f.get("bill_with_milk") else 0
+    pickup = has_milk and not home_delivery()
+    errors = {}
+    if not _valid_phone(phone):
+        errors["phone"] = tr("Please enter a phone number of 10 to 13 digits.")
+    if not address:
+        errors["address"] = tr("Please enter the delivery address.")
+    if has_milk:
+        if problem := _milk_day_problem(day):
+            errors["milk_date"] = problem
+        if slot is None:
+            errors["milk_slot"] = tr("Choose Morning or Evening.")
+        if pickup and not f.get("pickup"):
+            errors["pickup"] = tr("There is no home delivery for now: tick that you will collect the order from the farm.")
+    blocked = [l for l in lines if l["blocked"]]
+    for l in blocked:
+        flash(tr("{product} cannot be ordered now ({why}). Remove it from your cart to order the rest.",
+                 product=data_text(l["p"]["name"]), why=l["blocked"]), "error")
+    if errors or blocked:
         if errors:
             flash(tr("Please correct the fields marked below."), "error")
-            return render_template("cart.html", lines=lines, total=total, form=f, subscriber=subscriber, errors=errors)
-        with get_db().transaction():
-            # lock the products, then check stock, so two customers can't both buy the last one
-            stock = {r["id"]: r["stock"] for r in q("SELECT id, stock FROM products WHERE id = ANY(%s) FOR UPDATE",
-                                                   ([l["p"]["id"] for l in lines],))}
-            short = [{**l["p"], "stock": stock[l["p"]["id"]]} for l in lines if l["qty"] > stock[l["p"]["id"]]]
-            if not short:
-                oid = ex("INSERT INTO orders (user_id, total, phone, address, notes, bill_with_milk)"
-                         " VALUES (%s,%s,%s,%s,%s,%s)", (current_user()["id"], total, phone, address, f.get("notes"), on_bill))
+        return _cart_page(lines, total, day, slot, form=f, errors=errors)
+    shown_last = f.get("last_order", type=int)
+    oid = dup = None
+    changed, short = [], []
+    with get_db().transaction():
+        get_db().execute("SELECT pg_advisory_xact_lock(%s, %s)", (ORDER_LOCK, uid))  # a second click waits here
+        last = _last_order_id(uid)
+        if shown_last is not None and last > shown_last:
+            dup = last
+        else:
+            # lock the products, then check prices and stock, so two customers can't both buy the last one
+            ids = [l["p"]["id"] for l in lines]
+            now = {r["id"]: r for r in q("SELECT id, stock, price, active FROM products WHERE id = ANY(%s) FOR UPDATE",
+                                         (ids,))}
+            history = _price_history([l["p"]["id"] for l in lines if l["milk"]])
+            for l in lines:
+                p = now[l["p"]["id"]]
+                price = (msub.price_on(history[p["id"]], day) if p["active"] else None) if l["milk"] else p["price"]
+                if price is None or msub.parse_money(f.get(f"price_{p['id']}", "")) != price:
+                    changed.append((l, price))
+                if not l["milk"] and l["qty"] > p["stock"]:
+                    short.append({**l["p"], "stock": p["stock"]})
+            if not changed and not short:
+                oid = ex("INSERT INTO orders (user_id, status, total, phone, address, notes, bill_with_milk, milk_slot,"
+                         " expected_delivery, farm_pickup) VALUES (%s,'Pending',%s,%s,%s,%s,%s,%s,%s,%s)",
+                         (uid, total, phone, address, f.get("notes"), on_bill, slot if has_milk else None,
+                          day if has_milk else None, 1 if pickup else 0))
                 for l in lines:
                     ex("INSERT INTO order_items (order_id, product_id, name, price, qty) VALUES (%s,%s,%s,%s,%s)",
-                       (oid, l["p"]["id"], l["p"]["name"], l["p"]["price"], l["qty"]))
-                    ex("UPDATE products SET stock=stock-%s WHERE id=%s", (l["qty"], l["p"]["id"]))
-        if short:  # nothing was ordered and no stock was taken: the cart is cut to what is left, to check again
+                       (oid, l["p"]["id"], l["p"]["name"], l["price"], l["qty"]))
+                    if not l["milk"]:  # milk has no stock
+                        ex("UPDATE products SET stock=stock-%s WHERE id=%s", (l["qty"], l["p"]["id"]))
+    if dup:
+        placed = {(i["product_id"], Decimal(str(i["qty"]))) for i in q("SELECT * FROM order_items WHERE order_id=%s",
+                                                                         (dup,))}
+        if placed == {(l["p"]["id"], Decimal(str(l["qty"]))) for l in lines}:  # the same cart: a second click
+            _empty_cart()
+            flash(tr("Order #{id} is already placed.", id=dup), "ok")
+            return redirect(url_for("order_detail", oid=dup))
+        flash(tr("An order was placed since this page was opened. Check your cart and press Place order again."), "error")
+        return redirect(url_for("cart"))
+    if changed or short:  # nothing was ordered and no stock was taken
+        for l, price in changed:
+            name = data_text(l["p"]["name"])
+            flash(tr("{product} cannot be ordered now.", product=name) if price is None
+                  else tr("The price of {product} is now {price}.", product=name, price=money(price)), "error")
+        if short:  # the cart is cut to what is left, to check again
             _cart_cut_to_stock(short)
-            return redirect(url_for("cart"))
-        session["cart"] = {}
-        flash(tr("Order #{id} placed. We will confirm it soon.", id=oid), "ok")
-        if on_bill:
-            flash(tr("It comes with your milk and is added to your monthly milk bill."), "ok")
-        return redirect(url_for("order_detail", oid=oid))
-    lines, total = _cart_lines()
-    return render_template("cart.html", lines=lines, total=total, subscriber=is_milk_subscriber(current_user()["id"]))
+        else:
+            flash(tr("Nothing was ordered yet. Check your cart and press Place order again."), "error")
+        return redirect(url_for("cart"))
+    _empty_cart()
+    flash(tr("Order #{id} placed. We will confirm it soon.", id=oid), "ok")
+    if has_milk:
+        flash(tr("Milk on {date}, {slot}. The order waits for the farm's approval.", date=fdate(day, "%a %d %b %Y"),
+                 slot=tr(slot)), "ok")
+    if pickup:
+        flash(tr("You will collect the order from the farm."), "ok")
+    if on_bill:
+        flash(tr("It comes with your milk and is added to your monthly milk bill."), "ok")
+    return redirect(url_for("order_detail", oid=oid))
+
+
+def _empty_cart():
+    session["cart"] = {}
+    session.pop("milk_cart", None)
+    session.pop("milk_when", None)
 
 
 @app.route("/orders")
@@ -2515,14 +2715,18 @@ def manage_orders():
 @app.route("/admin/orders/<int:oid>/status", methods=["POST"])
 @login_required(*FARM)
 def order_status(oid):
+    """The admin confirms, cancels or sets any status. Staff only mark a confirmed order Delivered (refused here
+    too, not only hidden). An order with one-time milk always has its day: "Delivery unavailable" does not apply."""
     new = request.form["status"]
     if new not in ORDER_STATUSES:
         abort(400)
-    unavailable = bool(request.form.get("delivery_unavailable"))
-    expected = None if unavailable else parse_date(request.form.get("expected_delivery"))
     with get_db().transaction():
         # the row lock stops two clicks on "Cancelled" from returning the stock twice
         o = q("SELECT * FROM orders WHERE id=%s FOR UPDATE", (oid,), one=True) or abort(404)
+        if current_user()["role"] != "admin" and not (o["status"] == "Confirmed" and new == "Delivered"):
+            abort(403)
+        unavailable = bool(request.form.get("delivery_unavailable")) and not o["milk_slot"]
+        expected = None if unavailable else parse_date(request.form.get("expected_delivery"))
         if new == "Confirmed" and not unavailable:  # confirming promises a date, which the customer then sees
             problem = None
             if expected is None:
@@ -2532,15 +2736,15 @@ def order_status(oid):
             if problem:
                 flash(problem, "error:expected_delivery")
                 return redirect(safe_local_url(request.referrer, url_for("manage_orders")))
-        # return stock when an order is cancelled, take it again if un-cancelled
+        # return stock when an order is cancelled, take it again if un-cancelled (never for milk: it has no stock)
         if new == "Cancelled" and o["status"] != "Cancelled":
             ex("UPDATE products SET stock=stock+(SELECT qty FROM order_items i WHERE i.order_id=%s AND"
-               " i.product_id=products.id) WHERE id IN (SELECT product_id FROM order_items WHERE order_id=%s)",
-               (oid, oid))
+               " i.product_id=products.id) WHERE id IN (SELECT product_id FROM order_items WHERE order_id=%s)"
+               " AND category<>'Milk'", (oid, oid))
         elif o["status"] == "Cancelled" and new != "Cancelled":
             ex("UPDATE products SET stock=stock-(SELECT qty FROM order_items i WHERE i.order_id=%s AND"
-               " i.product_id=products.id) WHERE id IN (SELECT product_id FROM order_items WHERE order_id=%s)",
-               (oid, oid))
+               " i.product_id=products.id) WHERE id IN (SELECT product_id FROM order_items WHERE order_id=%s)"
+               " AND category<>'Milk'", (oid, oid))
         if new == "Confirmed":
             ex("UPDATE orders SET status=%s, expected_delivery=%s, delivery_unavailable=%s WHERE id=%s",
                (new, expected, 1 if unavailable else 0, oid))
@@ -2586,7 +2790,11 @@ def products():
 @login_required(*FARM)
 def product_form(pid=None):
     """Every product but milk: milk has no stock and its price is in milk_prices, so it has its own form in
-    Milk > Settings (the admin's only). An old link to a milk here goes there, coming back to where it was opened."""
+    Milk > Settings (the admin's only). An old link to a milk here goes there, coming back to where it was opened.
+    Only the admin adds a product or changes a price; staff change the rest (stock, name...), refused here too."""
+    admin = current_user()["role"] == "admin"
+    if pid is None and not admin:
+        abort(403)
     p = q("SELECT * FROM products WHERE id=%s", (pid,), one=True) if pid else None
     if pid and not p:
         abort(404)
@@ -2605,6 +2813,8 @@ def product_form(pid=None):
         problems += [x for x in checks.product_problems(vals, OTHER_CATEGORIES) if x[0] not in bad]
         if not vals["unit"]:
             problems.append(("unit", bulk_io.msg("Unit: required.")))
+        if not admin and "price" not in bad and vals["price"] != p["price"]:
+            problems.append(("price", bulk_io.msg("Only the admin can change prices.")))
         errors = field_errors(problems)
         if not errors:
             row = (vals["name"], vals["category"], vals["description"], vals["price"], vals["unit"],

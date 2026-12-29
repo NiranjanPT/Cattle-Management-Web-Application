@@ -3,23 +3,46 @@
 <div class="row spread page-head"><h1>{{ _('Your cart') }}</h1></div>
 {% include "_delivery_note.html" %}
 {% if lines %}
-{# the delivery details are remembered in this tab (app.js) while quantities are changed or a product is removed #}
-<form method="post" data-once data-remember="cart" data-remember-always>
-<input type="hidden" name="csrf" value="{{ csrf_token }}">
+{# The delivery details are remembered in this tab (app.js) while quantities are changed or a product is removed.
+   Milk: litres in half litres, and one day and Morning/Evening for all of it; app.js shows each milk's price on the
+   day chosen (without JavaScript, Update quantities does). Each line sends back the price shown (price_N), and the page
+   the customer's newest order number (last_order): Place order checks both. #}
+<form method="post" data-once data-remember="cart" data-remember-always data-cart
+      data-t-price="{{ _('{price} / litre') }}" data-t-noprice="{{ _('Price not set yet') }}">
+<input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="last_order" value="{{ last_order }}">
 {# the form's first button is the one Enter presses: it only updates the quantities #}
 <button name="action" value="update" formnovalidate hidden></button>
+{% if has_milk %}
+<div class="card milk-when"><h2>{{ _('Your milk') }}</h2>
+<div class="stack two">
+  {{ fx.field('milk_date', _('Milk day'), (form.milk_date if form else milk_day.isoformat()), 'date', true, hint=_('From {date}. Orders for tomorrow close at {time}.', date=milk_first|fdate('%a %d %b'), time=cutoff_text()), min=milk_first.isoformat(), max=milk_last.isoformat()) }}
+  <fieldset class="choice"{{ fx.inv('milk_slot') }}><legend>{{ _('Morning or evening') }} *</legend>
+    {% set chosen = form.milk_slot if form else milk_slot %}
+    {% for s in MILK.SLOTS %}<label class="check"><input type="radio" name="milk_slot" value="{{ s }}" {{ 'checked' if chosen == s }}> {{ _(s) }}</label>{% endfor %}
+    {{ fx.err('milk_slot') }}</fieldset>
+  {% if pickup_needed %}<p class="full delivery-note off">{{ _('No home delivery available for now.') }} {{ _('You can still order milk and collect it from the farm.') }}</p>
+  <label class="full check"><input type="checkbox" name="pickup" value="1" {{ 'checked' if form and form.pickup }}{{ fx.inv('pickup') }}> {{ _('I will collect it from the farm') }}{% if lines|rejectattr('milk')|list %} ({{ _('the whole order') }}){% endif %}</label>{{ fx.err('pickup') }}{% endif %}
+</div></div>
+{% endif %}
 <div class="card">
 <div class="table-wrap cards-box"><table class="cards cart-table">
 <thead><tr><th>{{ _('Product') }}</th><th class="n">{{ _('Price') }}</th><th class="n">{{ _('Quantity') }}</th><th class="n">{{ _('Subtotal') }}</th><th><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead>
 <tbody>
-{% for l in lines %}<tr><td class="title">{{ l.p.name|dv }}</td><td class="n" data-label="{{ _('Price') }}">{{ l.p.price|money }} / {{ l.p.unit|dv }}</td>
-<td class="n" data-label="{{ _('Quantity') }}"><input type="number" name="qty_{{ l.p.id }}" value="{{ l.qty }}" min="0" style="width:80px" data-forget aria-label="{{ _('Quantity of {product}', product=l.p.name|dv) }}"{{ fx.inv('qty_%s' % l.p.id) }}>{{ fx.err('qty_%s' % l.p.id) }}</td>
-<td class="n" data-label="{{ _('Subtotal') }}">{{ l.sub|money }}</td>
+{% for l in lines %}{% set pid = l.p.id %}
+<tr{% if not l.blocked %} data-line{% if l.milk %} data-prices="{{ l.history|tojson|forceescape }}"{% else %} data-price="{{ l.price }}"{% endif %}{% endif %}>
+<td class="title">{{ l.p.name|dv }}{% if l.blocked %} <span class="badge bad">{{ _('Cannot be ordered now') }}: {{ l.blocked }}</span>{% endif %}</td>
+<td class="n" data-label="{{ _('Price') }}">{% if l.blocked %}—{% else %}<input type="hidden" name="price_{{ pid }}" value="{{ l.price }}">
+  {%- if l.milk %}<span data-price-text>{{ _('{price} / litre', price=l.price|money) }}</span>{% else %}{{ l.price|money }} / {{ l.p.unit|dv }}{% endif %}{% endif %}</td>
+<td class="n" data-label="{{ _('Quantity') }}">{% if l.milk %}<div class="stepper" data-stepper><button type="button" class="ghost" data-step="-1" aria-label="{{ _('Half a litre less') }}">−</button>
+  <input type="number" name="litres_{{ pid }}" value="{{ l.qty|num }}" min="0" max="50" step="0.5" inputmode="decimal" data-forget aria-label="{{ _('Litres of {product}', product=l.p.name|dv) }}"{{ fx.inv('litres_%s' % pid) }}>
+  <button type="button" class="ghost" data-step="1" aria-label="{{ _('Half a litre more') }}">+</button></div>{{ fx.err('litres_%s' % pid) }}
+  {%- else %}<input type="number" name="qty_{{ pid }}" value="{{ l.qty }}" min="0" style="width:80px" data-forget aria-label="{{ _('Quantity of {product}', product=l.p.name|dv) }}"{{ fx.inv('qty_%s' % pid) }}>{{ fx.err('qty_%s' % pid) }}{% endif %}</td>
+<td class="n" data-label="{{ _('Subtotal') }}" data-sub>{{ l.sub|money }}</td>
 {#- formnovalidate: removing or updating must not wait for the delivery details below -#}
-<td class="n acts"><button class="danger sm" formaction="{{ url_for('cart_remove', pid=l.p.id) }}" formnovalidate
+<td class="n acts"><button class="danger sm" formaction="{{ url_for('cart_remove', pid=pid) }}" formnovalidate
   aria-label="{{ _('Remove {product} from cart', product=l.p.name|dv) }}">{{ _('Remove') }}</button></td></tr>{% endfor %}
 </tbody>
-<tfoot><tr><th colspan="3" class="n">{{ _('Total') }}</th><th class="n">{{ total|money }}</th><th></th></tr></tfoot>
+<tfoot><tr><th colspan="3" class="n">{{ _('Total') }}</th><th class="n" data-total>{{ total|money }}</th><th></th></tr></tfoot>
 </table></div>
 <p><button class="ghost" name="action" value="update" formnovalidate>{{ _('Update quantities') }}</button> <span class="small muted">{{ _('Set a quantity to 0 to remove it.') }}</span></p></div>
 <div class="card"><h2>{{ _('Delivery details') }}</h2>
@@ -28,9 +51,11 @@
   {{ fx.field('address', _('Delivery address'), form.address if form else ([user.address, ' - '.join([user.city or '', user.pincode or '']|select)]|select|join('
 ')), 'textarea', true, full=true, autocomplete='street-address') }}
   {{ fx.field('notes', _('Notes (delivery time, etc.)'), form.notes if form else '', 'textarea', full=true) }}
-  {% if subscriber %}<label class="full check"><input type="checkbox" name="bill_with_milk" value="1" {{ 'checked' if (form.bill_with_milk if form else true) }}> {{ _('Deliver with my milk and add to my monthly bill') }}</label>{% endif %}
-  <p class="full small muted">{{ _('Pay on delivery, or with your monthly milk bill if ticked above. Phone and address are required.') if subscriber else _('Pay on delivery. Phone and address are required.') }}</p>
-  <div class="full actions"><button name="action" value="checkout">{{ _('Place order') }} · {{ total|money }}</button></div>
+  {% set on_bill = subscriber and not has_milk %}{# an order with one-time milk is paid on delivery: never on the bill #}
+  {% if on_bill %}<label class="full check"><input type="checkbox" name="bill_with_milk" value="1" {{ 'checked' if (form.bill_with_milk if form else true) }}> {{ _('Deliver with my milk and add to my monthly bill') }}</label>{% endif %}
+  <p class="full small muted">{{ _('Pay on delivery, or with your monthly milk bill if ticked above. Phone and address are required.') if on_bill else _('Pay on delivery. Phone and address are required.') }}</p>
+  {% if has_milk %}<p class="full small muted">{{ _('The order waits for the farm to approve it.') }}</p>{% endif %}
+  <div class="full actions"><button name="action" value="checkout">{{ _('Place order') }} · <span data-total>{{ total|money }}</span></button></div>
 </div></div>
 </form>
 {% else %}<div class="card"><p>{{ _('Your cart is empty.') }}</p><a class="btn" href="{{ url_for('shop') }}">{{ _('Browse products') }}</a></div>{% endif %}

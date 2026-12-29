@@ -154,6 +154,32 @@ document.addEventListener('DOMContentLoaded', () => {
     sync();
   });
 
+  // ---- the cart: each milk's price on the milk day chosen, the subtotals and the total. The hidden price_N sent
+  // back is the price shown, so Place order orders at it (the server checks it again)
+  document.querySelectorAll('form[data-cart]').forEach(form => {
+    const t = form.dataset, day = form.elements.milk_date;
+    const priceOn = (history, d) => history.reduce((p, [from, price]) => (from <= d ? parseFloat(price) : p), null);
+    const sync = () => {
+      let total = 0;
+      form.querySelectorAll('tr[data-line]').forEach(row => {
+        const qty = parseFloat(row.querySelector('input[name^=litres_], input[name^=qty_]').value) || 0;
+        let price = parseFloat(row.dataset.price);
+        if (row.dataset.prices !== undefined) {
+          price = priceOn(JSON.parse(row.dataset.prices), day && day.value ? day.value : (day ? day.min : ''));
+          row.querySelector('[data-price-text]').textContent =
+            price === null ? t.tNoprice : fill(t.tPrice, { price: rupees(price) });
+          row.querySelector('input[name^=price_]').value = price === null ? '' : price.toFixed(2);
+        }
+        const sub = price === null ? 0 : cents(qty * price);
+        row.querySelector('[data-sub]').textContent = rupees(sub);
+        total += sub;
+      });
+      form.querySelectorAll('[data-total]').forEach(el => { el.textContent = rupees(cents(total)); });
+    };
+    form.addEventListener('input', sync);
+    form.addEventListener('change', sync);
+  });
+
   // ---- a milk month calendar, drawn from month.json into a [data-milk-cal] box: seven columns of day buttons, each
   // with its litres, icon and (wide screens) word; ‹ › load the next month. onDay(day, button): a day was tapped.
   // Used by My milk (the day dialog) and by the owner's customer sheet (read only: one line about the day).

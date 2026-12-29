@@ -146,7 +146,7 @@ def order_row(a, oid):
 
 
 def test_confirming_an_order_needs_an_expected_delivery_date(fresh_db, town):
-    a, staff = fresh_db, login(fresh_db, "staff", "staff123")
+    a, staff = fresh_db, login(fresh_db, "admin", "admin123")  # only the admin confirms orders
     today = farm_today()
     with a.app.app_context():
         oid = a.ex("INSERT INTO orders (user_id, total, address) VALUES (%s, 250, 'Main road')", (town["bala"],))
@@ -177,7 +177,7 @@ def test_confirming_an_order_needs_an_expected_delivery_date(fresh_db, town):
 
 
 def test_customer_sees_the_expected_delivery_date(fresh_db, town):
-    a, staff = fresh_db, login(fresh_db, "staff", "staff123")
+    a, staff = fresh_db, login(fresh_db, "admin", "admin123")  # only the admin confirms orders
     customer = login(a, "deepak", "deepak123")
     with a.app.app_context():
         oid = a.ex("INSERT INTO orders (user_id, total, address) VALUES (%s, 250, 'Main road')", (town["deepak"],))
@@ -195,7 +195,7 @@ def test_customer_sees_the_expected_delivery_date(fresh_db, town):
 
 
 def test_an_order_can_be_confirmed_with_delivery_unavailable(fresh_db, town):
-    a, staff = fresh_db, login(fresh_db, "staff", "staff123")
+    a, staff = fresh_db, login(fresh_db, "admin", "admin123")  # only the admin confirms orders
     customer = login(a, "deepak", "deepak123")
     with a.app.app_context():
         oid = a.ex("INSERT INTO orders (user_id, total, address) VALUES (%s, 90, 'Main road')", (town["deepak"],))
@@ -227,7 +227,7 @@ def test_owner_switches_home_delivery_and_customers_see_it(fresh_db, town):
     assert "Start accepting home delivery" not in text(staff.get("/admin/orders")) and off in text(staff.get("/admin/orders"))
     assert staff.post("/admin/home-delivery", {"value": "on"}).status_code == 403  # the owner's choice
     assert customer.post("/admin/home-delivery", {"value": "on"}).status_code == 403
-    assert re.search(r'name="delivery_unavailable" value="1" checked', text(staff.get("/admin/orders?status=Pending")))
+    assert re.search(r'name="delivery_unavailable" value="1" checked', text(admin.get("/admin/orders?status=Pending")))
 
     r = admin.post("/admin/home-delivery", {"value": "on"}, follow_redirects=True)
     assert "Customers now see that you are accepting home delivery." in text(r) and "Stop home delivery" in text(r)
@@ -235,6 +235,6 @@ def test_owner_switches_home_delivery_and_customers_see_it(fresh_db, town):
     assert "deliver it to your door" in text(visitor.get("/how-to-order"))
     with a.app.app_context():
         a.ex("INSERT INTO orders (user_id, total, address) VALUES (%s, 90, 'Main road')", (town["esha"],))
-    assert not re.search(r'name="delivery_unavailable" value="1" checked', text(staff.get("/admin/orders?status=Pending")))
+    assert not re.search(r'name="delivery_unavailable" value="1" checked', text(admin.get("/admin/orders?status=Pending")))
     admin.post("/admin/home-delivery", {"value": "off"})
     assert off in text(visitor.get("/"))

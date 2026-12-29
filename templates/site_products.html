@@ -14,7 +14,7 @@
       {% if p.description %}<p class="small muted">{{ p.description|dv }}</p>{% endif %}
       {% if p.price is none %}<span class="badge">{{ _('Price not set yet') }}</span>
       {% else %}<div class="price">{{ p.price|money }} <span class="small muted">/ {{ p.unit|dv }}</span></div>{% endif %}
-      {% if p.price is none %}{% elif p.stock > 0 %}<a class="btn" href="{{ url_for('shop') if user else url_for('login', next=url_for('shop')) }}" aria-label="{{ _('Order') }}: {{ p.name|dv }}">{{ _('Order') }}</a>
+      {% if p.price is none %}{% elif p.category == 'Milk' or p.stock > 0 %}<a class="btn" href="{{ url_for('shop') if user else url_for('login', next=url_for('shop')) }}" aria-label="{{ _('Order') }}: {{ p.name|dv }}">{{ _('Order') }}</a>
       {% else %}<span class="badge bad">{{ _('Out of stock') }}</span>{% endif %}
     </div>
   {% endfor %}
