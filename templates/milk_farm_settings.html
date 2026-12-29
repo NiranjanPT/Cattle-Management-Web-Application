@@ -13,10 +13,12 @@
   </form>
   <p class="small muted">{{ _('Now: {time}. Days after tomorrow can be changed any time.', time=cutoff_text()) }}</p>
 </section>
-<h2>{{ _('Milk prices') }}</h2>
+<div class="row spread"><h2>{{ _('Milk prices') }}</h2><a class="btn" href="{{ url_for('farm_milk_kind') }}">+ {{ _('Add milk') }}</a></div>
 {% for p in products %}
 <section class="card price-card" aria-labelledby="price-{{ p.id }}">
-  <h3 id="price-{{ p.id }}">{{ p.name|dv }}{% if not p.active %} <span class="badge">{{ _('Not for sale') }}</span>{% endif %}</h3>
+  <div class="row spread"><h3 id="price-{{ p.id }}">{{ p.name|dv }}{% if not p.active %} <span class="badge">{{ _('Not for sale') }}</span>{% endif %}</h3>
+    <a class="btn sm ghost" href="{{ url_for('farm_milk_kind', pid=p.id) }}" aria-label="{{ _('Edit') }} {{ p.name|dv }}">{{ _('Edit') }}</a></div>
+  {% if p.description %}<p class="small muted">{{ p.description|dv }}</p>{% endif %}
   <p class="small muted">{{ _('Today: {price} per litre', price=current[p.id]|money) if current[p.id] is not none else _('Price not set yet') }}</p>
   <form method="post" action="{{ url_for('milk_prices') }}" class="row price-form" data-once data-remember="price:{{ p.id }}">
     <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="product_id" value="{{ p.id }}">
@@ -25,7 +27,7 @@
     <button>{{ _('Save price') }}</button>
   </form>
 </section>
-{% else %}<div class="card"><p>{{ _('Add your milk (Cow A2, Buffalo...) as products in the Milk category first.') }} <a href="{{ url_for('product_form') }}">{{ _('Add product') }}</a></p></div>{% endfor %}
+{% else %}<div class="card"><p>{{ _('Add your milk (Cow A2, Buffalo...) first.') }} <a href="{{ url_for('farm_milk_kind') }}">+ {{ _('Add milk') }}</a></p></div>{% endfor %}
 <p class="small muted">{{ _('A date in the past bills the deliveries from that date again at this price.') }}</p>
 
 <details class="card price-history"><summary>{{ _('History') }}</summary>

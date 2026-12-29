@@ -13,8 +13,9 @@
     <span class="badge">{{ _(p.category) }}</span>
     <h2 style="margin:4px 0 0">{{ p.name|dv }}</h2>
     <p class="small muted" style="margin:0">{{ p.description|dv }}</p>
-    <div class="price">{{ p.price|money }} <span class="small muted">/ {{ p.unit|dv }}</span></div>
-    {% if p.stock > 0 %}<span class="small muted">{{ _('{n} in stock', n=p.stock|num) }}</span>
+    {% if p.price is none %}<span class="badge">{{ _('Price not set yet') }}</span>
+    {% else %}<div class="price">{{ p.price|money }} <span class="small muted">/ {{ p.unit|dv }}</span></div>{% endif %}
+    {% if p.price is none %}{% elif p.stock > 0 %}<span class="small muted">{{ _('{n} in stock', n=p.stock|num) }}</span>
     <form method="post" action="{{ url_for('cart_add', pid=p.id) }}" data-remember="add:{{ p.id }}">
       <input type="hidden" name="csrf" value="{{ csrf_token }}">
       <input type="number" name="qty" value="1" min="1" max="{{ p.stock|int }}" aria-label="{{ _('Quantity') }}"><button>{{ _('Add to cart') }}</button></form>

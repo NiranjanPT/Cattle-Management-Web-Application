@@ -353,3 +353,45 @@ ALTER TABLE text_translations ADD COLUMN updated_at TIMESTAMPTZ;
 -- name the column are unaffected (a unique index allows any number of NULLs).
 ALTER TABLE milk_payments ADD COLUMN request_id TEXT;
 CREATE UNIQUE INDEX milk_payments_one_per_request ON milk_payments (request_id);
+
+-- Migration 0013: milk ordered once or by subscription, approved by the owner before anything counts. A Waiting or
+-- Rejected subscription is saved as Stopped, ending before its first day, so older code neither delivers nor bills it.
+-- A rejected order is Cancelled with the rejected mark, which counts only while it is Cancelled. farm_pickup: the
+-- customer collects the whole order, on expected_delivery between collect_from and collect_to. plan_before: the plan
+-- when the customer asked, always as litres|frequency|weekdays|slot|status, like 1.5|weekdays|0,3|Evening|Active.
+ALTER TABLE milk_subscriptions ADD COLUMN approval TEXT NOT NULL DEFAULT 'Approved'
+    CHECK (approval IN ('Waiting', 'Approved', 'Rejected'));
+ALTER TABLE milk_subscriptions ADD COLUMN owner_remark TEXT;
+ALTER TABLE milk_subscriptions ADD COLUMN decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE milk_subscriptions ADD COLUMN decided_at TIMESTAMPTZ;
+ALTER TABLE milk_subscriptions ADD CONSTRAINT milk_subscriptions_not_approved
+    CHECK (approval = 'Approved' OR (status = 'Stopped' AND end_date IS NOT NULL AND end_date < start_date));
+CREATE UNIQUE INDEX milk_subscriptions_one_waiting ON milk_subscriptions (customer_id, product_id)
+    WHERE approval = 'Waiting';
+CREATE TABLE milk_plan_requests (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    subscription_id INTEGER NOT NULL REFERENCES milk_subscriptions(id) ON DELETE CASCADE,
+    from_date DATE NOT NULL,
+    qty NUMERIC(4,1) NOT NULL CHECK (qty > 0 AND qty * 2 = trunc(qty * 2)),
+    frequency TEXT NOT NULL CHECK (frequency IN ('daily', 'every_2', 'every_3', 'weekdays')),
+    weekdays INTEGER[] CHECK (weekdays <@ ARRAY[0, 1, 2, 3, 4, 5, 6]),
+    plan_before TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Waiting' CHECK (status IN ('Waiting', 'Approved', 'Rejected')),
+    owner_remark TEXT,
+    decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    decided_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (frequency <> 'weekdays' OR (weekdays IS NOT NULL AND cardinality(weekdays) > 0))
+);
+CREATE UNIQUE INDEX milk_plan_requests_one_waiting ON milk_plan_requests (subscription_id) WHERE status = 'Waiting';
+ALTER TABLE orders ADD COLUMN milk_slot TEXT CHECK (milk_slot IN ('Morning', 'Evening'));
+ALTER TABLE orders ADD COLUMN rejected INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN owner_remark TEXT;
+ALTER TABLE orders ADD COLUMN decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE orders ADD COLUMN decided_at TIMESTAMPTZ;
+ALTER TABLE orders ADD COLUMN farm_pickup INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN collect_from TIME;
+ALTER TABLE orders ADD COLUMN collect_to TIME;
+ALTER TABLE orders ADD COLUMN pickup_message TEXT;
+ALTER TABLE orders ADD CONSTRAINT orders_collection_time
+    CHECK ((collect_from IS NULL) = (collect_to IS NULL) AND (collect_from IS NULL OR collect_to > collect_from));

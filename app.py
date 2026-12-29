@@ -636,6 +636,7 @@ def _parent(ep, args, user):
         "milk_bill": ("milk_my", {}), "milk_settings": ("milk_my", {}), "milk_new": ("milk_my", {}),
         "farm_milk": ("dashboard", {}), "farm_milk_customers": ("farm_milk", {}), "farm_milk_bills": ("farm_milk", {}),
         "farm_milk_settings": ("farm_milk", {}), "milk_sub_new": ("farm_milk_customers", {}),
+        "farm_milk_kind": ("farm_milk_settings", {}),
         "milk_bill_admin": ("farm_milk_bills", {}),
     }
     if ep in parents:
@@ -656,7 +657,8 @@ def _page_label(ep, args):
                "import_page": "Import from a file", "milk_my": "My milk", "milk_bill": "My bill",
                "milk_settings": "Milk settings", "milk_new": "Start a milk subscription",
                "farm_milk": "Milk", "farm_milk_customers": "Customers", "farm_milk_bills": "Bills",
-               "farm_milk_settings": "Settings", "milk_sub_new": "New subscription", **SITE_PAGES}.get(ep, ep))
+               "farm_milk_settings": "Settings", "milk_sub_new": "New subscription", "farm_milk_kind": "Milk",
+               **SITE_PAGES}.get(ep, ep))
 
 
 @app.context_processor
@@ -843,7 +845,7 @@ def site_about():
 @app.route("/products")
 def site_products():
     return render_template("site_products.html",
-                           products=q("SELECT * FROM products WHERE active=1 ORDER BY category, name"))
+                           products=with_milk_price(q("SELECT * FROM products WHERE active=1 ORDER BY category, name")))
 
 
 @app.route("/how-to-order")
@@ -2309,6 +2311,8 @@ def breeding_dry(bid):
 
 PRODUCT_CATEGORIES = ["Milk", "Ghee", "Curd & Buttermilk", "Paneer", "Butter", "Sweets", "Gomutra & Ayurvedic",
                       "Organic manure", "Other"]
+# the general product form's list: milk is added and changed only in Milk > Settings (farm_milk_kind)
+OTHER_CATEGORIES = [c for c in PRODUCT_CATEGORIES if c != "Milk"]
 
 
 @app.route("/shop")
@@ -2316,7 +2320,7 @@ PRODUCT_CATEGORIES = ["Milk", "Ghee", "Curd & Buttermilk", "Paneer", "Butter", "
 def shop():
     cat = request.args.get("category", "")
     sql = "SELECT * FROM products WHERE active=1" + (" AND category=%s" if cat else "") + " ORDER BY category, name"
-    products = q(sql, (cat,) if cat else ())
+    products = with_milk_price(q(sql, (cat,) if cat else ()))
     cats = [r["category"] for r in q("SELECT DISTINCT category FROM products WHERE active=1 ORDER BY category")]
     milk_next, d = [], msub.request_date(farm_now())  # a customer with milk: "Tomorrow: 1 L", linking to that day
     if current_user()["role"] == "customer":
@@ -2349,7 +2353,8 @@ def _cart_lines():
     lines, total = [], Decimal(0)
     for pid, qty in cart.items():
         p = q("SELECT * FROM products WHERE id=%s AND active=1", (int(pid),), one=True)
-        if p:
+        p = p and with_milk_price([p])[0]
+        if p and p["price"] is not None:  # milk with no price yet cannot be ordered
             lines.append({"p": p, "qty": qty, "sub": p["price"] * qty})
             total += p["price"] * qty
     return lines, total
@@ -2358,11 +2363,14 @@ def _cart_lines():
 @app.route("/cart/add/<int:pid>", methods=["POST"])
 @login_required()
 def cart_add(pid):
-    p = q("SELECT * FROM products WHERE id=%s AND active=1", (pid,), one=True) or abort(404)
+    p = with_milk_price([q("SELECT * FROM products WHERE id=%s AND active=1", (pid,), one=True) or abort(404)])[0]
     qty = request.form.get("qty", 1, type=int) or 0
     cart = session.get("cart", {})
     total = cart.get(str(pid), 0) + qty
-    if qty < 1:
+    if p["price"] is None:
+        flash(tr("Price not set yet for {milk}. Please choose another milk or ask the farm.", milk=data_text(p["name"])),
+              "error")
+    elif qty < 1:
         flash(tr("Choose a quantity of 1 or more."), "error:qty")
     elif total > p["stock"]:  # the whole cart, not only this click, must fit the stock
         flash(_stock_msg(p, cart.get(str(pid), 0)), "error:qty")
@@ -2568,16 +2576,24 @@ def products():
         sql += " AND (name ILIKE %s OR category ILIKE %s)"
         args += [f"%{s}%"] * 2
     rows, pager = paged(sql, args, order="active DESC, category, name")
-    return render_template("products.html", rows=rows, pager=pager, s=s)
+    # milk: its one price (milk_prices), no stock, and Edit opens the milk form and comes back to this page
+    back = request.full_path.rstrip("?")
+    return render_template("products.html", rows=with_milk_price(rows), pager=pager, s=s, back=back)
 
 
 @app.route("/admin/products/new", methods=["GET", "POST"])
 @app.route("/admin/products/<int:pid>/edit", methods=["GET", "POST"])
 @login_required(*FARM)
 def product_form(pid=None):
+    """Every product but milk: milk has no stock and its price is in milk_prices, so it has its own form in
+    Milk > Settings (the admin's only). An old link to a milk here goes there, coming back to where it was opened."""
     p = q("SELECT * FROM products WHERE id=%s", (pid,), one=True) if pid else None
     if pid and not p:
         abort(404)
+    if p and p["category"] == "Milk":
+        if current_user()["role"] != "admin":
+            abort(403)
+        return redirect(url_for("farm_milk_kind", pid=pid, back=_safe_back(url_for("products"))))
     errors, form, status = {}, dict(p) if p else {"stock": 0, "active": 1}, 200
     if request.method == "POST":
         f = request.form
@@ -2586,7 +2602,7 @@ def product_form(pid=None):
         vals, problems = _read_fields(f, {"name": "text", "category": "text", "price": "number", "stock": "number",
                                           "unit": "text", "description": "text"}, labels)
         bad = {x[0] for x in problems}
-        problems += [x for x in checks.product_problems(vals, PRODUCT_CATEGORIES) if x[0] not in bad]
+        problems += [x for x in checks.product_problems(vals, OTHER_CATEGORIES) if x[0] not in bad]
         if not vals["unit"]:
             problems.append(("unit", bulk_io.msg("Unit: required.")))
         errors = field_errors(problems)
@@ -2602,7 +2618,7 @@ def product_form(pid=None):
             flash(tr("Product saved."), "ok")
             return redirect(url_for("products"))
         status = form_problem_status(problems)
-    return render_template("product_form.html", p=p, cats=PRODUCT_CATEGORIES, form=form, errors=errors), status
+    return render_template("product_form.html", p=p, cats=OTHER_CATEGORIES, form=form, errors=errors), status
 
 
 # ---------------------------------------------------------------- milk subscriptions
@@ -2625,7 +2641,7 @@ app.jinja_env.globals.update(MILK=msub)
 
 def milk_products(active_only=True):
     """The kinds of milk a subscription can be for: products in the Milk category (Cow A2, Buffalo...)."""
-    return q("SELECT id, name, unit, active FROM products WHERE category='Milk'"
+    return q("SELECT id, name, unit, active, description FROM products WHERE category='Milk'"
              + (" AND active=1" if active_only else "") + " ORDER BY name")
 
 
@@ -2637,6 +2653,43 @@ def _price_history(product_ids):
                    " ORDER BY effective_from", (list(out),)):
             out[r["product_id"]].append((r["effective_from"], r["price_per_litre"]))
     return out
+
+
+def milk_price_today(product_ids):
+    """{product id: the price per litre valid today, None if there is none yet}. Milk has this one price: the
+    subscriptions and bills, the shop, the website, the cart and Products & stock all read milk_prices."""
+    today = farm_today()
+    return {pid: msub.price_on(h, today) for pid, h in _price_history(product_ids).items()}
+
+
+def with_milk_price(rows):
+    """Product rows as dicts, each milk with its price from milk_prices (None: price not set yet, so it cannot be
+    ordered). products.price of a milk is only a copy of it (_copy_milk_price), never read for milk."""
+    rows = [dict(r) for r in rows]
+    prices = milk_price_today([r["id"] for r in rows if r["category"] == "Milk"])
+    for r in rows:
+        if r["id"] in prices:
+            r["price"] = prices[r["id"]]
+    return rows
+
+
+def _copy_milk_price(pid):
+    """Keeps products.price of a milk equal to today's price: the new code never reads it, but the version before
+    it does (if the site must go back to it)."""
+    now = milk_price_today([pid])[pid]
+    if now is not None:
+        ex("UPDATE products SET price=%s WHERE id=%s AND price<>%s", (now, pid, now))
+
+
+def _save_milk_price(pid, price, start):
+    """Saves a price per litre from a date (replacing one from the same date) and prices the deliveries from that
+    date again; the days before keep theirs. Call inside a transaction holding MILK_LOCK."""
+    get_db().execute("INSERT INTO milk_prices (product_id, price_per_litre, effective_from, created_by)"
+                     " VALUES (%s,%s,%s,%s) ON CONFLICT (product_id, effective_from) DO UPDATE"
+                     " SET price_per_litre=EXCLUDED.price_per_litre, created_by=EXCLUDED.created_by,"
+                     " created_at=now()", (pid, price, start, current_user()["id"]))
+    _price_deliveries("s.product_id=%s AND d2.date>=%s", (pid, start))
+    _copy_milk_price(pid)
 
 
 def _subs(where="TRUE", args=(), order="lower(u.full_name), p.name"):
@@ -3489,11 +3542,7 @@ def milk_prices():
     else:
         with get_db().transaction():
             get_db().execute("SELECT pg_advisory_xact_lock(%s)", (MILK_LOCK,))
-            get_db().execute("INSERT INTO milk_prices (product_id, price_per_litre, effective_from, created_by)"
-                             " VALUES (%s,%s,%s,%s) ON CONFLICT (product_id, effective_from) DO UPDATE"
-                             " SET price_per_litre=EXCLUDED.price_per_litre, created_by=EXCLUDED.created_by,"
-                             " created_at=now()", (pid, price, start, current_user()["id"]))
-            _price_deliveries("s.product_id=%s AND d2.date>=%s", (pid, start))
+            _save_milk_price(pid, price, start)
         flash(tr("Price saved: {price} per litre from {date}.", price=money(price), date=fdate(start)), "ok")
         if start < today:
             flash(tr("Deliveries from {date} have been billed again at the new price.", date=fdate(start)), "ok")
@@ -3508,8 +3557,71 @@ def milk_price_delete(mid):
         p = q("SELECT * FROM milk_prices WHERE id=%s", (mid,), one=True) or abort(404)
         ex("DELETE FROM milk_prices WHERE id=%s", (mid,))
         _price_deliveries("s.product_id=%s AND d2.date>=%s", (p["product_id"], p["effective_from"]))
+        _copy_milk_price(p["product_id"])
     flash(tr("Price deleted. Deliveries from {date} use the price before it.", date=fdate(p["effective_from"])), "ok")
     return redirect(url_for("farm_milk_settings"))
+
+
+MILK_NAME_MAX, MILK_ABOUT_MAX = 80, 300
+MILK_PRICE_MAX = Decimal("100000")  # per litre; milk_prices holds up to 8 digits before the point
+
+
+@app.route("/farm/milk/settings/milk/new", methods=["GET", "POST"])
+@app.route("/farm/milk/settings/milk/<int:pid>", methods=["GET", "POST"])
+@login_required("admin")
+def farm_milk_kind(pid=None):
+    """Add or change one milk (Cow A2, Buffalo...), the admin only: name, price per litre, short description and
+    whether it is available. No stock and no unit (always a litre). The price applies from today and joins the
+    price history, so subscriptions, bills, the shop and Products & stock show it; an unchanged price adds nothing
+    and the days before today keep their price. Not available: hidden from the shop and from new subscriptions
+    (running ones continue). Saving goes back to Milk > Settings, or to the page in ?back= (Products & stock)."""
+    p = (q("SELECT * FROM products WHERE id=%s AND category='Milk'", (pid,), one=True) or abort(404)) if pid else None
+    back = _safe_back(url_for("farm_milk_settings"))
+    now_price = milk_price_today([pid])[pid] if p else None
+    form = ({"name": p["name"], "description": p["description"] or "", "active": p["active"],
+             "price": now_price if now_price is not None else p["price"]} if p else {"active": 1})
+    errors = {}
+    if request.method == "POST":
+        f = request.form
+        form = {"name": " ".join(f.get("name", "").split()), "price": f.get("price", "").strip(),
+                "description": f.get("description", "").strip(), "active": 1 if f.get("active") else 0}
+        price = msub.parse_money(form["price"])
+        if not form["name"]:
+            errors["name"] = tr("Please enter the name of the milk.")
+        elif len(form["name"]) > MILK_NAME_MAX:
+            errors["name"] = tr("Keep the name to {n} characters or fewer.", n=MILK_NAME_MAX)
+        elif q("SELECT 1 FROM products WHERE category='Milk' AND lower(name)=lower(%s) AND id<>%s",
+               (form["name"], pid or 0), one=True):
+            errors["name"] = tr("There is already a milk with this name.")
+        if price is None or price >= MILK_PRICE_MAX:
+            errors["price"] = tr("Enter the price per litre, like 90 or 92.50.")
+        if len(form["description"]) > MILK_ABOUT_MAX:
+            errors["description"] = tr("Keep the description to {n} characters or fewer.", n=MILK_ABOUT_MAX)
+        if not errors:
+            with get_db().transaction():
+                get_db().execute("SELECT pg_advisory_xact_lock(%s)", (MILK_LOCK,))
+                if p:
+                    ex("UPDATE products SET name=%s, description=%s, active=%s, unit='litre' WHERE id=%s",
+                       (form["name"], form["description"] or None, form["active"], pid))
+                else:  # products.price: a copy of the milk price for the old code; stock is not used for milk
+                    pid = ex("INSERT INTO products (name, category, description, price, unit, stock, active)"
+                             " VALUES (%s,'Milk',%s,%s,'litre',0,%s)",
+                             (form["name"], form["description"] or None, price, form["active"]))
+                changed = milk_price_today([pid])[pid] != price  # read again under the lock
+                if changed:
+                    _save_milk_price(pid, price, farm_today())
+            name = data_text(form["name"])
+            if not p:
+                flash(tr("{milk} added: {price} per litre from today.", milk=name, price=money(price)), "ok")
+            elif changed:
+                flash(tr("{milk} saved: {price} per litre from today. Days before today keep their price.",
+                         milk=name, price=money(price)), "ok")
+            else:
+                flash(tr("{milk} saved.", milk=name), "ok")
+            return redirect(back)
+        flash(tr("Please correct the fields marked below."), "error")
+    return render_template("milk_kind_form.html", tab="settings", p=p, form=form, errors=errors, back=back,
+                           now_price=now_price, name_max=MILK_NAME_MAX, about_max=MILK_ABOUT_MAX)
 
 
 @app.route("/admin/milk/requests")

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ _('Milk') }} · {{ _('Edit {name}', name=p.name|dv) if p else _('Add milk') }}{% endblock %}
+{% block content %}
+{# One milk, the admin's: name, price per litre (from today), short description, available. No stock, no unit: milk
+   is sold by the litre and never runs out of stock. Saving goes back to `back` (Milk > Settings, or Products & stock). #}
+{% include "_milk_farm_tabs.html" %}{% import "_fields.html" as fx with context %}
+<h2>{{ _('Edit {name}', name=p.name|dv) if p else _('Add milk') }}</h2>
+<div class="card"><form method="post" class="stack" data-once>
+  <input type="hidden" name="csrf" value="{{ csrf_token }}">
+  {{ fx.field('name', _('Name'), fx.val('name'), required=true, maxlength=name_max, placeholder=_('Cow A2 milk')) }}
+  {{ fx.field('price', _('Price per litre (₹)'), fx.val('price'), 'number', true, hint=(_('Applies from today. Days before today keep their price.') if p and now_price is not none else _('Price not set yet') if p else _('Applies from today.')), min='0.01', step='0.01', inputmode='decimal') }}
+  <label class="check"><input type="checkbox" name="active" {{ 'checked' if form.get('active') }}> {{ _('Available') }}</label>
+  <p class="small muted full">{{ _('Not available: hidden from the shop and from new subscriptions. Running subscriptions continue.') }}</p>
+  {{ fx.field('description', _('Short description'), fx.val('description'), 'textarea', full=true, maxlength=about_max, rows='2') }}
+  <div class="full actions"><button>{{ _('Save') }}</button> <a class="btn ghost" href="{{ back }}">{{ _('Cancel') }}</a></div>
+</form></div>
+{% endblock %}

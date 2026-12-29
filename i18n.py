@@ -1120,8 +1120,27 @@ MR = {
     "Save price": "दर जतन करा",
     "A date in the past bills the deliveries from that date again at this price.":
         "मागील तारीख दिल्यास त्या तारखेपासूनच्या वितरणाचे बिल या दराने पुन्हा केले जाते.",
-    "Add your milk (Cow A2, Buffalo...) as products in the Milk category first.":
-        "आधी तुमचे दूध (गाय A2, म्हैस...) «दूध» प्रकारातील उत्पादने म्हणून जोडा.",
+    "Add your milk (Cow A2, Buffalo...) first.": "आधी तुमचे दूध (गाय A2, म्हैस...) जोडा.",
+    # the milk form (Milk > Settings): one milk, its one price, no stock
+    "Add milk": "दूध जोडा",
+    "Cow A2 milk": "गाय A2 दूध",
+    "Short description": "थोडक्यात माहिती",
+    "Available": "उपलब्ध",
+    "Not available: hidden from the shop and from new subscriptions. Running subscriptions continue.":
+        "उपलब्ध नसल्यास: दुकानात आणि नवीन सबस्क्रिप्शनसाठी दिसत नाही. चालू सबस्क्रिप्शन सुरू राहतात.",
+    "Applies from today.": "आजपासून लागू.",
+    "Applies from today. Days before today keep their price.":
+        "आजपासून लागू. आजच्या आधीच्या दिवसांचा दर तोच राहतो.",
+    "Please enter the name of the milk.": "कृपया दुधाचे नाव लिहा.",
+    "Keep the name to {n} characters or fewer.": "नाव जास्तीत जास्त {n} अक्षरांचे ठेवा.",
+    "There is already a milk with this name.": "या नावाचे दूध आधीच आहे.",
+    "Keep the description to {n} characters or fewer.": "माहिती जास्तीत जास्त {n} अक्षरांची ठेवा.",
+    "{milk} added: {price} per litre from today.": "{milk} जोडले: आजपासून प्रति लिटर {price}.",
+    "{milk} saved: {price} per litre from today. Days before today keep their price.":
+        "{milk} जतन केले: आजपासून प्रति लिटर {price}. आजच्या आधीच्या दिवसांचा दर तोच राहतो.",
+    "{milk} saved.": "{milk} जतन केले.",
+    "Not needed": "गरज नाही",
+    "Milk is added and changed in Milk > Settings.": "दूध «दूध > सेटिंग्ज» मध्ये जोडले व बदलले जाते.",
     "Price history": "दरांचा इतिहास",
     "Per litre": "प्रति लिटर",
     "Set by": "ठरवणारे",

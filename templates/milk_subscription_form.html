@@ -2,7 +2,7 @@
 {% block title %}{{ _('New subscription') }}{% endblock %}
 {% block content %}
 <div class="row spread page-head"><h1>{{ _('New subscription') }}</h1></div>
-{% if not products %}<div class="card"><p>{{ _('Add your milk (Cow A2, Buffalo...) as products in the Milk category first.') }} <a href="{{ url_for('product_form') }}">{{ _('Add product') }}</a></p></div>
+{% if not products %}<div class="card"><p>{{ _('Add your milk (Cow A2, Buffalo...) first.') }} <a href="{{ url_for('farm_milk_kind') }}">+ {{ _('Add milk') }}</a></p></div>
 {% elif not customers %}<div class="card"><p class="muted">{{ _('No customer accounts yet. Customers sign up on the website.') }}</p></div>
 {% else %}
 <form method="post" class="card stack two" data-once>

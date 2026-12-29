@@ -178,6 +178,7 @@ def subscription(farm):
 FORMS = {"admin": ["/tasks/new", "/cattle/new", "/records/health/new", "/records/vaccinations/new", "/records/feeding/new",
                    "/records/breeding/new", "/records/milk/new", "/admin/products/new", "/admin/users/new", "/import",
                    "/admin/milk/subscriptions/new", "/farm/milk/settings", "/farm/milk/bills", "/profile",
+                   "/farm/milk/settings/milk/new", "/farm/milk/settings/milk/{milk}",
                    "/admin/users/{staff}/edit", "/admin/milk/bills/{customer}", "/admin/analytics"],
          "customer": ["/milk/new", "/profile", "/milk/{sub}/settings", "/shop"],
          None: ["/register", "/login"]}

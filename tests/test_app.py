@@ -83,7 +83,7 @@ def everyone_pages(f):
 
 
 ADMIN_ONLY = ["/admin/users", "/admin/users?role=staff", "/admin/users/new", "/tasks/new",
-              "/tasks/export.xlsx", "/tasks/export.xlsx?tab=done"]
+              "/tasks/export.xlsx", "/tasks/export.xlsx?tab=done", "/farm/milk/settings/milk/new"]
 
 
 def assert_pages(b, urls, status):

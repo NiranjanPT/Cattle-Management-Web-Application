@@ -4,9 +4,12 @@ import os
 import re
 import subprocess
 import sys
+from datetime import date
 
 import psycopg
 import pytest
+
+from psycopg.rows import dict_row
 
 from conftest import ROOT, TEST_URL, alembic, reset_db
 
@@ -14,13 +17,14 @@ from conftest import ROOT, TEST_URL, alembic, reset_db
 TABLES = {"users", "cattle", "products", "orders", "order_items", "health_records", "vaccinations", "feedings",
           "breedings", "milk_records", "tasks", "task_animals", "text_translations", "settings", "task_events",
           "milk_subscriptions", "milk_subscription_terms", "milk_pauses", "milk_prices", "milk_day_requests",
-          "milk_deliveries", "milk_complaints", "milk_payments"}
+          "milk_deliveries", "milk_complaints", "milk_payments", "milk_plan_requests"}
 
 
 MIGRATIONS = ["0001_initial_schema.py", "0002_tasks.py", "0003_text_translations.py", "0004_user_city_pincode.py",
               "0005_order_expected_delivery.py", "0006_home_delivery.py", "0007_breeding_reminders_genetics.py",
               "0008_task_review.py", "0009_cattle_nakshatra.py", "0010_milk_subscriptions.py",
-              "0011_milk_unique_translation_fixes.py", "0012_payment_request_id.py"]  # in order
+              "0011_milk_unique_translation_fixes.py", "0012_payment_request_id.py",
+              "0013_milk_orders_approval.py"]  # in order
 
 
 def _migration_module(name="0001_initial_schema.py"):
@@ -205,3 +209,206 @@ def test_migration_0012_keeps_payments_and_the_old_code_still_records_them(empty
         with pytest.raises(psycopg.errors.UniqueViolation):  # one form's token: one payment
             c.execute("INSERT INTO milk_payments (customer_id, date, amount, mode, request_id) VALUES (%s,"
                       " '2026-12-22', 100, 'Cash', 'form-1')", (uid,))
+
+
+# ---- 0013: approval of milk subscriptions and orders
+
+def _connect(url):
+    return psycopg.connect(url, prepare_threshold=None, autocommit=True, row_factory=dict_row)
+
+
+def _insert(c, table, **values):
+    return c.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join(['%s'] * len(values))})"
+                     " RETURNING id", list(values.values())).fetchone()["id"]
+
+
+def _everything(c, tables):
+    return {t: c.execute(f"SELECT * FROM {t} ORDER BY id").fetchall() for t in tables}
+
+
+def _shape(c):
+    """Every column, constraint and index of the database, to see that an undo leaves nothing behind."""
+    return (c.execute("SELECT table_name, column_name, data_type, is_nullable, column_default FROM"
+                      " information_schema.columns WHERE table_schema='public' ORDER BY 1, 2").fetchall(),
+            c.execute("SELECT conrelid::regclass::text AS t, conname, pg_get_constraintdef(oid) AS def FROM pg_constraint"
+                      " WHERE connamespace='public'::regnamespace ORDER BY 1, 2").fetchall(),
+            c.execute("SELECT indexname, indexdef FROM pg_indexes WHERE schemaname='public' ORDER BY 1").fetchall())
+
+
+def _people_and_products(c):
+    return {"uid": _insert(c, "users", username="asha", password_hash="x", full_name="Asha", role="customer"),
+            "boss": _insert(c, "users", username="boss", password_hash="x", full_name="Boss", role="admin"),
+            **{key: _insert(c, "products", name=name, category=cat, price=90, unit="litre", stock=20)
+               for key, name, cat in [("cow", "Cow milk", "Milk"), ("buffalo", "Buffalo milk", "Milk"),
+                                      ("goat", "Goat milk", "Milk"), ("ghee", "Ghee", "Ghee")]}}
+
+
+def _sub(c, uid, pid, status="Active", start=date(2026, 12, 10), end=None, **more):
+    """A subscription of 2 L a day. Without `approval` in more it is written as the live code (8c075b8) does it."""
+    sid = _insert(c, "milk_subscriptions", customer_id=uid, product_id=pid, address="Sangli", status=status,
+                  start_date=start, end_date=end, **more)
+    _insert(c, "milk_subscription_terms", subscription_id=sid, effective_from=start, qty=2, frequency="daily",
+            anchor=start)
+    return sid
+
+
+def _order(c, uid, pid, **values):
+    oid = _insert(c, "orders", user_id=uid, total=180, phone="9822011111", address="Sangli", **values)
+    _insert(c, "order_items", order_id=oid, product_id=pid, name="Cow milk", price=90, qty=2)
+    return oid
+
+
+OLD_TABLES = ("milk_subscriptions", "milk_subscription_terms", "milk_pauses", "milk_day_requests", "milk_deliveries",
+              "milk_prices", "milk_payments", "orders", "order_items", "products", "users")
+WAITING = {"status": "Stopped", "start": date(2026, 12, 10), "end": date(2026, 12, 7)}  # asked for on 8 December
+
+
+def test_migration_0013_keeps_what_is_there_and_approves_old_subscriptions(empty_db):
+    alembic("downgrade", "0012")
+    with _connect(empty_db) as c:
+        p = _people_and_products(c)
+        uid = p["uid"]
+        first = _sub(c, uid, p["cow"], settled_through=date(2026, 12, 20))
+        away = _sub(c, uid, p["buffalo"], "Paused")
+        _sub(c, uid, p["goat"], "Stopped", end=date(2026, 12, 20))
+        _sub(c, uid, p["goat"], "Stopped", end=date(2026, 12, 9))  # stopped before it started
+        _insert(c, "milk_pauses", subscription_id=away, from_date=date(2026, 12, 12))
+        _insert(c, "milk_prices", product_id=p["cow"], price_per_litre=90, effective_from=date(2026, 12, 1))
+        _insert(c, "milk_deliveries", subscription_id=first, date=date(2026, 12, 10), qty=2, rate=90, amount=180,
+                status="Delivered", source="Auto")
+        _insert(c, "milk_day_requests", subscription_id=first, date=date(2026, 12, 30), kind="Extra", qty=3,
+                status="Pending")
+        _insert(c, "milk_payments", customer_id=uid, date=date(2026, 12, 20), amount=100, mode="Cash")
+        for status in ("Pending", "Confirmed", "Delivered", "Cancelled"):
+            _order(c, uid, p["cow"], status=status, bill_with_milk=1, expected_delivery=date(2026, 12, 15))
+        _order(c, uid, p["ghee"], status="Confirmed", delivery_unavailable=1)
+        before = _everything(c, OLD_TABLES)
+    alembic("upgrade", "head")
+    with _connect(empty_db) as c:
+        after = _everything(c, OLD_TABLES)
+        for table, old in before.items():
+            assert [{k: r[k] for k in o} for o, r in zip(old, after[table], strict=True)] == old, table
+        assert len(before["milk_subscriptions"]) == 4 and len(before["orders"]) == 5
+        for s in after["milk_subscriptions"]:
+            assert (s["approval"], s["owner_remark"], s["decided_by"], s["decided_at"]) == ("Approved", None, None, None)
+        for o in after["orders"]:
+            assert (o["rejected"], o["farm_pickup"]) == (0, 0)
+            assert {o[k] for k in ("milk_slot", "owner_remark", "decided_by", "decided_at", "collect_from", "collect_to",
+                                   "pickup_message")} == {None}
+        # the live code, which names none of the new columns, still saves a subscription and an order
+        other = _insert(c, "users", username="bala", password_hash="x", full_name="Bala", role="customer")
+        sid, oid = _sub(c, other, p["cow"]), _order(c, other, p["cow"])
+        assert c.execute("SELECT approval FROM milk_subscriptions WHERE id=%s", (sid,)).fetchone()["approval"] == "Approved"
+        assert c.execute("SELECT rejected, farm_pickup FROM orders WHERE id=%s", (oid,)).fetchone() == \
+            {"rejected": 0, "farm_pickup": 0}
+
+
+def test_migration_0013_refuses_wrong_rows(empty_db):
+    def refused(error, rule, fn, *args, **kw):
+        with pytest.raises(error) as e:
+            fn(*args, **kw)
+        assert e.value.diag.constraint_name == rule or rule is None
+
+    check, unique = psycopg.errors.CheckViolation, psycopg.errors.UniqueViolation
+    with _connect(empty_db) as c:
+        p = _people_and_products(c)
+        uid, cow = p["uid"], p["cow"]
+        rule = "milk_subscriptions_not_approved"
+        for approval in ("Waiting", "Rejected"):  # neither may look like running milk
+            refused(check, rule, _sub, c, uid, cow, approval=approval)
+            refused(check, rule, _sub, c, uid, cow, "Paused", end=WAITING["end"], approval=approval)
+            refused(check, rule, _sub, c, uid, cow, "Stopped", approval=approval)  # no end date
+            refused(check, rule, _sub, c, uid, cow, "Stopped", end=date(2026, 12, 10), approval=approval)  # one day of milk
+        refused(check, None, _sub, c, uid, cow, approval="Maybe")
+
+        waiting = _sub(c, uid, cow, approval="Waiting", **WAITING)
+        refused(unique, "milk_subscriptions_one_waiting", _sub, c, uid, cow, approval="Waiting", **WAITING)
+        _sub(c, uid, p["buffalo"], approval="Waiting", **WAITING)  # another milk may wait too
+        _sub(c, uid, cow, approval="Rejected", **WAITING)  # and an earlier rejected one stays on record
+        refused(check, rule, c.execute, "UPDATE milk_subscriptions SET status='Active', end_date=NULL WHERE id=%s", (waiting,))
+        c.execute("UPDATE milk_subscriptions SET approval='Approved', status='Active', end_date=NULL,"
+                  " start_date='2026-12-15' WHERE id=%s", (waiting,))
+        again = _sub(c, uid, cow, approval="Waiting", **WAITING)
+        refused(unique, "idx_milk_sub_live", c.execute, "UPDATE milk_subscriptions SET approval='Approved',"
+                " status='Active', end_date=NULL WHERE id=%s", (again,))  # never two running for one milk
+
+        def ask(frequency="daily", weekdays=None, plan_before="2.0|daily||Morning|Active", **more):
+            return _insert(c, "milk_plan_requests", subscription_id=waiting, from_date=date(2026, 12, 20), qty=3,
+                           frequency=frequency, weekdays=weekdays, plan_before=plan_before, **more)
+        for none in (None, []):  # weekdays without days
+            refused(check, None, ask, "weekdays", none)
+        refused(check, None, ask, "weekdays", [7])
+        with pytest.raises(psycopg.errors.NotNullViolation) as e:  # never a request without the plan it was made on
+            ask(plan_before=None)
+        assert e.value.diag.column_name == "plan_before"
+        ask("weekdays", [0, 3])
+        refused(unique, "milk_plan_requests_one_waiting", ask)
+        c.execute("UPDATE milk_plan_requests SET status='Rejected'")
+        ask()  # answered: the customer may ask again
+
+        for start, end in [("08:00", "06:00"), ("08:00", "08:00"), ("06:00", None), (None, "08:00")]:
+            refused(check, "orders_collection_time", _order, c, uid, cow, farm_pickup=1, collect_from=start, collect_to=end)
+        _order(c, uid, cow, farm_pickup=1, collect_from="06:00", collect_to="08:00")
+        _order(c, uid, cow, farm_pickup=1)  # still waiting: no time yet
+        refused(check, None, _order, c, uid, cow, milk_slot="Noon")
+
+
+def test_migration_0013_undo_with_new_rows_and_upgrade_again(empty_db):
+    alembic("downgrade", "base")
+    alembic("upgrade", "0012")
+    with _connect(empty_db) as c:
+        shape_0012 = _shape(c)
+    alembic("upgrade", "head")
+    with _connect(empty_db) as c:
+        shape_0013 = _shape(c)
+        p = _people_and_products(c)
+        uid, boss = p["uid"], p["boss"]
+        running = _sub(c, uid, p["cow"], approval="Approved", decided_by=boss)
+        _sub(c, uid, p["buffalo"], approval="Waiting", **WAITING)
+        _sub(c, uid, p["goat"], approval="Rejected", owner_remark="No goat milk now", decided_by=boss, **WAITING)
+        for status in ("Rejected", "Approved", "Waiting"):
+            _insert(c, "milk_plan_requests", subscription_id=running, from_date=date(2026, 12, 20), qty=3,
+                    frequency="daily", plan_before="2.0|daily||Morning|Active", status=status)
+        slot = {"milk_slot": "Morning", "expected_delivery": date(2026, 12, 15)}
+        _order(c, uid, p["cow"], **slot)
+        _order(c, uid, p["cow"], status="Cancelled", rejected=1, owner_remark="Too far", decided_by=boss, **slot)
+        _order(c, uid, p["cow"], status="Confirmed", farm_pickup=1, collect_from="06:00", collect_to="08:00",
+               pickup_message="Please collect the milk from the farm", decided_by=boss, **slot)
+        before = _everything(c, OLD_TABLES)
+    alembic("downgrade", "0012")
+    with _connect(empty_db) as c:
+        assert _shape(c) == shape_0012  # nothing of 0013 is left
+        after = _everything(c, OLD_TABLES)
+        for table in ("orders", "order_items", "products", "users"):  # no order changes: status, total, date...
+            for old, now in zip(before[table], after[table], strict=True):
+                assert now == {k: old[k] for k in now}, table
+        assert [o["status"] for o in after["orders"]] == ["Pending", "Cancelled", "Confirmed"]
+        assert [(s["id"], s["status"]) for s in after["milk_subscriptions"]] == [(running, "Active")]  # never approved: gone
+        assert [t["subscription_id"] for t in after["milk_subscription_terms"]] == [running]
+    alembic("upgrade", "head")
+    with _connect(empty_db) as c:
+        assert _shape(c) == shape_0013
+        now = _everything(c, OLD_TABLES)
+        assert [(s["id"], s["approval"]) for s in now["milk_subscriptions"]] == [(running, "Approved")]
+        assert c.execute("SELECT count(*) AS n FROM milk_plan_requests").fetchone()["n"] == 0
+        assert {(o["rejected"], o["farm_pickup"], o["collect_from"]) for o in now["orders"]} == {(0, 0, None)}
+
+
+def test_0013_waiting_and_rejected_milk_is_never_delivered_or_billed(empty_db, fresh_db):
+    """Rows as 0013 saves them, read by the app's own delivery and billing code. Written while that code was still the
+    version before 0013 (8c075b8): this is what makes a return to it safe."""
+    with _connect(empty_db) as c:
+        p = _people_and_products(c)
+        for pid in (p["cow"], p["buffalo"], p["goat"]):
+            _insert(c, "milk_prices", product_id=pid, price_per_litre=90, effective_from=date(2026, 12, 1))
+        running = _sub(c, p["uid"], p["cow"], approval="Approved")
+        _sub(c, p["uid"], p["buffalo"], approval="Waiting", **WAITING)
+        _sub(c, p["uid"], p["goat"], approval="Rejected", **WAITING)
+    a = fresh_db
+    with a.app.app_context():
+        for d in (7, 8, 10, 15):
+            assert [r["sub"]["id"] for r in a.milk_plan(date(2026, 12, d))] == ([running] if d >= 10 else [])
+        assert a.settle_deliveries(date(2026, 12, 20)) == 10  # 10 to 19 December, the approved one only
+        assert {r["subscription_id"] for r in a.q("SELECT subscription_id FROM milk_deliveries")} == {running}
+        bill = a._bill_summary(date(2026, 12, 1), date(2026, 12, 31), p["uid"])[0]
+        assert (bill["litres"], bill["milk"], bill["due"]) == (20, 1800, 1800)

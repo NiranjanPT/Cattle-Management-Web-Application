@@ -7,9 +7,9 @@
 <div class="card table-wrap scroll" tabindex="0" role="region" aria-label="{{ _('Products and stock') }}"><table class="cards wide">
 <thead><tr><th>{{ _('Product') }}</th><th>{{ _('Category') }}</th><th class="n">{{ _('Price') }}</th><th>{{ _('Unit') }}</th><th class="n">{{ _('Stock') }}</th><th>{{ _('Listed') }}</th><th><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead>
 <tbody>
-{% for p in rows %}<tr><td class="title">{{ p.name|dv }}</td><td data-label="{{ _('Category') }}">{{ _(p.category) }}</td><td class="n" data-label="{{ _('Price') }}">{{ p.price|money }}</td><td data-label="{{ _('Unit') }}">{{ p.unit|dv }}</td>
-<td class="n" data-label="{{ _('Stock') }}">{% if p.stock <= 5 %}<span class="badge {{ 'bad' if p.stock <= 0 else 'warn' }}">{{ p.stock|num }}</span>{% else %}{{ p.stock|num }}{% endif %}</td>
-<td data-label="{{ _('Listed') }}">{{ _('Yes') if p.active else _('Hidden') }}</td><td class="acts"><a href="{{ url_for('product_form', pid=p.id) }}" aria-label="{{ _('Edit') }} {{ p.name|dv }}">{{ _('Edit') }}</a></td></tr>
+{% for p in rows %}<tr><td class="title">{{ p.name|dv }}</td><td data-label="{{ _('Category') }}">{{ _(p.category) }}</td><td class="n" data-label="{{ _('Price') }}">{{ p.price|money if p.price is not none else _('Price not set yet') }}</td><td data-label="{{ _('Unit') }}">{{ p.unit|dv }}</td>
+<td class="n" data-label="{{ _('Stock') }}">{% if p.category == 'Milk' %}<span class="muted">{{ _('Not needed') }}</span>{% elif p.stock <= 5 %}<span class="badge {{ 'bad' if p.stock <= 0 else 'warn' }}">{{ p.stock|num }}</span>{% else %}{{ p.stock|num }}{% endif %}</td>
+<td data-label="{{ _('Listed') }}">{{ _('Yes') if p.active else _('Hidden') }}</td><td class="acts">{% if p.category != 'Milk' %}<a href="{{ url_for('product_form', pid=p.id) }}" aria-label="{{ _('Edit') }} {{ p.name|dv }}">{{ _('Edit') }}</a>{% elif user.role == 'admin' %}<a href="{{ url_for('farm_milk_kind', pid=p.id, back=back) }}" aria-label="{{ _('Edit') }} {{ p.name|dv }}">{{ _('Edit') }}</a>{% endif %}</td></tr>
 {% else %}<tr><td colspan="7" class="muted">{{ _('No products yet.') }}</td></tr>{% endfor %}
 </tbody></table></div>
 {% include "_pager.html" %}
