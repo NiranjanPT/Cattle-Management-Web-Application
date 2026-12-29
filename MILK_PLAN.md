@@ -447,8 +447,8 @@ At commit `8c075b8`, branch `ui-fixes`. Search by name if the numbers have moved
 | 5A. Subscription approval and "more milk" approval | done 29 Dec 2026 |
 | 5B. Analytics for one-time milk, waiting count under filters, un-cancel stock check, the rest of B | done 29 Dec 2026 |
 | 5C. Full suite on local `cattle_test` | 656 passed, 29 Dec 2026 |
-| 5D. Commit, 0013 on the Neon test branch, test app with UITEST examples | not started |
-| 3. Neon test branch, then main, then push | not started; each needs the user's yes |
+| 5D. Commit, 0013 on the Neon test branch, test app with UITEST examples | done 29 Dec 2026: commit `b102033` on `milk-orders`; test branch 0012 -> 0013; app on port 5055 |
+| 3. Neon test branch, then main, then push | done 29 Dec 2026, with the user's yes: test branch, then main (backup `backup-before-0013`), then `main` fast-forwarded to `milk-orders` |
 
 Tests of step 1, in `tests/test_scripts.py` (search "0013"): old rows stay the same and become Approved; wrong rows are
 refused, also a request without `plan_before`; undo with new rows and upgrade again; Waiting and Rejected milk is never delivered or billed by the app code of
@@ -612,3 +612,19 @@ more milk", additions 5 and 6).
 - README.md: the module "Milk orders and approval" and `milk_plan_requests` in the data model.
 - Tests: `tests/test_milk_finish.py` (6). Changed: `test_milk_order_once.py` (the website's milk card is now a form).
 - Kept as is (a choice): staff still see the green count of waiting orders on Customer orders.
+
+**Step 5, part D (29 Dec 2026).**
+- Commit `b102033` "Milk orders step 5: subscription approval, analytics", pushed to `origin/milk-orders` only;
+  `origin/main` is still `8c075b8`.
+- Migration 0013 ran on the **Neon test branch only** (script in the session's scratch folder, not in the project).
+  Proof before it ran, printing no address: the guard (test host differs from main's and is `ep-fancy-truth`), then
+  the database itself (3 demo users, 63 UITEST users, revision 0012). After: 0013; its 15 subscriptions are Approved.
+  **Main is still at 0012.**
+- UITEST examples on the test branch: milk order #65 (home delivery), farm pickup order #66 (both for 31 Dec 2026),
+  a waiting subscription (id 36, from 1 Jan 2027) and a request for more milk (id 1). Orders carry the note
+  "UITEST example".
+- **Go-live (29 Dec 2026, the user's yes):** the user made the Neon backup `backup-before-0013`
+  (br-hidden-morning-a180c0md, from production). 0013 ran on main once, after proving the target (DATABASE_URL is the
+  production endpoint ep-cold-salad-a1k7hv5a, revision 0012, no UITEST rows): main is at **0013**, every row count is
+  the same. Then `main` was fast-forwarded to `milk-orders` and pushed. Going back: roll back in Vercel and **keep
+  0013** ("Answer to addition 8": the old code runs on it; undoing it deletes waiting requests).

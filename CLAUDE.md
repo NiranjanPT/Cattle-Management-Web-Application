@@ -88,8 +88,8 @@ Add a short entry at the top of "Changes" in PROJECT_LOG.md and update "Current 
 Keep this file under 120 lines.
 
 ## Current state (29 Dec 2026)
-- Live: commit `8c075b8` on `main` (UI fixes part 2). Branch `ui-fixes` is the same commit.
-- Database version: main is at 0012 (checked on 29 Dec 2026). Newest migration file: 0013 (local `cattle_test` only).
+- Live: `main` = `milk-orders` (milk orders and approval, MILK_PLAN.md, all steps), pushed 29 Dec 2026.
+- Database version: main is at 0013 (29 Dec 2026; backup branch `backup-before-0013`). Test branch: 0013.
 - Last full suite: 656 passed on the local database (29 Dec 2026).
-- **MILK_PLAN.md is built** (all steps) on the branch `milk-orders`, not on `main`. Go-live needs the user's word:
-  back up main, run 0013 on main, then merge. Read its "Progress" and "Answer to addition 8" first.
+- **MILK_PLAN.md is done and live.** If the live site must go back, roll back in Vercel and keep 0013 (its
+  "Answer to addition 8"). No next job yet.

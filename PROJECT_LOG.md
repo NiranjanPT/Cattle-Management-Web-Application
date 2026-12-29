@@ -6,6 +6,11 @@ Dates are commit dates. New entries go at the top of "Changes": date, what, why,
 
 # Changes
 
+## 2026-12-29: Milk orders live
+- **What:** migration 0013 on main (after the backup `backup-before-0013`; every row count unchanged), then `main`
+  fast-forwarded to `milk-orders` (steps 1 to 5 of MILK_PLAN.md) and pushed. **Migration:** 0013 on main.
+- **Going back:** roll back in Vercel; keep 0013 (MILK_PLAN.md "Answer to addition 8").
+
 ## 2026-12-29: Milk orders, step 5: subscription approval, analytics (branch `milk-orders`)
 - **What:** a customer's new subscription waits for the admin (saved as stopped before it starts: never delivered or
   billed); the admin's own is approved at once. More milk on a plan is a request (`milk_plan_requests`, `plan_before`);
