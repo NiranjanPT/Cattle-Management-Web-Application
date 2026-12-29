@@ -138,7 +138,9 @@ def test_the_shop_shows_milk_with_litres_and_order_once_and_never_its_stock(fres
     assert "50 in stock" in ghee and "Add to cart" in ghee
     assert "Old milk" not in page  # not available
     site = text(meera.get("/products"))
-    assert re.search(r"Cow milk</h2>.*?>Order</a>", site, re.S) and not re.search(r"Cow milk</h2>[^<]*<[^>]*>[^<]*Out of stock", site)
+    card = re.search(r"Cow milk</h2>.*?</form>", site, re.S)[0]  # litres, Order once and Subscribe (GET: no csrf)
+    assert '<form method="get" action="/shop"' in card and "Order once" in card and 'formaction="/milk/new"' in card
+    assert "Out of stock" not in card and 'name="csrf"' not in card
     meera.get("/lang/mr")
     assert "एकदाच ऑर्डर करा" in text(meera.get("/shop"))
     meera.get("/lang/en")

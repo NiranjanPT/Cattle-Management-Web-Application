@@ -261,6 +261,25 @@ def deliveries_per_month(frequency, weekdays=None):
     return Decimal(PER_MONTH.get(frequency, 0))
 
 
+def is_more(old, qty, frequency, weekdays):
+    """Whether new terms give more milk than the terms `old`: more litres a delivery, or more litres a month. More
+    milk waits for the owner's approval; the same or less is done at once. No old terms: more."""
+    if old is None:
+        return True
+    month = lambda q, f, w: Decimal(q) * deliveries_per_month(f, w)  # noqa: E731
+    return Decimal(qty) > Decimal(old["qty"]) or \
+        month(qty, frequency, weekdays) > month(old["qty"], old["frequency"], old["weekdays"])
+
+
+def plan_text(last_terms, slot, status):
+    """A subscription's plan as one fixed text, litres|frequency|weekdays|slot|status, like 2.0|daily||Morning|Active
+    or 1.5|weekdays|0,3|Evening|Paused (milk_plan_requests.plan_before). `last_terms`: the subscription's LAST terms
+    row (a change planned for later counts as the plan); status: the saved one, never "paused today". Written when
+    the customer asks and again when the owner answers: a different text means the plan was changed since."""
+    days = ",".join(str(w) for w in sorted(last_terms["weekdays"] or [])) if last_terms["frequency"] == "weekdays" else ""
+    return f"{Decimal(last_terms['qty']):.1f}|{last_terms['frequency']}|{days}|{slot}|{status}"
+
+
 # ---------------------------------------------------------------- prices and bills
 
 def price_on(history, d):

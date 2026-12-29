@@ -157,7 +157,9 @@ def _f(v):
 
 # every sale, one row per day, customer and slice: milk by kind of milk, shop orders by product category. A shop
 # order's items are split by category; what the items don't add up to (rounding, an order without items) is put
-# under Other, so the slices always add up to orders.total, the figure the bill uses.
+# under Other, so the slices always add up to orders.total, the figure the bill uses. One-time milk from the shop
+# (an order with milk_slot) counts under its kind of milk, with its litres, and not again under the shop; only once
+# Delivered, like every order. Older orders with milk (no milk_slot) stay under the shop's Milk, as before.
 _SALES = """
 WITH sales AS (
   SELECT d.date AS day, s.customer_id AS uid, 'milk:' || p.id AS slice, p.name AS label, 'milk' AS kind,
@@ -165,11 +167,17 @@ WITH sales AS (
     FROM milk_deliveries d JOIN milk_subscriptions s ON s.id=d.subscription_id JOIN products p ON p.id=s.product_id
    WHERE d.date BETWEEN %(lo)s AND %(hi)s
   UNION ALL
+  SELECT o.expected_delivery, o.user_id, 'milk:' || pr.id, pr.name, 'milk', i.price * i.qty, i.qty, 0
+    FROM orders o JOIN order_items i ON i.order_id=o.id JOIN products pr ON pr.id=i.product_id
+   WHERE o.status='Delivered' AND o.milk_slot IS NOT NULL AND pr.category='Milk'
+     AND o.expected_delivery BETWEEN %(lo)s AND %(hi)s
+  UNION ALL
   SELECT x.day, x.uid, 'shop:' || x.cat, x.cat, 'shop', x.amount, 0, 0 FROM (
     SELECT COALESCE(o.expected_delivery, o.created_at::date) AS day, o.user_id AS uid,
            COALESCE(pr.category, 'Other') AS cat, i.price * i.qty AS amount
       FROM orders o JOIN order_items i ON i.order_id=o.id LEFT JOIN products pr ON pr.id=i.product_id
      WHERE o.status='Delivered' AND COALESCE(o.expected_delivery, o.created_at::date) BETWEEN %(lo)s AND %(hi)s
+       AND NOT (o.milk_slot IS NOT NULL AND pr.category IS NOT DISTINCT FROM 'Milk')
     UNION ALL
     SELECT COALESCE(o.expected_delivery, o.created_at::date), o.user_id, 'Other',
            o.total - COALESCE((SELECT SUM(i.price * i.qty) FROM order_items i WHERE i.order_id=o.id), 0)
@@ -295,7 +303,7 @@ def production(q, p, bks):
 #     app.py's condition on `v`: a later dose of the same vaccine was recorded).
 _SNAPSHOT = """
 WITH running AS (SELECT customer_id, start_date, end_date FROM milk_subscriptions
-                  WHERE end_date IS NULL OR end_date >= start_date),
+                  WHERE approval = 'Approved' AND (end_date IS NULL OR end_date >= start_date)),
      charges AS (SELECT d.date AS day, COALESCE(d.amount, 0) AS amount FROM milk_deliveries d
                  UNION ALL SELECT COALESCE(o.expected_delivery, o.created_at::date), o.total FROM orders o
                   WHERE o.bill_with_milk=1 AND o.status='Delivered')

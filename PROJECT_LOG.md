@@ -6,6 +6,19 @@ Dates are commit dates. New entries go at the top of "Changes": date, what, why,
 
 # Changes
 
+## 2026-12-29: Milk orders, step 5: subscription approval, analytics (branch `milk-orders`)
+- **What:** a customer's new subscription waits for the admin (saved as stopped before it starts: never delivered or
+  billed); the admin's own is approved at once. More milk on a plan is a request (`milk_plan_requests`, `plan_before`);
+  less, pause and stop are at once and withdraw it; a plan changed since can only be rejected. Answers on Milk > Today
+  ("Needs your answer"), one answer only. Analytics counts delivered one-time milk under its milk. Customer orders
+  shows how many wait under a filter. Un-cancelling checks stock. Subscribe in the shop and on the website; login and
+  sign-up keep the chosen milk and litres. Full suite: 656 passed.
+- **Why:** MILK_PLAN.md, the last step.
+- **Files:** `app.py`, `services/milk.py` (`is_more`, `plan_text`), `services/analytics.py`, templates for Milk >
+  Today, My milk, the subscription card and form, orders, shop, website products, login, register; `static/app.js`,
+  `i18n.py`, `README.md`; tests `test_milk_approval.py`, `test_milk_finish.py` (new), `test_milk.py`,
+  `test_forms.py`, `test_milk_order_once.py`. **Migration:** none new (0013).
+
 ## 2026-12-29: Milk orders, step 2c: the admin's answer to orders (branch `milk-orders`, not committed)
 - **What:** Customer orders lists waiting orders first with a count and what each needs. The admin approves (day,
   Morning/Evening, collection time and message for farm pickup; prices unchanged) or rejects with a reason (Cancelled
@@ -195,7 +208,7 @@ Dates are commit dates. New entries go at the top of "Changes": date, what, why,
   code straight after. Reason: the push deploys at once, and the new code needs the new tables.
 - Tests run on local PostgreSQL (about 2 minutes); Neon only for a last check. Reason: Neon dropped connections.
 - Tests read the India date when they use it, not once at load. Reason: a run over midnight failed 6 date tests.
-- `UI_PART2_PLAN.md` stays uncommitted on purpose.
+- `UI_PART2_PLAN.md` was kept out of git until 29 Dec 2026; it is in the branch `milk-orders` since then.
 - The user decided not to change the secrets after `.env` was shared in November 2026. Do not keep asking.
 - The main database holds real data only. Never seed it.
 

@@ -12,7 +12,7 @@
     {{ fx.field('phone', _('Phone'), fx.val('phone'), 'tel', inputmode='tel', autocomplete='tel') }}
     {{ fx.field('email', _('Email'), fx.val('email'), 'email', full=true, autocomplete='email') }}
     {% include "_address_fields.html" %}
-    <div class="full actions"><button>{{ _('Create account') }}</button> <a class="btn ghost" href="{{ url_for('login') }}">{{ _('Back to log in') }}</a></div>
+    <div class="full actions"><button>{{ _('Create account') }}</button> <a class="btn ghost" href="{{ url_for('login', next=request.args.get('next') or none) }}">{{ _('Back to log in') }}</a></div>
   </form>
 </div>
 {% endblock %}

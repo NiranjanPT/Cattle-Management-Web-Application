@@ -154,6 +154,19 @@ document.addEventListener('DOMContentLoaded', () => {
     sync();
   });
 
+  // ---- the shop's milk card: Subscribe carries the litres typed beside it
+  document.querySelectorAll('a[data-subscribe-link]').forEach(a => {
+    const box = a.closest('form'), input = box && box.querySelector('input[name=qty]');
+    if (!input) return;
+    const sync = () => {
+      const u = new URL(a.href, location.href);
+      u.searchParams.set('qty', input.value);
+      a.href = u.pathname + u.search;
+    };
+    input.addEventListener('input', sync);
+    input.addEventListener('change', sync);
+  });
+
   // ---- the cart: each milk's price on the milk day chosen, the subtotals and the total. The hidden price_N sent
   // back is the price shown, so Place order orders at it (the server checks it again)
   document.querySelectorAll('form[data-cart]').forEach(form => {

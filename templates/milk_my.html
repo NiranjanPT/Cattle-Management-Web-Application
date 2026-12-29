@@ -7,6 +7,17 @@
 <div class="row spread page-head"><h1>{{ _('My milk') }}</h1>
   <div class="row no-print"><a class="btn ghost" href="{{ url_for('milk_bill') }}">🧾 {{ _('My bill') }}</a></div></div>
 
+{# new subscriptions the farm has not approved: waiting (withdraw), or rejected with the reason (ask again) #}
+{% if asks %}<section class="card milk-asks" aria-labelledby="asks-title"><h2 id="asks-title">{{ _('Your requests') }}</h2>
+<ul class="plain">{% for a in asks %}<li class="row spread">
+  <span><b>{{ a.milk|dv }}</b> · {{ m.terms(a.terms) }} · {{ _(a.slot) }} · {{ _('from {date}', date=a.start_date|fdate('%a %d %b')) }}
+    <span class="badge {{ 'warn' if a.approval == 'Waiting' else 'bad' }}">{{ _(ASK_WORDS[a.approval]) }}</span>
+    {%- if a.approval == 'Rejected' and a.owner_remark %} {{ a.owner_remark|dv }}{% endif %}
+    {%- if a.approval == 'Waiting' %}<br><span class="small muted">{{ _('No milk is delivered or billed before the farm approves it.') }}</span>{% endif %}</span>
+  {% if a.approval == 'Waiting' %}<form method="post" action="{{ url_for('milk_sub_withdraw', sid=a.id) }}" class="inline" data-confirm="{{ _('Withdraw this request?') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="ghost sm">{{ _('Withdraw') }}</button></form>
+  {% else %}<a class="btn ghost sm" href="{{ url_for('milk_new', product_id=a.product_id) }}">{{ _('Ask again') }}</a>{% endif %}
+</li>{% endfor %}</ul></section>{% endif %}
+
 {% if not sub %}
 {% if offer.products %}
 <section class="card" aria-labelledby="new-sub">
@@ -26,6 +37,9 @@
     {%- if sub.start_date > today %} · <span class="badge warn">{{ _('Starts {date}', date=sub.start_date|fdate('%d %b')) }}</span>
     {%- elif away %} · <span class="badge warn">⏸ {{ _('Paused') }} {{ _('until {date}', date=away[0].to_date|fdate('%d %b')) if away[0].to_date else _('until resumed') }}</span>
     {%- elif sub.end_date %} · <span class="badge bad">{{ _('Last delivery day: {date}.', date=sub.end_date|fdate('%a %d %b %Y')) }}</span>{% endif %}</p>
+  {% set pa = plan_asks.get(sub.id) %}{% if pa %}<p class="milk-line">{{ _('More milk asked: {terms} from {date}', terms=m.terms(pa), date=pa.from_date|fdate('%d %b')) }}
+    <span class="badge {{ 'warn' if pa.status == 'Waiting' else 'bad' }}">{{ _(ASK_WORDS[pa.status]) }}</span>{% if pa.status == 'Rejected' and pa.owner_remark %} {{ pa.owner_remark|dv }}{% endif %}
+    {% if pa.status == 'Waiting' %}<form method="post" action="{{ url_for('milk_plan_withdraw', sid=sub.id) }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="ghost sm">{{ _('Withdraw') }}</button></form>{% endif %}</p>{% endif %}
   <p class="milk-line">{{ _('This month so far: {amount}', amount=so_far|money) }}
     <a class="btn ghost sm" href="{{ url_for('milk_settings', sid=sub.id) }}">⚙ {{ _('Settings') }}</a></p>
 </section>

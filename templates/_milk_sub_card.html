@@ -8,6 +8,8 @@
   <p class="milk-now">{{ m.terms(r.now_terms) }} · {{ _(s.slot) }}</p>
   <p class="small">{{ s.address|dn }}</p>
   {% if s.start_date > today %}<p class="small">{{ _('First delivery day: {date}.', date=s.start_date|fdate('%a %d %b %Y')) }}</p>{% endif %}
+  {% if r.plan_ask %}{% set pa = r.plan_ask %}<p class="small">{{ _('More milk asked: {terms} from {date}', terms=m.terms(pa), date=pa.from_date|fdate('%d %b')) }}
+    <span class="badge {{ 'warn' if pa.status == 'Waiting' else 'bad' }}">{{ _(ASK_WORDS[pa.status]) }}</span>{% if pa.status == 'Rejected' and pa.owner_remark %} {{ pa.owner_remark|dv }}{% endif %}</p>{% endif %}
   {% for t in r.coming %}<p class="small"><span class="badge">{{ _('From {date}', date=t.effective_from|fdate('%d %b')) }}</span> {{ m.terms(t) }}</p>{% endfor %}
   {% if s.end_date and s.end_date >= today %}<p class="small"><span class="badge bad">{{ _('Last delivery day: {date}.', date=s.end_date|fdate('%a %d %b %Y')) }}</span></p>{% endif %}
   {% for p in r.away %}<div class="row milk-pause"><span class="badge warn">{{ _('Paused') }}</span>
@@ -24,6 +26,7 @@
     {% set from_min = [earliest, s.start_date]|max %}
     {{ fx.field('from_date', _('From'), from_min, 'date', true, min=from_min) }}
     <div class="full actions"><button>{{ _('Save change') }}</button> <span class="small muted">{{ _('Days before stay as they were.') }}</span></div>
+    {% if not admin %}<p class="full small muted">{{ _('Less milk is changed at once. More milk is a request: the farm approves it first, and until then your plan stays as it is.') }}</p>{% endif %}
   </form></details>
 <details><summary>{{ _('Delivery time and address') }}</summary>
   <form method="post" action="{{ url_for('milk_details', sid=s.id, back=back_to) }}" class="stack two" data-once data-remember="milk-details:{{ s.id }}">

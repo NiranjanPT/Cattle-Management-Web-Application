@@ -170,7 +170,10 @@ def subscription(farm):
     b.post("/milk/new", {"product_id": farm["milk"], "qty": "1", "frequency": "daily", "slot": "Morning",
                          "start_date": str(farm_today() + timedelta(days=3)), "address": "Farm road"})
     with a.app.app_context():
-        return a.q("SELECT id FROM milk_subscriptions WHERE customer_id = %s", (farm["customer"],), one=True)["id"]
+        sid = a.q("SELECT id FROM milk_subscriptions WHERE customer_id = %s", (farm["customer"],), one=True)["id"]
+    login(a, "admin", "admin123").post(f"/admin/milk/subscriptions/{sid}/answer",  # a request: the admin approves it
+                                       {"action": "approve", "start_date": str(farm_today() + timedelta(days=3))})
+    return sid
 
 
 # ------------------------------------------------------------------ required fields

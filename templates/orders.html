@@ -11,6 +11,8 @@
 {% else %}
 {% include "_delivery_note.html" %}
 {% endif %}
+{% if manage and all_waiting > waiting|length %}<p class="card waiting-hidden">{{ plural(all_waiting, '{n} order waits for approval in all.', '{n} orders wait for approval in all.') }}
+  {% if waiting %}{{ _('{n} shown here.', n=waiting|length) }}{% endif %} <a href="{{ url_for('manage_orders') }}">{{ _('Show all orders') }}</a></p>{% endif %}
 {% if manage and waiting %}
 {# orders waiting for approval come first, oldest first: what, when, how; the admin answers each here #}
 <section class="card waiting-orders" aria-labelledby="waiting-title">

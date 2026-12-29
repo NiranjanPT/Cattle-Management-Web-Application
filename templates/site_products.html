@@ -14,7 +14,18 @@
       {% if p.description %}<p class="small muted">{{ p.description|dv }}</p>{% endif %}
       {% if p.price is none %}<span class="badge">{{ _('Price not set yet') }}</span>
       {% else %}<div class="price">{{ p.price|money }} <span class="small muted">/ {{ p.unit|dv }}</span></div>{% endif %}
-      {% if p.price is none %}{% elif p.category == 'Milk' or p.stock > 0 %}<a class="btn" href="{{ url_for('shop') if user else url_for('login', next=url_for('shop')) }}" aria-label="{{ _('Order') }}: {{ p.name|dv }}">{{ _('Order') }}</a>
+      {% if p.price is none %}{% elif p.category == 'Milk' %}
+      {# milk: the litres, then Order once (the shop) or Subscribe (the subscribe form); a visitor logs in or signs up
+         first and comes back to the same milk with the litres. A GET form: no csrf in it #}
+      <form method="get" action="{{ url_for('shop') }}" class="milk-once">
+        <input type="hidden" name="product_id" value="{{ p.id }}">
+        <div class="stepper" data-stepper><button type="button" class="ghost" data-step="-1" aria-label="{{ _('Half a litre less') }}">−</button>
+          <input type="number" name="qty" value="1" min="0.5" max="50" step="0.5" inputmode="decimal" aria-label="{{ _('Litres of {product}', product=p.name|dv) }}">
+          <button type="button" class="ghost" data-step="1" aria-label="{{ _('Half a litre more') }}">+</button></div>
+        <button>{{ _('Order once') }}</button>
+        {% if not user or user.role == 'customer' %}<button class="ghost" formaction="{{ url_for('milk_new') }}">{{ _('Subscribe') }}</button>{% endif %}
+      </form>
+      {% elif p.stock > 0 %}<a class="btn" href="{{ url_for('shop') if user else url_for('login', next=url_for('shop')) }}" aria-label="{{ _('Order') }}: {{ p.name|dv }}">{{ _('Order') }}</a>
       {% else %}<span class="badge bad">{{ _('Out of stock') }}</span>{% endif %}
     </div>
   {% endfor %}

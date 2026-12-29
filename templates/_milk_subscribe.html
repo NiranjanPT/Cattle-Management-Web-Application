@@ -34,5 +34,6 @@
   {{ fx.field('address', _('Delivery address'), typed.get('address', [user.address, ' - '.join([user.city or '', user.pincode or '']|select)]|select|join('
 ')), 'textarea', true, full=true) }}
   <p class="full milk-estimate" data-estimate aria-live="polite">{% if ns.first %}{{ _('{qty} L × {price} = {amount} per day, about {month} per month', qty='1', price=ns.first.price|money, amount=ns.first.price|money, month=(ns.first.price * 30)|money) }}{% else %}{{ _('Prices are not set yet. Please ask the farm.') }}{% endif %}</p>
+  {% if user.role == 'customer' %}<p class="full small muted">{{ _('The farm approves a new subscription first. No milk is delivered or billed before that.') }}</p>{% endif %}
   <div class="full actions"><button {{ 'disabled' if not ns.first }}>{{ _('Start subscription') }}</button>{% if request.endpoint == 'milk_new' %} <a class="btn ghost" href="{{ url_for('milk_my') }}">{{ _('Cancel') }}</a>{% endif %}</div>
 </form>

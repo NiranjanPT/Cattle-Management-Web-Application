@@ -11,7 +11,7 @@
     {{ fx.field('password', _('Password'), type='password', required=true, full=true, autofocus=username) }}
     <div class="full actions"><button>{{ _('Log in') }}</button></div>
   </form>
-  <p class="small">{{ _('New customer?') }} <a href="{{ url_for('register') }}">{{ _('Create an account') }}</a> {{ _('to order dairy products.') }}</p>
+  <p class="small">{{ _('New customer?') }} <a href="{{ url_for('register', next=request.args.get('next') or none) }}">{{ _('Create an account') }}</a> {{ _('to order dairy products.') }}</p>
   <p class="small"><a href="{{ url_for('index') }}">← {{ _('Back to the website') }}</a></p>
 </div>
 {% endblock %}

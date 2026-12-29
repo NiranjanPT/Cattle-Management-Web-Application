@@ -4,7 +4,7 @@ Written on 28 Dec 2026. Changed on 29 Dec 2026 with the user's four decisions (m
 
 **State:** step 1 is done on the local branch `milk-orders`, not committed: migration 0013 is approved, and is in
 `schema.sql` and `tests/test_scripts.py`. It has run on the local `cattle_test` database only, never on Neon.
-Steps 2a, 2b and 2c (the admin's answer to orders) are built; 2c is not committed. See "Progress".
+Every step of the plan is built (steps 1 to 5). See "Progress".
 
 - **A.** The user's request, word for word
 - **B.** The approved plan, changed only where a **[29 Dec]** decision replaces it
@@ -444,7 +444,10 @@ At commit `8c075b8`, branch `ui-fixes`. Search by name if the numbers have moved
 | 2a. Milk form and one milk price | done 29 Dec 2026, not committed. Full suite 580 passed (local `cattle_test`) |
 | 2b. Order once, and staff limits on all products and orders | done 29 Dec 2026, not committed. Full suite 600 passed (local `cattle_test`) |
 | 2c. The admin's answer to orders, and one-time milk on Milk > Today | done 29 Dec 2026, not committed. Full suite 623 passed (local `cattle_test`) |
-| 2d. Subscription approval and "more milk" approval, Analytics for one-time milk, the rest of B | not started |
+| 5A. Subscription approval and "more milk" approval | done 29 Dec 2026 |
+| 5B. Analytics for one-time milk, waiting count under filters, un-cancel stock check, the rest of B | done 29 Dec 2026 |
+| 5C. Full suite on local `cattle_test` | 656 passed, 29 Dec 2026 |
+| 5D. Commit, 0013 on the Neon test branch, test app with UITEST examples | not started |
 | 3. Neon test branch, then main, then push | not started; each needs the user's yes |
 
 Tests of step 1, in `tests/test_scripts.py` (search "0013"): old rows stay the same and become Approved; wrong rows are
@@ -565,3 +568,47 @@ staff.
 
 **Next step:** 2d only when the user asks: subscription approval (B "Approval", "New subscriptions and plan changes to
 more milk", additions 5 and 6).
+
+**Step 5, part A (29 Dec 2026): approval of subscriptions and of more milk.**
+- `create_subscription(..., *, approval)`: no default. A customer's (`milk_new`) is `Waiting`: saved `Stopped`, ending
+  yesterday (before its first day), so no version of the app delivers or bills it. The admin's (`milk_sub_new`) is
+  `Approved`. One waiting request per customer and milk (a clear message, before the unique index). The subscribe
+  form offers only milk not asked for.
+- Kept out everywhere: `_subs` reads only `approval='Approved'` (so do `_sub_or_404`, the delivery list, settling and
+  the customer's own changes); also `is_milk_subscriber`, `_TO_SETTLE`, `_bill_summary` and the Analytics snapshot.
+- `milk_sub_answer` (admin): Approve from a first day (suggested: the asked day, or tomorrow once passed; never in the
+  past): Active, no end, `settled_through` cleared, the terms row moved to the first day. Refused while a subscription
+  for the same milk runs (asked in an older version). Reject: a reason (200 at most); the customer can ask again.
+  Withdrawn (deleted) by the customer while waiting (`milk_sub_withdraw`).
+- More milk (`milk_change`, a customer): `msub.is_more` (more litres a delivery, or a month) makes a
+  `milk_plan_requests` row with `plan_before` (`msub.plan_text`, from the LAST terms row and the saved slot and
+  status); the plan stays. Less or the same: at once. A new request, less milk, pause, stop and any change by the admin
+  withdraw (delete) the waiting one (`_withdraw_plan_request`); the customer can withdraw it (`milk_plan_withdraw`).
+- `milk_plan_answer` (admin): locks the subscription, then the request. Refused when the request is no longer waiting,
+  or `_plan_ask_problem`: stopped, `plan_before` differs, or a pause created after the request; then only Reject.
+  Approve from a day (suggested as above, never in the past, not after the plan's end), with the shared `_save_terms`.
+- Milk > Today, "Needs your answer": new subscriptions (asked terms, slot, first day) and more milk (now and asked),
+  with the reason a request can only be rejected; counted in the box and in the menu's red count (`milk_waiting`).
+- My milk: "Your requests" (Waiting with Withdraw; Rejected with the reason and Ask again, for 30 days or until asked
+  again), and "More milk asked" on the plan (also in its settings). Read in the page's first query (`_my_milk`), so the
+  page keeps its query count.
+- Tests: `tests/test_milk_approval.py` (27, English and Marathi), including two admins at once. Changed old tests (the
+  rule changed: a customer's subscription and more milk wait): `test_milk.py` (Bala's and Meera's subscriptions are
+  approved by the admin; Kiran's 1 -> 1.5 L is a request the admin approves), `test_forms.py` `subscription()`.
+
+**Step 5, part B (29 Dec 2026): the remaining parts.**
+- Analytics (`services/analytics.py` `_SALES`): delivered one-time milk (an order with `milk_slot`) counts under its
+  milk (`milk:<id>`, with its litres in Milk sold), not under the shop; older orders with milk stay under the shop's
+  Milk. Waiting, approved and cancelled orders count nothing, as before.
+- Customer orders: a filter (area, search or another status) that hides waiting orders shows "N orders wait for
+  approval in all" with "Show all orders".
+- Un-cancelling an order (also a rejected one): its products are locked, then compared with the stock; not enough of
+  one: nothing changes and the message names it. Taken once (the order row is locked).
+- From B "Customer": the shop's milk card has **Subscribe** for customers (the subscribe form with the milk and the
+  litres; app.js keeps the link's litres). The website's milk card has the litres, **Order once** and **Subscribe**
+  (a GET form, no csrf). `login_required` keeps the whole address (`next` with what follows "?"); the login page's
+  sign-up link and register keep `next`, so a visitor comes back to the same milk with the litres. The shop shows that
+  milk with the litres filled in; the subscribe form takes `?product_id=` and `?qty=`.
+- README.md: the module "Milk orders and approval" and `milk_plan_requests` in the data model.
+- Tests: `tests/test_milk_finish.py` (6). Changed: `test_milk_order_once.py` (the website's milk card is now a form).
+- Kept as is (a choice): staff still see the green count of waiting orders on Customer orders.

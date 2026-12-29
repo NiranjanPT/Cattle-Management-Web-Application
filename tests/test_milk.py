@@ -210,6 +210,10 @@ def test_customer_sets_up_their_own_subscription(fresh_db, farm, clock):
     assert one(a, "SELECT COUNT(*) n FROM milk_subscriptions WHERE customer_id=%s", (farm["bala"],))["n"] == 0
     r = bala.post("/milk/new", {**form, "start_date": "2026-12-11"})
     assert r.status_code == 302
+    # a customer's subscription waits for the owner: nothing planned until it is approved (MILK_PLAN.md step 5)
+    sid = one(a, "SELECT id, approval FROM milk_subscriptions WHERE customer_id=%s", (farm["bala"],))
+    assert sid["approval"] == "Waiting" and "Bala Joshi" not in text(admin.get("/farm/milk?date=2026-12-11")).split("list-title")[1]
+    admin.post(f"/admin/milk/subscriptions/{sid['id']}/answer", {"action": "approve", "start_date": "2026-12-11"})
     # the owner takes the price away again: Bala's milk then has no price (see the "no price" bill test below)
     pid = one(a, "SELECT id FROM milk_prices WHERE product_id=%s", (farm["buffalo"],))["id"]
     admin.post(f"/admin/milk/prices/{pid}/delete")
@@ -446,6 +450,11 @@ def test_change_pause_and_stop(fresh_db, farm, clock):
     assert plan(21)["qty"] == 2
     kiran.post(f"/milk/{sid}/change", {"qty": "1", "frequency": "every_2", "from_date": "2026-12-23"})
     kiran.post(f"/milk/{sid}/change", {"qty": "1.5", "frequency": "every_2", "from_date": "2026-12-25"})  # litres only
+    # more milk is a request (MILK_PLAN.md step 5): the plan stays until the owner approves it
+    req = one(a, "SELECT * FROM milk_plan_requests WHERE subscription_id=%s AND status='Waiting'", (sid,))
+    assert req["qty"] == D("1.5") and plan(25)["qty"] == 1
+    login(a, "admin", "admin123").post(f"/admin/milk/plan-requests/{req['id']}/answer",
+                                       {"action": "approve", "from_date": "2026-12-25"})
     terms = rows(a, "SELECT effective_from, qty, frequency, anchor FROM milk_subscription_terms WHERE subscription_id=%s"
                  " ORDER BY effective_from", (sid,))
     assert [(t["effective_from"].day, t["qty"], t["frequency"], t["anchor"].day) for t in terms] == [
@@ -520,7 +529,9 @@ def test_meera_subscribes_and_sees_her_calendar(fresh_db, farm, clock):
     r = m.post("/milk/new", {"product_id": farm["cow"], "qty": "2", "frequency": "daily", "slot": "Morning",
                              "start_date": "2027-01-04", "address": "Rajwada, Sangli"})
     sid = meera_sid(a, farm)
-    assert r.headers["Location"].endswith(f"/milk?sub={sid}")
+    assert r.headers["Location"].endswith("/milk")  # a request: the owner approves it first (MILK_PLAN.md step 5)
+    login(a, "admin", "admin123").post(f"/admin/milk/subscriptions/{sid}/answer",
+                                       {"action": "approve", "start_date": "2027-01-04"})
     page = text(m.get("/milk"))
     assert "A2 cow milk</b> · 2 L · Daily · ₹100.00/L" in page and "This month so far: ₹0.00" in page
     assert f'href="/milk/{sid}/settings"' in page and "Tomorrow&#39;s milk" not in page

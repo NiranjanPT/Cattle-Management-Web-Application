@@ -1127,7 +1127,7 @@ MR = {
     "Short description": "थोडक्यात माहिती",
     "Available": "उपलब्ध",
     "Not available: hidden from the shop and from new subscriptions. Running subscriptions continue.":
-        "उपलब्ध नसल्यास: दुकानात आणि नवीन सबस्क्रिप्शनसाठी दिसत नाही. चालू सबस्क्रिप्शन सुरू राहतात.",
+        "उपलब्ध नसल्यास: दुकानात आणि नवीन सदस्यतेसाठी दिसत नाही. चालू सदस्यता सुरू राहतात.",
     "Applies from today.": "आजपासून लागू.",
     "Applies from today. Days before today keep their price.":
         "आजपासून लागू. आजच्या आधीच्या दिवसांचा दर तोच राहतो.",
@@ -1209,6 +1209,49 @@ MR = {
     "Order #{id} approved: milk on {date}, {slot}.": "ऑर्डर #{id} मंजूर: दूध {date}, {slot}.",
     "Collection from the farm: {start} to {end}.": "फार्मवरून घेण्याची वेळ: {start} ते {end}.",
     "Order #{id} delivered.": "ऑर्डर #{id} दिली.",
+    # approval of milk subscriptions and of requests for more milk
+    "A request for {milk} is already waiting for the farm's answer.": "{milk} ची विनंती आधीच फार्मच्या उत्तराची वाट पाहत आहे.",
+    "Ask again": "पुन्हा विचारा",
+    "Asked for {qty} L, {how}, from {date}. The farm will approve or reject it; until then your plan stays as it is.":
+        "{date} पासून {qty} लिटर, {how} मागितले. फार्म ते मंजूर किंवा नामंजूर करेल; तोपर्यंत तुमची योजना आहे तशीच राहते.",
+    "Asks for {terms}, {slot}, from {date}": "{date} पासून {terms}, {slot} मागते",
+    "It replaces your earlier request for more milk.": "हे तुमच्या आधीच्या जादा दुधाच्या विनंतीची जागा घेते.",
+    "Less milk is changed at once. More milk is a request: the farm approves it first, and until then your plan stays as it is.":
+        "कमी दूध लगेच बदलते. जादा दूध ही विनंती आहे: फार्म आधी ती मंजूर करते, तोपर्यंत तुमची योजना आहे तशीच राहते.",
+    "More milk": "जादा दूध",
+    "More milk approved: {qty} L, {how}, from {date}.": "जादा दूध मंजूर: {date} पासून {qty} लिटर, {how}.",
+    "More milk asked: {terms} from {date}": "जादा दूध मागितले: {date} पासून {terms}",
+    "No milk is delivered or billed before the farm approves it.": "फार्मने मंजूर करेपर्यंत दूध दिले जात नाही आणि बिलही होत नाही.",
+    "Now {old}; asks for {new} from {date}": "आता {old}; {date} पासून {new} मागते",
+    "The farm approves a new subscription first. No milk is delivered or billed before that.":
+        "नवीन सदस्यता फार्म आधी मंजूर करते. त्याआधी दूध दिले जात नाही आणि बिलही होत नाही.",
+    "The first day cannot be in the past.": "पहिला दिवस मागील तारखेचा असू शकत नाही.",
+    "The plan has stopped: the request can only be rejected.": "योजना थांबली आहे: विनंती फक्त नामंजूर करता येते.",
+    "The plan was changed after the request: it can only be rejected.": "विनंतीनंतर योजना बदलली: ती फक्त नामंजूर करता येते.",
+    "The plan was paused after the request: it can only be rejected.": "विनंतीनंतर योजना थांबवली गेली: ती फक्त नामंजूर करता येते.",
+    "The request for more milk was rejected.": "जादा दुधाची विनंती नामंजूर केली.",
+    "This request was already answered.": "या विनंतीला आधीच उत्तर दिले आहे.",
+    "This request was already answered: {answer}. Nothing was changed.": "या विनंतीला आधीच उत्तर दिले आहे: {answer}. काहीही बदलले नाही.",
+    "This request was withdrawn by the customer.": "ग्राहकाने ही विनंती मागे घेतली.",
+    "Withdraw this request?": "ही विनंती मागे घ्यायची?",
+    "Write the reason for rejecting the request.": "विनंती नामंजूर करण्याचे कारण लिहा.",
+    "Your request for more milk was withdrawn.": "तुमची जादा दुधाची विनंती मागे घेतली.",
+    "Your request for {milk} from {date} is waiting for the farm's approval. No milk is delivered or billed before that.":
+        "{date} पासून {milk} साठी तुमची विनंती फार्मच्या मंजुरीची वाट पाहत आहे. त्याआधी दूध दिले जात नाही आणि बिलही होत नाही.",
+    "Your request was withdrawn.": "तुमची विनंती मागे घेतली.",
+    "Your requests": "तुमच्या विनंत्या",
+    "from {date}": "{date} पासून",
+    "{name} already has a running subscription for this milk: reject this request.":
+        "{name} यांचे या दुधाची सदस्यता आधीच चालू आहे: ही विनंती नामंजूर करा.",
+    "{name}: the subscription is approved. The milk starts on {date}.": "{name}: सदस्यता मंजूर. दूध {date} पासून सुरू.",
+    "Not enough stock to restore order #{id}: {products}. Nothing was changed.":
+        "ऑर्डर #{id} पुन्हा सुरू करण्यासाठी पुरेसा साठा नाही: {products}. काहीही बदलले नाही.",
+    "Show all orders": "सर्व ऑर्डर दाखवा",
+    "Subscribe": "सदस्यता घ्या",
+    "{n} shown here.": "इथे {n} दाखवल्या.",
+    "{n} order waits for approval in all.": "एकूण {n} ऑर्डर मंजुरीच्या प्रतीक्षेत आहे.",
+    "{n} orders wait for approval in all.": "एकूण {n} ऑर्डर मंजुरीच्या प्रतीक्षेत आहेत.",
+    "{name}: the subscription request was rejected.": "{name}: सदस्यतेची विनंती नामंजूर केली.",
     "Price history": "दरांचा इतिहास",
     "Per litre": "प्रति लिटर",
     "Set by": "ठरवणारे",

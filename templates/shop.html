@@ -9,7 +9,7 @@
 </div>
 <div class="products">
 {% for p in products %}
-  <div class="card product">
+  <div class="card product{{ ' chosen' if p.id == chosen }}" id="product-{{ p.id }}">
     <span class="badge">{{ _(p.category) }}</span>
     <h2 style="margin:4px 0 0">{{ p.name|dv }}</h2>
     <p class="small muted" style="margin:0">{{ p.description|dv }}</p>
@@ -19,9 +19,11 @@
     <form method="post" action="{{ url_for('cart_add', pid=p.id) }}" class="milk-once" data-remember="add:{{ p.id }}">
       <input type="hidden" name="csrf" value="{{ csrf_token }}">
       <div class="stepper" data-stepper><button type="button" class="ghost" data-step="-1" aria-label="{{ _('Half a litre less') }}">−</button>
-        <input type="number" name="qty" value="1" min="0.5" max="50" step="0.5" inputmode="decimal" aria-label="{{ _('Litres of {product}', product=p.name|dv) }}">
+        <input type="number" name="qty" value="{{ chosen_qty if p.id == chosen else '1' }}" min="0.5" max="50" step="0.5" inputmode="decimal" aria-label="{{ _('Litres of {product}', product=p.name|dv) }}"{{ ' autofocus' if p.id == chosen }}>
         <button type="button" class="ghost" data-step="1" aria-label="{{ _('Half a litre more') }}">+</button></div>
-      <button>{{ _('Order once') }}</button></form>
+      <button>{{ _('Order once') }}</button>
+      {# Subscribe: the subscribe form with this milk and these litres (app.js keeps the link's litres up to date) #}
+      {% if user.role == 'customer' %}<a class="btn ghost" data-subscribe-link href="{{ url_for('milk_new', product_id=p.id, qty=chosen_qty if p.id == chosen else '1') }}">{{ _('Subscribe') }}</a>{% endif %}</form>
     {% elif p.stock > 0 %}<span class="small muted">{{ _('{n} in stock', n=p.stock|num) }}</span>
     <form method="post" action="{{ url_for('cart_add', pid=p.id) }}" data-remember="add:{{ p.id }}">
       <input type="hidden" name="csrf" value="{{ csrf_token }}">

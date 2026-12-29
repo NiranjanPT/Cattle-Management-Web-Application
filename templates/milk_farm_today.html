@@ -10,11 +10,38 @@
 
 {% import "_milk_top.html" as mt %}<p class="card milk-top no-print" data-html="milk-top">{{ mt.top_line(top) }}</p>
 
-{% set n_wait = requests|length + complaints|length %}
+{% set sub_asks, plan_asks = asks %}
+{% set n_wait = requests|length + complaints|length + sub_asks|length + plan_asks|length %}
 {% if n_wait %}
 <section class="card answer-box no-print" aria-labelledby="answer-title" data-answer-box>
   <h2 id="answer-title">{{ _('Needs your answer') }} <span class="badge bad" data-answer-count>{{ n_wait }}</span></h2>
   <ul class="answer-list">
+    {# a customer's new subscription: nothing is delivered or billed before it is approved, from a first day #}
+    {% for s in sub_asks %}<li data-row id="ask-sub-{{ s.id }}">
+      <div class="answer-what"><span aria-hidden="true">🆕</span> <b>{{ _('New subscription') }}</b> · {{ s.full_name|dn }} · {{ s.milk|dv }}
+        <br>{{ _('Asks for {terms}, {slot}, from {date}', terms=m.terms(s.terms), slot=_(s.slot), date=s.start_date|fdate('%a %d %b')) }}{% if s.phone %} · <span class="small muted">{{ s.phone }}</span>{% endif %}
+        <br><span class="small muted">{{ s.address|dn }}</span></div>
+      <form method="post" action="{{ url_for('milk_sub_answer', sid=s.id) }}" class="answer-form" data-once>
+        <input type="hidden" name="csrf" value="{{ csrf_token }}">
+        <label>{{ _('First delivery day') }} <input type="date" name="start_date" value="{{ s.suggest.isoformat() }}" min="{{ today.isoformat() }}"></label>
+        <button class="sm" name="action" value="approve">✓ {{ _('Approve') }}</button>
+        <label class="sr-only" for="sr-{{ s.id }}">{{ _('Reason for rejecting') }}</label>
+        <input type="text" id="sr-{{ s.id }}" name="reason" maxlength="200" placeholder="{{ _('Reason for rejecting') }}">
+        <button class="danger sm" name="action" value="reject">✕ {{ _('Reject') }}</button>
+      </form></li>{% endfor %}
+    {# more milk on a running plan: the old plan goes on until the answer; a plan changed since can only be rejected #}
+    {% for r in plan_asks %}<li data-row id="ask-plan-{{ r.id }}">
+      <div class="answer-what"><span aria-hidden="true">➕</span> <b>{{ _('More milk') }}</b> · {{ r.full_name|dn }} · {{ r.milk|dv }}
+        <br>{{ _('Now {old}; asks for {new} from {date}', old=m.terms(r.now), new=m.terms(r), date=r.from_date|fdate('%a %d %b')) }}{% if r.phone %} · <span class="small muted">{{ r.phone }}</span>{% endif %}
+        {% if r.problem %}<br><span class="badge bad">{{ r.problem }}</span>{% endif %}</div>
+      <form method="post" action="{{ url_for('milk_plan_answer', rid=r.id) }}" class="answer-form" data-once>
+        <input type="hidden" name="csrf" value="{{ csrf_token }}">
+        {% if not r.problem %}<label>{{ _('From') }} <input type="date" name="from_date" value="{{ r.suggest.isoformat() }}" min="{{ today.isoformat() }}"></label>
+        <button class="sm" name="action" value="approve">✓ {{ _('Approve') }}</button>{% endif %}
+        <label class="sr-only" for="pr-{{ r.id }}">{{ _('Reason for rejecting') }}</label>
+        <input type="text" id="pr-{{ r.id }}" name="reason" maxlength="200" placeholder="{{ _('Reason for rejecting') }}">
+        <button class="danger sm" name="action" value="reject">✕ {{ _('Reject') }}</button>
+      </form></li>{% endfor %}
     {% for r in requests %}<li data-row>
       <div class="answer-what"><span aria-hidden="true">⏳</span> <b>{{ r.date|fdate('%a %d %b') }}</b> · {{ r.p.sub.full_name|dn }} · {{ r.p.sub.milk|dv }}
         <br>{{ _('Wants {qty} L', qty=r.qty|num) }} <span class="muted">({{ _('regular {qty} L', qty=r.p.regular|num) }})</span> · {{ _(MILK.KINDS[r.kind]) }}{% if r.p.sub.phone %} · <span class="small muted">{{ r.p.sub.phone }}</span>{% endif %}</div>
