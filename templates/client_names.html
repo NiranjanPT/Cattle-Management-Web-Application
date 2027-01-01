@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% import "_left_names.html" as ln with context %}{% block title %}{{ _('Left out') }}{% endblock %}
+{% block content %}
+{# The fill button's page: the same choices, "Add as new cow" chosen for every name not in the app. Nothing is
+   saved until Save the choices. #}
+<div class="row spread page-head"><h1>{{ _('Left out') }}</h1></div>
+<div class="card">
+  <p class="small">{{ _('"Add as new cow" is chosen for every name not in the app. Check the choices, then click Save the choices. Nothing has been saved yet.') }}</p>
+  {{ ln.left_names(choices, animals) }}
+  <div class="actions"><a class="btn ghost" href="{{ url_for('import_page') }}">{{ _('Cancel') }}</a></div>
+</div>
+{% endblock %}

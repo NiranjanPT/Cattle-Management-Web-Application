@@ -1,0 +1,18 @@
+{% extends "site.html" %}
+{# One nakshatra's Active animals, opened from the home page's ring or Know your nakshatra (/nakshatra/<key>; old
+   links end in #animals). The list: templates/_nak_animals.html. #}
+{% block title %}{{ nak_name }} · {{ _('Nakshatra cattle') }}{% endblock %}
+{% block site_content %}
+<section class="block nak-one" aria-labelledby="nak-title"><div class="wrap">
+  <h1 id="nak-title" class="page-title">{{ nak_name }}</h1>
+  <section id="animals" tabindex="-1" aria-labelledby="nak-title">
+  {% include "_nak_animals.html" %}
+  {% if animals %}
+    <p><a href="{{ url_for('website') }}">{{ _('Back to home') }}</a></p>
+  {% else %}
+    <p class="row"><a class="btn" href="{{ url_for('website') }}">{{ _('Back to home') }}</a>
+      <a class="btn ghost" href="{{ url_for('site_products') }}">{{ _('See our products') }}</a></p>
+  {% endif %}
+  </section>
+</div></section>
+{% endblock %}

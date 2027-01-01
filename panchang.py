@@ -124,15 +124,25 @@ def new_moons(start, end):
 @lru_cache(maxsize=4096)
 def sunrise(d):
     """Sunrise (aware IST datetime) at the farm on civil date d: upper limb, standard refraction."""
+    rise = sunrise_at(d, LAT, LON, IST, ELEVATION)
+    return rise or datetime(d.year, d.month, d.day, 6, 0, tzinfo=IST)  # None: not possible in India; polar fallback
+
+
+def sunrise_at(d, lat, lon, tz, elevation=0):
+    """Sunrise at a place (latitude and longitude in degrees, or ephem's "16.85" strings) on the civil date d of
+    the time zone tz, as an aware datetime in tz: upper limb, standard refraction. None where the sun doesn't rise
+    that day (near the poles)."""
     obs = ephem.Observer()
-    obs.lat, obs.lon, obs.elevation = LAT, LON, ELEVATION
+    obs.lat, obs.lon, obs.elevation = str(lat), str(lon), elevation
     obs.pressure = 0          # refraction is in the horizon value instead
     obs.horizon = "-0:34"
-    obs.date = _ephem_date(datetime(d.year, d.month, d.day, tzinfo=IST))
+    start = datetime(d.year, d.month, d.day, tzinfo=tz)
+    obs.date = _ephem_date(start)
     try:
-        return _from_ephem(obs.next_rising(ephem.Sun(), use_center=False)).astimezone(IST)
-    except (ephem.AlwaysUpError, ephem.NeverUpError):  # not possible in India; polar fallback
-        return datetime(d.year, d.month, d.day, 6, 0, tzinfo=IST)
+        rise = _from_ephem(obs.next_rising(ephem.Sun(), use_center=False)).astimezone(tz)
+    except (ephem.AlwaysUpError, ephem.NeverUpError):
+        return None
+    return rise if rise.date() == d else None
 
 
 @lru_cache(maxsize=16)

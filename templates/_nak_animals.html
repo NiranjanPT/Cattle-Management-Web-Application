@@ -1,0 +1,16 @@
+{# A nakshatra's Active animals on the website (/nakshatra/<key> and the Know your nakshatra result): the counts and
+   the list, or the kind message. animals, counts: from app._nak_animals(), which selects only what a visitor may see
+   (name or tag, photo, breed, sex). The page adds its own links after it. #}
+{% if animals %}
+  <p class="muted">{{ counts }}</p>
+  <ul class="nak-animals">
+    {% for a in animals %}<li>
+      {% if a.photo %}<img src="{{ url_for('static', filename='uploads/' + a.photo) }}" alt="" width="64" height="64" loading="lazy">
+      {% else %}<span class="nak-thumb" aria-hidden="true">{{ '🐃' if a.species == 'Buffalo' else '🐂' if a.sex == 'Male' else '🐄' }}</span>{% endif %}
+      <span><b>{{ a.name|dn if a.name else a.tag_no }}</b>
+        <span class="muted">{{ (a.breed|dv ~ ' · ') if a.breed }}{{ _('Buffalo') if a.species == 'Buffalo' else _('Bull') if a.sex == 'Male' else _('Cow') }}</span></span>
+    </li>{% endfor %}
+  </ul>
+{% else %}
+  <p>{{ _('No animals in this nakshatra yet.') }}</p>
+{% endif %}

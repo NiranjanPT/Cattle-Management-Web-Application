@@ -1,33 +1,59 @@
 {% extends "site.html" %}
-{# The website's Nakshatra cattle page: the wheel, and beside it the active animals of the nakshatra chosen on it
-   (/nakshatra/<key>). Only name, photo, breed and sex are shown: app.site_nakshatra() selects nothing else. #}
-{% block title %}{{ _('Nakshatra cattle') }}{% endblock %}
+{% import "_fields.html" as fx with context %}
+{# Know your nakshatra (/nakshatra): a visitor's birth nakshatra from birth date, time (or none) and place, with the
+   farm's Active cattle of it; below, all 27 nakshatras to choose from. A POST answered on the same page: the birth
+   details are never saved, logged or in the address, and never go through |dv or |dn (those may send text to the
+   translation service). Works without JavaScript: the place list is a <datalist>, "Place not in the list" a <details>. #}
+{% block title %}{{ _('Know your nakshatra') }}{% endblock %}
 {% block site_content %}
-<section class="block nak-page" aria-labelledby="nak-title"><div class="wrap">
-  <h1 id="nak-title" class="page-title">{{ _('Nakshatra cattle') }}</h1>
-  <p class="lead">{{ _('Our speciality: every cow and bull at VrushaA2 is registered under the nakshatra it was born in, following the Hindu calendar.') }}</p>
-  <div class="nak-layout">
-    {% set wheel_label = _('Nakshatra wheel: our active cattle in each of the 27 nakshatras') %}
-    {% include "_nakshatra_wheel.html" %}
-    <section id="animals" class="nak-panel" tabindex="-1" aria-labelledby="animals-title">
-      {% if chosen %}
-      <h2 id="animals-title">{{ chosen.name }}</h2>
-      <p class="muted">{{ chosen.text }}</p>
-      {% if animals %}<ul class="nak-animals">
-        {% for a in animals %}<li>
-          {% if a.photo %}<img src="{{ url_for('static', filename='uploads/' + a.photo) }}" alt="" width="64" height="64" loading="lazy">
-          {% else %}<span class="nak-thumb" aria-hidden="true">{{ '🐃' if a.species == 'Buffalo' else '🐂' if a.sex == 'Male' else '🐄' }}</span>{% endif %}
-          <span><b>{{ a.name|dn if a.name else a.tag_no }}</b>
-            <span class="muted">{{ (a.breed|dv ~ ' · ') if a.breed }}{{ _('Buffalo') if a.species == 'Buffalo' else _('Bull') if a.sex == 'Male' else _('Cow') }}</span></span>
-        </li>{% endfor %}
-      </ul>
-      {% else %}<p>{{ _('No animals in this nakshatra yet.') }}</p>{% endif %}
-      <p><a href="{{ url_for('site_nakshatra') }}">{{ _('Show the whole wheel') }}</a></p>
-      {% else %}
-      <h2 id="animals-title">{{ _('Choose a nakshatra') }}</h2>
-      <p class="muted">{{ _('Our cattle are in {n} of the 27 nakshatras. Choose a nakshatra on the wheel to meet the cows and bulls born under it.', n=with_animals) }}</p>
-      {% endif %}
-    </section>
-  </div>
+<section class="block nak-know" aria-labelledby="nak-title"><div class="wrap">
+  <h1 id="nak-title" class="page-title">{{ _('Know your nakshatra') }}</h1>
+  <p class="lead">{{ _('Give your birth date, time and place to find your birth nakshatra, and meet our cows and bulls born under it.') }}</p>
+
+  {% if result %}
+  <section id="result" class="card nak-result" aria-labelledby="result-title">
+    <h2 id="result-title">{{ _('Your nakshatra: {name}', name=result.name) }}</h2>
+    <p class="muted">{{ _('Nakshatra {n} of 27', n=result.no) }}</p>
+    {% if result.approximate %}
+    <p><b>{{ _('Approximate.') }}</b> {{ _("The birth time isn't known, so this is the moon at sunrise ({time}) at {place}.", time=result.time, place=result.where) }}</p>
+    {% if result.day %}<p>{{ _('That day the moon changed nakshatra: {changes}.', changes=result.day) }}</p>{% endif %}
+    {% else %}
+    <p>{{ _('The moon at {time} at {place}.', time=result.time, place=result.where) }}</p>
+    {% endif %}
+    {% if result.near %}<p class="note">{{ result.near }}</p>{% endif %}
+    <h3>{{ _('Our cattle of {name}', name=result.name) }}</h3>
+    {% include "_nak_animals.html" %}
+    {% if not animals %}<p><a class="btn ghost" href="{{ url_for('site_products') }}">{{ _('See our products') }}</a></p>{% endif %}
+  </section>
+  {% endif %}
+
+  <form method="post" action="{{ url_for('site_nakshatra') }}" class="stack card nak-form" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    {{ fx.field('birth_date', _('Birth date'), fx.val('birth_date'), 'date', required=true, min='1900-01-01', hint=_('DD/MM/YYYY')) }}
+    {{ fx.field('birth_time', _('Birth time'), fx.val('birth_time'), 'time', hint=_('As on the birth record, in local time.')) }}
+    <label class="full check"><input type="checkbox" name="no_time" value="1"{{ ' checked' if form and form.no_time }}> {{ _("I don't know the time") }}</label>
+    {{ fx.field('place', _('Birth place'), fx.val('place'), full=true, list='places', hint=village_hint) }}
+    <details class="full nak-by-hand"{{ ' open' if (form and (form.lat or form.lon or form.tz)) or (errors and (errors.lat or errors.lon or errors.tz)) }}>
+      <summary>{{ _('Place not in the list') }}</summary>
+      <div class="stack">
+        {{ fx.field('lat', _('Latitude'), fx.val('lat'), inputmode='decimal', hint=_('Degrees, north positive. Sangli: 16.85')) }}
+        {{ fx.field('lon', _('Longitude'), fx.val('lon'), inputmode='decimal', hint=_('Degrees, east positive. Sangli: 74.58')) }}
+        {{ fx.field('tz', _('Time zone'), fx.val('tz'), full=true, list='zones', hint=_('A name such as Europe/London, or an offset such as +05:30.')) }}
+      </div>
+    </details>
+    <p class="full small"><b>{{ _("We don't save your birth details.") }}</b> {{ _('They are used only to work out your nakshatra on this page.') }}</p>
+    <div class="full actions"><button>{{ _('Find my nakshatra') }}</button></div>
+    <p class="full small muted">{{ _('Places:') }} <a href="https://www.geonames.org/" rel="noopener">GeoNames</a> (CC BY 4.0)</p>
+  </form>
+  <datalist id="places">{% for p in places %}<option value="{{ p }}">{% endfor %}</datalist>
+  <datalist id="zones">{% for z in zones %}<option value="{{ z }}">{% endfor %}</datalist>
+
+  <section class="nak-choose" aria-labelledby="choose-title">
+    <h2 id="choose-title">{{ _('Or choose a nakshatra') }}</h2>
+    <ol class="nak-list">
+      {% for c in choose %}<li><a href="{{ url_for('site_nakshatra', key=c.key) }}"{{ ' class="has"'|safe if c.has }}>
+        <span class="no" aria-hidden="true">{{ c.no }}</span><b>{{ c.name }}</b><span class="c">{{ c.text }}</span></a></li>{% endfor %}
+    </ol>
+  </section>
 </div></section>
 {% endblock %}

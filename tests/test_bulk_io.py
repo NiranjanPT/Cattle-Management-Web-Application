@@ -51,7 +51,7 @@ def xlsx_file(rows):
 
 
 def upload(b, kind, name, content):
-    return b.post("/import", {"kind": kind, "file": (io.BytesIO(content), name)}, content_type="multipart/form-data")
+    return b.post("/import/lists", {"kind": kind, "file": (io.BytesIO(content), name)}, content_type="multipart/form-data")
 
 
 def payload(page):
@@ -271,7 +271,7 @@ def test_import_in_marathi(fresh_db, herd):
 def test_customers_are_blocked(fresh_db, herd):
     T = farm_today()
     b = login(fresh_db, "customer", "customer123")
-    for url in ["/import", "/import?kind=milk", "/import/template/milk.xlsx", "/cattle/export.xlsx",
+    for url in ["/import", "/import/lists", "/import/lists?kind=milk", "/import/template/milk.xlsx", "/cattle/export.xlsx",
                 "/records/milk/export.xlsx"]:
         assert b.get(url).status_code == 403, url
     data = csv_file([["Tag number", "Date", "Session", "Litres"], ["GIR-1", str(T), "Morning", "1"]])
@@ -286,11 +286,11 @@ def test_customers_are_blocked(fresh_db, herd):
 def test_buttons_on_the_pages(fresh_db, herd):
     T = farm_today()
     b = login(fresh_db, "staff", "staff123")
-    register = text(b.get("/cattle?status=&q=gir"))
-    assert "Import CSV" in register and "/cattle/export.xlsx?status=&amp;q=gir" in register
+    register = text(b.get("/cattle?status=&q=gir"))  # staff: exports, no import (the one import is the admin's)
+    assert "⬆ Import" not in register and "/cattle/export.xlsx?status=&amp;q=gir" in register
     milk = text(b.get(f"/records/milk?cattle_id={herd['cow']}&from={T}"))
-    assert "/import?kind=milk" in milk and f"/records/milk/export.xlsx?cattle_id={herd['cow']}&amp;from={T}" in milk
-    page = text(b.get("/import?kind=milk"))
+    assert "/import" not in milk and f"/records/milk/export.xlsx?cattle_id={herd['cow']}&amp;from={T}" in milk
+    page = text(b.get("/import/lists?kind=milk"))  # the list import, kept but not linked
     assert all(f"/import/template/{k}.xlsx" in page for k in fresh_db.IMPORT_SPECS)
 
 
@@ -308,7 +308,7 @@ def test_cattle_export_opens_with_filters(fresh_db, herd):
     assert f'filename=cattle-register-{T}.xlsx' in r.headers["Content-Disposition"]
     ws = open_xlsx(r).active
     header = [c.value for c in ws[1]]
-    assert header[:5] == ["Tag number", "Name", "Type", "Breed", "Sex"] and "Mother (dam)" in header
+    assert header[:6] == ["Tag number", "Name", "Other name", "Type", "Breed", "Sex"] and "Mother (dam)" in header
     assert all(c.font.b for c in ws[1]) and ws.freeze_panes == "A2"
     tags = [row[0] for row in ws.iter_rows(min_row=2, values_only=True)]
     assert tags == ["GIR-1"]  # active and matching "gir"; KHL-3 is sold
@@ -355,6 +355,43 @@ def test_templates(fresh_db, herd, kind):
     # the template, uploaded unchanged, is understood: no column missing or unknown
     page = text(upload(b, kind, "template.xlsx", r.get_data()))
     assert "Check the import" in page and "Columns not used" not in page
+
+
+NEW_COLUMNS = {"cattle": ["Other name", "Birth time", "Date sold or died", "Note on sale or death"],
+               "health": ["Until"]}  # added by migration 0014 (client import)
+
+
+@pytest.mark.parametrize("kind", ["cattle", "health", "vaccinations", "feeding", "breeding", "milk"])
+def test_each_template_example_row_is_correct_and_an_old_file_still_imports(fresh_db, herd, kind):
+    b = login(fresh_db, "staff", "staff123")
+    wb = open_xlsx(b.get(f"/import/template/{kind}.xlsx"))
+    ws = wb.worksheets[0]
+    header = [c.value for c in ws[1]]
+    example = dict(zip(header, [c.value for c in ws[2]]))
+    for label in NEW_COLUMNS.get(kind, []):  # the new columns are in the template, with an example where it fits
+        assert label in header
+    if kind == "cattle":
+        assert (example["Other name"], example["Birth time"], example["Nakshatra"]) == ("Ganga", "6:30 AM", "Mula")
+        assert example["Date sold or died"] in (None, "") and example["Status"] == "Active"  # only for Sold or Dead
+    if kind == "health":
+        assert example["Until"] - example["Date"] == timedelta(days=3)
+    if kind != "cattle":
+        ws["A2"] = "GIR-1"  # an animal of this register, instead of the example's GIR-101
+    if kind == "milk":  # other tests saved today's milk of GIR-1: a day no test uses
+        example["Date"] = ws.cell(row=2, column=header.index("Date") + 1).value = farm_today() - timedelta(days=900)
+    out = io.BytesIO()
+    wb.save(out)
+    page = text(upload(b, kind, "template.xlsx", out.getvalue()))
+    assert "1 ready to import" in page and "with problems" not in page, page
+    # a file filled in the template as it was before the new columns: still imported
+    old = [[h for h in header if h not in NEW_COLUMNS.get(kind, [])]]
+    old.append([example[h] for h in old[0]])
+    if kind != "cattle":
+        old[1][0] = "GIR-1"
+    else:
+        old[1][0] = "GIR-102"
+    page = text(upload(b, kind, "old.xlsx", xlsx_file(old)))
+    assert "1 ready to import" in page and "with problems" not in page and "Columns not used" not in page, page
 
 
 # ------------------------------------------------------------------ the module on its own

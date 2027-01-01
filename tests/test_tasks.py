@@ -248,14 +248,15 @@ def test_edit_task(fresh_db, farm):
                                          (t["id"],))] == [farm["cow"]]
 
 
-def test_deleting_an_animal_keeps_the_task(fresh_db, farm):
+def test_an_animal_with_a_task_is_not_deleted(fresh_db, farm):
     T = farm_today()
     with fresh_db.app.app_context():
         cid = fresh_db.ex("INSERT INTO cattle (tag_no, sex) VALUES ('TMP-9', 'Female')")
     new_task(admin(fresh_db), title="Check TMP-9", cattle_id=str(cid), due_date=(T + timedelta(days=23)).isoformat())
     login(fresh_db, "admin", "admin123").post(f"/cattle/{cid}/delete")
     t = one(fresh_db, "SELECT id FROM tasks WHERE title='Check TMP-9'")
-    assert t and rows(fresh_db, "SELECT 1 FROM task_animals WHERE task_id=%s", (t["id"],)) == []
+    assert one(fresh_db, "SELECT 1 FROM cattle WHERE id=%s", (cid,))
+    assert t and rows(fresh_db, "SELECT cattle_id FROM task_animals WHERE task_id=%s", (t["id"],)) == [{"cattle_id": cid}]
 
 
 def test_delete_task(fresh_db, farm):

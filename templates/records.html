@@ -1,11 +1,11 @@
 {% extends "base.html" %}{% block title %}{{ _(cfg.title) }}{% endblock %}
-{% block content %}{% import "_filters.html" as fl with context %}
+{% block content %}{% import "_filters.html" as fl with context %}{% import "_record_cell.html" as rc with context %}
 <div class="row spread page-head"><h1>{{ _(cfg.title) }}</h1><div class="actions no-print">
-  <a class="btn ghost" href="{{ url_for('import_page', kind=kind) }}">⬆ {{ _('Import CSV') }}</a>
-  <a class="btn ghost" href="{{ url_for('records_export', kind=kind, cattle_id=cid, **{'from': d_from or None, 'to': d_to or None}) }}">⬇ {{ _('Export to Excel') }}</a>
+  {% if files and user.role == 'admin' %}<a class="btn ghost" href="{{ url_for('import_page') }}">⬆ {{ _('Import') }}</a>{% endif %}{% if files %}
+  <a class="btn ghost" href="{{ url_for('records_export', kind=kind, cattle_id=cid, **{'from': d_from or None, 'to': d_to or None}) }}">⬇ {{ _('Export to Excel') }}</a>{% endif %}
   <a class="btn" href="{{ url_for('record_form', kind=kind, cattle_id=cid) }}">+ {{ _('Add {what}', what=_(cfg.one)) }}</a></div></div>
 <nav class="tabs no-print" aria-label="{{ _('Records') }}">
-  {% for k, l in [('health', 'Health'), ('vaccinations', 'Vaccinations'), ('feeding', 'Feeding'), ('breeding', 'Breeding'), ('milk', 'Milk')] %}
+  {% for k, l in [('health', 'Health'), ('vaccinations', 'Vaccinations'), ('feeding', 'Feeding'), ('breeding', 'Breeding'), ('heats', 'Heats'), ('calvings', 'Calvings'), ('milk', 'Milk')] %}
   <a href="{{ url_for('records', kind=k) }}" class="{{ 'on' if kind == k }}"{% if kind == k %} aria-current="page"{% endif %}>{{ _(l) }}</a>{% endfor %}
 </nav>
 {% call fl.bar(url_for('records', kind=kind), cid or d_from or d_to, plural(pager.total, '{n} record', '{n} records', shown='{:,}'.format(pager.total))) %}
@@ -24,7 +24,7 @@
   {%- if f[0] == 'next_due' and val and r.given_later -%}<span class="badge ok" title="{{ _('Given: a later dose is recorded') }}">✓ {{ val|fdate }}</span>
   {%- elif f[0] == 'next_due' and val -%}<span class="badge {{ 'bad' if val < today else '' }}">{{ val|fdate }}</span>
   {%- elif f[0] == 'pregnancy' and val -%}<span class="badge {{ 'ok' if val == 'Confirmed' else 'bad' if val == 'Not pregnant' else 'warn' }}">{{ _(val) }}</span>
-  {%- elif val is none -%}{%- elif f[2] == 'number' -%}{{ val|num }}{%- elif f[2] == 'date' -%}{{ val|fdate }}{%- else -%}{{ val|dv }}{%- endif -%}</td>{% endfor %}
+  {%- else -%}{{ rc.value(cfg, f, r) }}{%- endif -%}</td>{% endfor %}
 {% set which = r.tag_no ~ ' ' ~ r[cfg.date]|fdate %}
 <td class="no-print acts">{% if kind == 'vaccinations' and r.next_due and not r.given_later and r.next_due <= due_by %}<a class="btn sm" href="{{ url_for('record_form', kind='vaccinations', given=r.id, back=request.full_path) }}" aria-label="{{ _('Mark as given') }} {{ r.tag_no }} {{ r.vaccine|dv }}">💉 {{ _('Mark as given') }}</a>{% endif %}<a href="{{ url_for('record_form', kind=kind, rid=r.id, back=request.full_path) }}" aria-label="{{ _('Edit') }} {{ which }}">{{ _('Edit') }}</a>
   <form method="post" action="{{ url_for('record_delete', kind=kind, rid=r.id) }}" class="inline" onsubmit="return confirm({{ _('Delete this record?')|tojson|forceescape }})">

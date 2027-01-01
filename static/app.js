@@ -40,54 +40,68 @@ document.addEventListener('DOMContentLoaded', () => {
     if (history.length > 1 && document.referrer.startsWith(location.origin)) { e.preventDefault(); history.back(); }
   }));
 
-  // ---- an order's status: Confirmed needs an expected delivery date, unless delivery is unavailable
+  // ---- an order's status: Confirmed needs its day (the expected delivery, unless delivery is unavailable; a
+  // collection at the farm has no such box and always needs its collection day)
   document.querySelectorAll('select[data-delivery]').forEach(status => {
     const box = document.getElementById(status.dataset.delivery);
     const date = box.querySelector('input[type=date]');
-    const none = box.querySelector('input[type=checkbox]');
+    const none = box.querySelector('input[type=checkbox]');  // none for a collection
     const save = status.form.querySelector('.row-save');  // in the list: shown once the row has been changed
-    const now = () => [status.value, date.value, none.checked].join();
+    const off = () => !!(none && none.checked);
+    const now = () => [status.value, date.value, off()].join();
     const saved = now();
     const sync = () => {
       const confirmed = status.value === 'Confirmed';
       box.hidden = !confirmed;
-      date.closest('label').hidden = none.checked;
-      date.required = confirmed && !none.checked;
+      date.closest('label').hidden = off();
+      date.required = confirmed && !off();
       if (status.dataset.status) status.dataset.status = status.value;  // its colour
       if (save) save.classList.toggle('idle', now() === saved);
     };
     status.addEventListener('change', sync);
-    none.addEventListener('change', sync);
+    if (none) none.addEventListener('change', sync);
     date.addEventListener('input', sync);
     sync();
   });
 
-  // ---- the cattle form: a birth date picks its nakshatra (the moon at 6:00 AM IST, worked out by the server).
-  // The drop-down follows the date while it is blank or still holds the date's own nakshatra; a choice made by hand stays.
+  // ---- the cattle form: the birth date and time pick the nakshatra (services/nakshatra.birth, on the server).
+  // The drop-down follows them while it is blank or still holds the calculated one; a choice made by hand stays.
+  // The note under it (how it was worked out, a change close by, "Calculated: X. Saved: Y.") comes from the server.
   document.querySelectorAll('select[data-nakshatra-url]').forEach(sel => {
-    const dob = sel.form.querySelector('input[name=dob]');
+    const form = sel.form;
+    const dob = form.querySelector('input[name=dob]');
+    const time = form.querySelector('input[name=birth_time]');
     const note = document.getElementById(sel.dataset.note);
+    const use = document.getElementById(sel.dataset.use);
     let calc = sel.dataset.calc || '';
     let asked = 0;
-    const showNote = () => { note.hidden = !calc || sel.value !== calc; };
-    sel.addEventListener('change', showNote);
     if (!dob) return;
-    dob.addEventListener('change', async () => {
+    const ask = async follow => {
       const byHand = sel.value !== '' && sel.value !== calc;
       const mine = ++asked;
-      let key = '';
+      let data = null;
       if (dob.value) {
+        const q = new URLSearchParams({ dob: dob.value, time: time ? time.value : '', nakshatra: byHand ? sel.value : '' });
         try {
-          const r = await fetch(sel.dataset.nakshatraUrl + '?dob=' + encodeURIComponent(dob.value),
-                                { headers: { Accept: 'application/json' } });
-          if (r.ok) key = (await r.json()).key || '';
-        } catch (e) { /* offline: the server works it out on Save if the box is left blank */ }
+          const r = await fetch(sel.dataset.nakshatraUrl + '?' + q, { headers: { Accept: 'application/json' } });
+          if (r.ok) data = await r.json();
+        } catch (e) { /* offline: the server works it out on Save */ }
       }
-      if (mine !== asked) return;  // the date changed again meanwhile
-      calc = key;
-      if (!byHand) sel.value = key;
-      showNote();
-    });
+      if (mine !== asked) return;  // the date or time changed again meanwhile
+      if (!data) { if (!dob.value) { note.hidden = true; if (use) use.hidden = true; } return; }
+      if (data.key) calc = data.key;
+      if (follow && !byHand && data.key) sel.value = data.key;
+      note.replaceChildren(...(data.note || []).map(line => {
+        const s = document.createElement('span');
+        s.textContent = line + ' ';
+        return s;
+      }));
+      note.hidden = !(data.note || []).length;
+      if (use) use.hidden = !data.mismatch;
+    };
+    dob.addEventListener('change', () => ask(true));
+    if (time) time.addEventListener('change', () => ask(true));
+    sel.addEventListener('change', () => ask(false));
   });
 
   // ---- "Download PDF" / "Print" on the milk bill and the delivery list: the browser's print dialog, which can save
@@ -437,7 +451,7 @@ document.addEventListener('DOMContentLoaded', () => {
       && el.files[0].size > Number(el.dataset.maxBytes));
     if (!box) return null;
     clearErrors(form);
-    return showError(form, box.name, document.body.dataset.tBig);
+    return showError(form, box.name, box.dataset.tooBig || document.body.dataset.tBig);
   };
   document.querySelectorAll('input[type=file][data-max-bytes]').forEach(box => box.addEventListener('change', () => {
     if (!tooBig(box.form)) clearErrors(box.form);

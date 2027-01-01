@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% block title %}{{ _('Check the import') }}{% endblock %}
+{% block content %}
+{# The short summary before Import: counts only, no questions. What is left out is listed on the result page. #}
+<div class="row spread page-head"><h1>{{ _('Check the import') }}: {{ _(kind_name) }}</h1></div>
+<div class="card">
+  <p><b>{{ f.filename }}</b></p>
+  <p>{% if f.kind == 'cows' %}<span class="badge ok">{{ plural(counts.new_animals, '{n} new animal', '{n} new animals') }}</span>{% endif %}
+    <span class="badge ok">{{ plural(counts.records, '{n} new record', '{n} new records') }}</span>
+    <span class="badge">{{ _('{n} already in the app, skipped', n=counts.same) }}</span>
+    {% if counts.left_names %}<span class="badge warn">{{ plural(counts.left_names, '{n} name left out ({m} records)', '{n} names left out ({m} records)', m=counts.left_records) }}</span>{% endif %}
+    {% if counts.not_read %}<span class="badge warn">{{ plural(counts.not_read, '{n} row not saved', '{n} rows not saved') }}</span>{% endif %}
+    {% if counts.results %}<span class="badge ok">{{ plural(counts.results, '{n} service in the app gets its result from the file', '{n} services in the app get their result from the file') }}</span>{% endif %}
+    {% if data.delivery_notes %}<span class="badge">{{ plural(data.delivery_notes, '{n} line under DELIVERY DETAILS kept in the notes', '{n} lines under DELIVERY DETAILS kept in the notes') }}</span>{% endif %}</p>
+  {% if counts.sex_check %}<p class="small">{{ plural(counts.sex_check, '{n} new animal has no sex in the file: it is saved as Female. Please check it after the import.', '{n} new animals have no sex in the file: they are saved as Female. Please check them after the import.') }}</p>{% endif %}
+  <p class="muted small">{{ _('Only what the app does not have yet is added, and empty fields are filled; a value in the app changes only with a tick. A name that is not sure is left out, with the reason, on the next page.') }}
+    {{ _('Nothing has been saved yet.') }}</p>
+  <form method="post" action="{{ url_for('client_confirm', nonce=f.nonce) }}" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    {% if total %}
+    <details class="diffs" id="different"{{ ' open' if all_ticked or page > 1 }}><summary><b>{{ _('Different from the app') }} ({{ total }})</b></summary>
+      <p class="muted small">{{ _("Without a tick the app keeps its value. A tick uses the file's value, only if the app still has the value shown here.") }}</p>
+      <div class="table-wrap cards-box"><table class="cards">
+        <thead><tr><th>{{ _('Animal') }}</th><th>{{ _('Date') }}</th><th>{{ _('What') }}</th><th>{{ _('In the app') }}</th><th>{{ _('In the file') }}</th><th>{{ _("Use the file's value") }}</th></tr></thead>
+        <tbody>{% for d in diffs %}<tr>
+          <td class="title">{{ d.animal }}</td><td class="nw" data-label="{{ _('Date') }}">{{ d.day }}</td>
+          <td data-label="{{ _('What') }}">{{ d.what }}</td><td data-label="{{ _('In the app') }}">{{ d.app }}</td>
+          <td data-label="{{ _('In the file') }}">{{ d.file }}</td>
+          <td class="acts"><label class="check"><input type="checkbox" name="use" value="{{ d.tick }}" aria-label="{{ _("Use the file's value") }}: {{ d.animal }}, {{ d.what }}"{{ ' checked' if all_ticked }}> <span class="card-only">{{ _("Use the file's value") }}</span></label></td>
+        </tr>{% endfor %}</tbody>
+      </table></div>
+      <p class="small">{% if pages > 1 %}{{ _('Lines {first}–{last} of {n}.', first=first, last=last, n=total) }} {% endif %}{{ _('Newest first.') }}</p>
+      <div class="actions">
+        {% if page > 1 %}<a class="btn sm ghost" href="{{ url_for('client_step', nonce=f.nonce, page=page - 1) }}#different">← {{ _('Previous') }}</a>{% endif %}
+        {% if page < pages %}<a class="btn sm ghost" href="{{ url_for('client_step', nonce=f.nonce, page=page + 1) }}#different">{{ _('Next') }} →</a>{% endif %}
+        <a class="btn sm ghost" href="{{ url_for('client_step', nonce=f.nonce, page=page, all=1) }}#different">{{ _('Tick all') }}</a></div>
+      <p class="muted small">{{ _('"Tick all" ticks only the lines on this page. Import uses only the ticks on this page; lines on other pages keep the value in the app and come again with the next import.') if pages > 1 else _('"Tick all" ticks every line of this list.') }}</p>
+    </details>
+    {% endif %}
+    <div class="actions"><button>{{ _('Import') }}</button>
+      <button class="ghost" formaction="{{ url_for('client_cancel', nonce=f.nonce) }}">{{ _('Cancel') }}</button></div>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,101 @@
+{% extends "base.html" %}{% import "_fields.html" as fx with context %}{% block title %}{{ _('Export with filters') }}{% endblock %}
+{% block content %}
+{# The animal export with filters (CUSTOM_EXPORT_PLAN.md): everything is in the address (GET), so Back, a bookmark
+   and the download keep the same filters. Works without JavaScript: two GET forms and <details>. #}
+<div class="row spread page-head"><h1>{{ _('Export with filters') }}</h1><div class="actions no-print">
+  <a class="btn ghost" href="{{ url_for('cattle_list') }}">{{ _('Cattle register') }}</a></div></div>
+
+<nav class="tabs no-print" id="ready" aria-label="{{ _('Ready lists') }}">
+  {% for url, label in ready %}<a href="{{ url }}">{{ _(label) }}</a>{% endfor %}
+</nav>
+
+{% macro tick(name, value, label, on) -%}
+<label class="check"><input type="checkbox" name="{{ name }}" value="{{ value }}"{{ ' checked' if on }}> {{ label }}</label>
+{%- endmacro %}
+
+<form method="get" action="{{ url_for('animal_export_page') }}" class="card stack two export-filters" id="filters">
+  <fieldset class="choice full"><legend>{{ _('Birth date') }}</legend>
+    {{ fx.field('dob_from', _('From'), args.dob_from, 'date') }}
+    {{ fx.field('dob_to', _('To'), args.dob_to, 'date') }}
+    {{ tick('dob_unknown', '1', _('Not known'), f.dob_unknown) }}
+  </fieldset>
+  <fieldset class="choice full"><legend>{{ _('Age') }}</legend>
+    {{ fx.field('age_from', _('From'), args.age_from, '', inputmode='numeric', size='4') }}
+    {{ fx.field('age_to', _('To'), args.age_to, '', inputmode='numeric', size='4') }}
+    <label>{{ _('In') }} <select name="age_unit">
+      <option value="years"{{ ' selected' if f.age_unit == 'years' }}>{{ _('years') }}</option>
+      <option value="months"{{ ' selected' if f.age_unit == 'months' }}>{{ _('months') }}</option></select></label>
+    <p class="small muted">{{ _('3 to 6 years: from the 3rd birthday up to the 6th birthday') }}</p>
+  </fieldset>
+  <fieldset class="choice full"><legend>{{ _('Nakshatra') }}</legend>
+    {% for n in NAKSHATRAS %}{{ tick('nak', n.key, n.mr if lang == 'mr' else n.en, n.key in f.naks) }}{% endfor %}
+    {{ tick('nak_unknown', '1', _('Not known'), f.nak_unknown) }}
+  </fieldset>
+  <fieldset class="choice full"><legend>{{ _('Breed') }}</legend>
+    {% for b in breeds %}{{ tick('breed', b, b|dv, b in f.breeds) }}{% endfor %}
+    {{ tick('breed_unknown', '1', _('Not known'), f.breed_unknown) }}
+  </fieldset>
+  <fieldset class="choice full"><legend>{{ _('Insemination (service)') }}</legend>
+    {{ fx.field('svc_from', _('From'), args.svc_from, 'date') }}
+    {{ fx.field('svc_to', _('To'), args.svc_to, 'date') }}
+    {{ fx.field('semen', _('Semen or bull'), args.semen, 'search', list='semen-list', autocomplete='off') }}
+    <datalist id="semen-list">{% for s in semen %}<option value="{{ s }}">{% endfor %}</datalist>
+    <label>{{ _('Method') }} <select name="method"><option value="">{{ _('All') }}</option>
+      {% for m in methods %}<option value="{{ m }}"{{ ' selected' if f.method == m }}>{{ _(m) }}</option>{% endfor %}</select></label>
+    {% for r in results %}{{ tick('result', r, _(r), r in f.results) }}{% endfor %}
+    {{ tick('svc_latest', '1', _('Only the latest service'), f.svc_latest) }}
+  </fieldset>
+  <details class="full more-filters"{{ ' open' if f.more_open or errors|select('in', ['exp_from', 'exp_to', 'calv_from', 'calv_to', 'milk_from', 'milk_to'])|list }}>
+    <summary><b>{{ _('More filters') }}</b></summary>
+    <div class="stack two">
+      {{ fx.field('q', _('Search'), args.q, 'search', placeholder=_('Tag, name, other name or father')) }}
+      <label>{{ _('Sex') }} <select name="sex"><option value="">{{ _('All') }}</option>
+        {% for x in ['Female', 'Male'] %}<option value="{{ x }}"{{ ' selected' if f.sex == x }}>{{ _(x) }}</option>{% endfor %}</select></label>
+      <label>{{ _('Status') }} <select name="status">
+        {% for st in ['Active', 'Sold', 'Dead', ''] %}<option value="{{ st }}"{{ ' selected' if f.status == st }}>{{ _(st or 'All') }}</option>{% endfor %}</select></label>
+      <label>{{ _('Stage') }} <select name="stage"><option value="">{{ _('All') }}</option>
+        {% for k, label in stages.items() %}<option value="{{ k }}"{{ ' selected' if f.stage == k }}>{{ _(label) }}</option>{% endfor %}</select></label>
+      <fieldset class="choice full"><legend>{{ _('Expected calving') }}</legend>
+        {{ fx.field('exp_from', _('From'), args.exp_from, 'date') }}{{ fx.field('exp_to', _('To'), args.exp_to, 'date') }}</fieldset>
+      <fieldset class="choice full"><legend>{{ _('Last calving') }}</legend>
+        {{ fx.field('calv_from', _('From'), args.calv_from, 'date') }}{{ fx.field('calv_to', _('To'), args.calv_to, 'date') }}</fieldset>
+      {% if admin %}<fieldset class="choice full"><legend>{{ _('Milk in a period') }}</legend>
+        {{ fx.field('milk_from', _('From'), args.milk_from, 'date') }}{{ fx.field('milk_to', _('To'), args.milk_to, 'date') }}</fieldset>{% endif %}
+    </div>
+  </details>
+  <div class="actions full"><button>{{ _('Show animals') }}</button>
+    <a class="btn ghost" href="{{ url_for('animal_export_page') }}">{{ _('Clear') }}</a></div>
+</form>
+
+<div class="card" id="found">
+{% if errors %}<p class="field-error">{{ _('Please correct the fields marked above.') }}</p>
+{% else %}
+  <h2>{{ plural(pager.total, '{n} animal matches', '{n} animals match') }}</h2>
+  {% if notes %}<ul class="small">{% for text, link in notes %}<li>{{ text }} <a href="{{ link }}">{{ _('Add them') }}</a></li>{% endfor %}</ul>{% endif %}
+  {% if rows %}<div class="table-wrap scroll" tabindex="0" role="region" aria-label="{{ _('Animals') }}"><table class="cards wide">
+    <thead><tr><th>{{ _('Tag') }}</th><th>{{ _('Name') }}</th><th>{{ _('Breed') }}</th><th>{{ _('Sex') }}</th><th>{{ _('Age') }}</th><th>{{ _('Nakshatra') }}</th><th>{{ _('Status') }}</th></tr></thead>
+    <tbody>{% for c in rows %}<tr><td class="title"><a href="{{ url_for('cattle_profile', cid=c.id) }}"><b>{{ c.tag_no }}</b></a></td>
+      <td class="title-more">{{ c.name|dn }}</td><td data-label="{{ _('Breed') }}">{{ c.breed|dv }}</td>
+      <td data-label="{{ _('Sex') }}">{{ _(c.sex) }}</td><td data-label="{{ _('Age') }}">{{ age_text(c.dob) }}</td>
+      <td data-label="{{ _('Nakshatra') }}">{{ nakshatra_name(c.nakshatra, lang) }}</td>
+      <td data-label="{{ _('Status') }}">{{ _(c.status) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% include "_pager.html" %}
+  {% endif %}
+{% endif %}
+</div>
+
+{% if not errors %}
+<details class="card" id="columns"><summary><b>{{ _('Columns') }}</b></summary>
+  <form method="get" action="{{ url_for('animal_export_file') }}" class="stack">
+    {% for k, v in hidden %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    {% for g, title in groups if g != 'milk' or (admin and f.uses_milk) %}
+    <fieldset class="choice"><legend>{{ _(title) }}</legend>
+      {% for k, label, group in columns if group == g %}{{ tick('col', k, _(label), k in f.cols) }}{% endfor %}
+    </fieldset>{% endfor %}
+    <div class="actions"><button>⬇ {{ _('Download Excel') }}</button></div>
+    <p class="small muted">{{ _('One row per animal, with the filters on a sheet of their own. A report, not for importing.') }}</p>
+  </form>
+</details>
+{% endif %}
+{% endblock %}

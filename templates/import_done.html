@@ -8,7 +8,7 @@
     {% if skipped %}<form method="post" action="{{ url_for('import_skipped') }}" class="inline">
       <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="payload" value="{{ skipped_payload }}">
       <button class="ghost">⬇ {{ _('Download the skipped rows (CSV)') }}</button></form>{% endif %}
-    <a class="btn ghost" href="{{ url_for('import_page', kind=spec.kind) }}">{{ _('Import another file') }}</a>
+    <a class="btn ghost" href="{{ url_for('list_import', kind=spec.kind) }}">{{ _('Import another file') }}</a>
   </div>
   {% if skipped %}<p class="muted small">{{ _('The CSV has each skipped row with the reason in the last column. Fix the rows and import the file again: the Row and Problems columns are left out.') }}</p>{% endif %}
 </div>

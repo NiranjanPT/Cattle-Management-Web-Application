@@ -395,3 +395,55 @@ ALTER TABLE orders ADD COLUMN collect_to TIME;
 ALTER TABLE orders ADD COLUMN pickup_message TEXT;
 ALTER TABLE orders ADD CONSTRAINT orders_collection_time
     CHECK ((collect_from IS NULL) = (collect_to IS NULL) AND (collect_from IS NULL OR collect_to > collect_from));
+
+-- Migration 0014: room for the client's own Excel files. cattle.other_name: a second name the farm uses; birth_time:
+-- as the client writes it, sometimes a range; left_on, left_note: date and note of sale or death. health_records.date_to:
+-- medicine given from date to date_to. milk_records.litres to 3 decimals. heats: one per animal and day. calvings:
+-- deliveries and abortions, also without a service record (twins possible, so not unique). animal_names: which animal
+-- a name in the client's files means. import_files: the uploaded file between preview and confirm.
+ALTER TABLE cattle ADD COLUMN other_name TEXT;
+ALTER TABLE cattle ADD COLUMN birth_time TEXT;
+ALTER TABLE cattle ADD COLUMN left_on DATE;
+ALTER TABLE cattle ADD COLUMN left_note TEXT;
+ALTER TABLE health_records ADD COLUMN date_to DATE;
+ALTER TABLE health_records ADD CONSTRAINT health_records_date_to CHECK (date_to >= date);
+ALTER TABLE milk_records ALTER COLUMN litres TYPE NUMERIC(10,3);
+CREATE TABLE heats (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    cattle_id INTEGER NOT NULL REFERENCES cattle(id) ON DELETE CASCADE,
+    date DATE NOT NULL,
+    notes TEXT,
+    UNIQUE (cattle_id, date)
+);
+CREATE TABLE calvings (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    cattle_id INTEGER NOT NULL REFERENCES cattle(id) ON DELETE CASCADE,
+    date DATE NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('Delivery', 'Abortion')),
+    calf_sex TEXT CHECK (calf_sex IN ('Female', 'Male')),
+    calf_id INTEGER REFERENCES cattle(id) ON DELETE SET NULL,
+    breeding_id INTEGER REFERENCES breedings(id) ON DELETE SET NULL,
+    bull_or_semen TEXT,
+    semen_from TEXT,
+    nakshatra TEXT CHECK (nakshatra IN ('ashwini', 'bharani', 'krittika', 'rohini', 'mrigashira', 'ardra',
+        'punarvasu', 'pushya', 'ashlesha', 'magha', 'purva_phalguni', 'uttara_phalguni', 'hasta', 'chitra', 'swati',
+        'vishakha', 'anuradha', 'jyeshtha', 'mula', 'purva_ashadha', 'uttara_ashadha', 'shravana', 'dhanishta',
+        'shatabhisha', 'purva_bhadrapada', 'uttara_bhadrapada', 'revati')),
+    notes TEXT
+);
+CREATE INDEX idx_calvings_cattle_date ON calvings (cattle_id, date);
+CREATE TABLE animal_names (
+    name_key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    cattle_id INTEGER NOT NULL REFERENCES cattle(id) ON DELETE CASCADE
+);
+CREATE TABLE import_files (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nonce TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    data BYTEA NOT NULL,
+    choices JSONB NOT NULL DEFAULT '{}',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

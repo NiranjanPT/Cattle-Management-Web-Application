@@ -26,13 +26,13 @@
   <div class="menu-area" id="menu">
   <nav class="main" aria-label="{{ _('Main menu') }}">
   {% if user and user.role in ('admin', 'staff') %}
-    {% set rec_on = ep in ('records', 'record_form') or (ep == 'import_page' and (page_kind or 'cattle') != 'cattle') %}
+    {% set rec_on = ep in ('records', 'record_form') or (ep == 'list_import' and (page_kind or 'cattle') != 'cattle') %}
     {% set shop_on = ep in ('shop', 'cart', 'products', 'product_form') %}
     {{ navlink(url_for('dashboard'), _('Dashboard'), ep == 'dashboard') }}
     {% if user.role == 'admin' %}{{ navlink(url_for('admin_analytics'), _('Analytics'), ep == 'admin_analytics') }}{% endif %}
-    {{ navlink(url_for('cattle_list'), _('Cattle'), ep.startswith('cattle') or (ep == 'import_page' and not rec_on)) }}
+    {{ navlink(url_for('cattle_list'), _('Cattle'), ep.startswith('cattle') or (ep in ('import_page', 'list_import', 'client_step', 'client_confirm') and not rec_on)) }}
     <details class="menu"><summary class="{{ 'on' if rec_on }}">{{ _('Records') }} <span aria-hidden="true">▾</span></summary><div class="menu-items">
-      {% for k, l in [('health', 'Health'), ('vaccinations', 'Vaccinations'), ('feeding', 'Feeding'), ('breeding', 'Breeding'), ('milk', 'Milk production')] %}
+      {% for k, l in [('health', 'Health'), ('vaccinations', 'Vaccinations'), ('feeding', 'Feeding'), ('breeding', 'Breeding'), ('heats', 'Heats'), ('calvings', 'Calvings'), ('milk', 'Milk production')] %}
       {{ navlink(url_for('records', kind=k), _(l), rec_on and page_kind == k) }}{% endfor %}
     </div></details>
     <details class="menu"><summary class="{{ 'on' if shop_on }}">{{ _('Shop') }} <span aria-hidden="true">▾</span></summary><div class="menu-items">
@@ -62,9 +62,8 @@
   {% else %}
     {{ navlink(url_for('index'), _('Home'), ep in ('index', 'website')) }}
     {{ navlink(url_for('site_about'), _('About us'), ep == 'site_about') }}
-    {{ navlink(url_for('site_nakshatra'), _('Nakshatra cattle'), ep == 'site_nakshatra') }}
+    {{ navlink(url_for('site_nakshatra'), _('Know your nakshatra'), ep == 'site_nakshatra') }}
     {{ navlink(url_for('site_products'), _('Products'), ep == 'site_products') }}
-    {{ navlink(url_for('site_order'), _('How to order'), ep == 'site_order') }}
     {{ navlink(url_for('site_contact'), _('Contact'), ep == 'site_contact') }}
   {% endif %}
   </nav>

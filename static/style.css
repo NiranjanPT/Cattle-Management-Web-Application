@@ -277,6 +277,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px
 input:not([type=checkbox]):not([type=radio]), select:not([multiple]) { height: 46px; }
 input[type=checkbox], input[type=radio] { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
 legend { color: var(--muted); font-size: 16px; }
+fieldset { min-width: 0; }  /* a fieldset is as wide as its longest option by default: never wider than the page */
 form.row { align-items: flex-end; }  /* filter bars: labelled and unlabelled boxes share a bottom edge */
 form.row > .field-error { flex-basis: 100%; margin-top: 0; }  /* under the row, so the button stays beside its box */
 /* rows with boxes in them (orders, the cart) are centred */
@@ -296,10 +297,9 @@ select[data-status=Cancelled] { background: var(--danger-soft); color: var(--dan
 .delivery-date { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; }
 .delivery-date .check { white-space: nowrap; }
 .delivery-date[hidden], .delivery-when[hidden] { display: none; }
-.delivery-note { display: inline-flex; align-items: center; min-height: var(--tap); gap: 8px; margin: 0 0 12px; padding: 6px 12px; border-radius: 8px; font-weight: 600; }
-.delivery-note.on { background: var(--good-soft); color: var(--good); }
-.delivery-note.off { background: var(--warn-soft); color: var(--warn); }
-.delivery-switch .delivery-note { margin: 0; }
+.delivery-note { display: inline-flex; align-items: center; min-height: var(--tap); gap: 8px; margin: 0 0 12px; padding: 6px 12px;
+  border-radius: 8px; font-weight: 600; background: var(--accent-soft); color: var(--accent-dark); }
+.collect-where { margin: 0 0 12px; }
 .delivery-date input[type=date] { min-width: 160px; }
 .filters label { min-width: 200px; }
 .filters input[type=search] { min-width: 300px; }
@@ -326,6 +326,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .flash.ok { background: var(--accent-soft); }
 .flash.error { background: var(--danger-soft); color: var(--danger); }
 .badge { white-space: nowrap; display: inline-block; padding: 1px 9px; border-radius: 99px; font-size: 16px; background: var(--surface-2); border: 1px solid var(--border); }
+p > .badge { white-space: normal; max-width: 100%; }  /* in a sentence (an import's summary) a long one wraps at 390 px */
 .badge.ok { background: var(--accent-soft); border-color: transparent; color: var(--accent-dark); }
 .badge.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
 .badge.bad { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
@@ -432,7 +433,6 @@ main.site { max-width: none; padding: 0; }
 .site .flash { margin-top: 12px; }
 .hero { background: linear-gradient(180deg, #ffffff 0%, var(--surface-2) 100%); }
 .hero-inner { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 32px 48px; align-items: center; }
-.hero-logo { display: block; width: auto; max-width: 100%; justify-self: center; }
 .eyebrow { color: var(--accent); font-weight: 600; letter-spacing: .02em; margin: 0 0 4px; }
 .hero h1 { line-height: 1.15; margin: 0 0 12px; color: var(--accent-dark); }
 .lead { font-size: 20px; color: var(--muted); max-width: 640px; margin: 0 0 20px; }
@@ -441,16 +441,54 @@ main.site { max-width: none; padding: 0; }
 .facts-row > div { display: flex; align-items: center; gap: 10px; }
 .facts-row b { font-size: 26px; line-height: 1.1; flex: none; }
 .facts-row span { line-height: 1.3; }
-/* the home page is one screen tall: header, hero (sized to the window's height), facts strip */
+/* the home page: header, hero (sized to the window's height: ring, name, tagline and buttons above the fold), facts strip */
 body.home { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
 body.home > header.top { flex: none; }
 .home-main { flex: 1; display: flex; flex-direction: column; min-height: 0; width: 100%; margin: 0; }
 .home-main .hero { flex: 1; display: flex; align-items: center; }
 .home-main .hero-inner { width: 100%; padding-top: clamp(12px, 3vh, 40px); padding-bottom: clamp(12px, 3vh, 40px); }
-.home-main .hero-logo { height: clamp(150px, 44vh, 420px); }
 .home-main .hero h1 { font-size: clamp(30px, 5.4vh, 50px); }
 .home-main .lead { font-size: clamp(17px, 2.5vh, 21px); }
 .home-main .facts-band { flex: none; }
+/* the logo on the home page: the nakshatra ring turning round the still mark, the name and tagline below
+   (templates/_nakshatra_ring.html). The wheel is clipped to its circle, so the turning corners never stick out. */
+.hero-brand { justify-self: center; display: flex; flex-direction: column; align-items: center; gap: 4px; width: min(66vh, 40vw, 560px); max-width: 100%; }
+.hero-wheel { --ring-turn: 80s; position: relative; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: 50%; }
+.hero-ring { display: block; width: 100%; height: 100%; font-family: "Mukta", system-ui, sans-serif; animation: hero-turn var(--ring-turn) linear infinite; }
+@keyframes hero-turn { to { transform: rotate(1turn); } }
+/* the names stay upright while the ring turns: each is written reading outwards and turns over by 180 degrees round
+   its own centre in the half second before it reaches the top and the bottom (0.625% of the 80 s turn), always
+   through level, never upside down; at the top and bottom it stands finished. One animation for all, as long as the
+   turn; the delay, -angle/360 of a turn, puts each at its own place on the circle, so names and ring stay in step.
+   Still: the left half stands turned over. */
+.ring-label { transform-box: view-box; animation: ring-upright var(--ring-turn) linear infinite;
+  animation-delay: calc(var(--ring-turn) * var(--angle) / -360); }
+.ring-label.flip { transform: rotate(-180deg); }
+@keyframes ring-upright {
+  0% { transform: rotate(0deg); }
+  49.375% { transform: rotate(0deg); animation-timing-function: ease-in-out; }
+  50% { transform: rotate(-180deg); }
+  99.375% { transform: rotate(-180deg); animation-timing-function: ease-in-out; }
+  100% { transform: rotate(-360deg); }
+}
+.hero-wheel:has(a:focus-visible) :is(.hero-ring, .ring-label) { animation-play-state: paused; }  /* keyboard only: a click and Back leaves it turning */
+@media (hover: hover) { .hero-wheel:hover :is(.hero-ring, .ring-label) { animation-play-state: paused; } }
+@media (prefers-reduced-motion: reduce) { .hero-ring, .ring-label { animation: none; } }
+.ring-seg { cursor: pointer; }
+.ring-seg path { fill: var(--accent-soft); stroke: #ffffff; stroke-width: 2; transition: fill .15s; }
+.ring-seg:nth-of-type(even) path { fill: var(--accent-mid); }
+.ring-seg text { font-size: 23px; font-weight: 600; fill: var(--accent-dark); pointer-events: none; }
+.ring-seg:hover path, .ring-seg:focus-visible path { fill: var(--accent); }
+.ring-seg:hover text, .ring-seg:focus-visible text { fill: var(--accent-ink); }
+.ring-seg:focus { outline: none; }
+.ring-seg:focus-visible path { stroke: var(--text); stroke-width: 5; }
+.ring-rim { fill: none; stroke: var(--accent); stroke-width: 4; pointer-events: none; }
+.ring-disc { fill: #ffffff; stroke: var(--border); stroke-width: 2; pointer-events: none; }
+.hero-mark { position: absolute; left: 23%; top: 23%; width: 54%; height: 54%; border-radius: 50%; }  /* a link to Know your nakshatra */
+.hero-mark img { display: block; width: 100%; height: 100%; }
+.hero-mark:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+.hero-name { display: block; width: 100%; height: auto; }
+@media (prefers-reduced-motion: reduce) { .ring-seg path { transition: none; } }
 /* the website's inner pages */
 .block { padding: 40px 0; }
 .block.alt { background: var(--surface-2); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
@@ -513,7 +551,7 @@ body.home > header.top { flex: none; }
   .hero-inner { grid-template-columns: 1fr; gap: 16px; text-align: center; }
   .hero-inner .row { justify-content: center; }
   .lead { margin-left: auto; margin-right: auto; }
-  .home-main .hero-logo { height: 160px; }
+  .home-main .hero-brand { width: min(340px, 100%); }
   .home-main .hero h1 { font-size: 30px; }
   .facts-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .facts-row b { font-size: 22px; }
@@ -600,23 +638,29 @@ body.home > header.top { flex: none; }
 .nak-centre circle { fill: #ffffff; stroke: var(--border); stroke-width: 2; }
 .nak-centre text { font-size: 18px; font-weight: 700; fill: var(--accent-dark); }
 @media (prefers-reduced-motion: reduce) { .nak-seg path { transition: none; } }
-.nak-cards { display: none; list-style: none; margin: 0; padding: 0; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
-.nak-cards a { display: flex; flex-direction: column; min-height: var(--tap); height: 100%; padding: 6px 10px; border: 1px solid var(--border);
+/* the 27 as cards: the wheel's stand-in in a narrow space, and Know your nakshatra's "Or choose a nakshatra" (.nak-list) */
+.nak-cards, .nak-list { display: none; list-style: none; margin: 0; padding: 0; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.nak-list { display: grid; }
+:is(.nak-cards, .nak-list) a { display: flex; flex-direction: column; min-height: var(--tap); height: 100%; padding: 6px 10px; border: 1px solid var(--border);
   border-radius: 10px; background: var(--surface-2); color: var(--muted); text-decoration: none; line-height: 1.3; }
-.nak-cards a.has { background: var(--accent-mid); border-color: transparent; color: var(--accent-dark); }
-.nak-cards a:hover, .nak-cards a.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.nak-cards .no { font-size: 13px; opacity: .8; }
-.nak-cards .c { font-size: 14px; }
+:is(.nak-cards, .nak-list) a.has { background: var(--accent-mid); border-color: transparent; color: var(--accent-dark); }
+:is(.nak-cards, .nak-list) a:hover, .nak-cards a.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+:is(.nak-cards, .nak-list) .no { font-size: 13px; opacity: .8; }
+:is(.nak-cards, .nak-list) .c { font-size: 14px; }
 @container (max-width: 519px) {
   .nak-svg { display: none; }
   .nak-cards { display: grid; }
 }
-/* the website's Nakshatra cattle page: the wheel, and the chosen nakshatra's animals beside it */
-.nak-layout { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 24px 40px; align-items: start; margin-top: 8px; }
-@media (max-width: 1000px) { .nak-layout { grid-template-columns: minmax(0, 1fr); } }
-.nak-panel { border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; background: var(--surface-2); }
-.nak-panel:focus { outline: none; }
-.block .nak-panel h2 { margin: 0 0 4px; }
+/* Know your nakshatra (templates/site_nakshatra.html): the result, the form, "Place not in the list", the 27 */
+.nak-know .card { max-width: 760px; }
+.nak-result { border-color: var(--accent); background: var(--accent-soft); }
+.block .nak-result h2 { margin: 0 0 2px; color: var(--accent-dark); }
+.nak-result h3 { margin: 20px 0 4px; }
+.nak-result .note { border-left: 4px solid var(--warn); padding: 6px 10px; background: var(--warn-soft); color: var(--text); }
+.nak-by-hand summary { cursor: pointer; font-weight: 600; color: var(--accent-dark); min-height: var(--tap); display: flex; align-items: center; }
+.nak-by-hand > .stack { margin-top: 8px; }
+.nak-choose { margin-top: 32px; }
+#animals:focus { outline: none; }
 .nak-animals { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 10px; }
 .nak-animals li { display: flex; align-items: center; gap: 12px; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .nak-animals li > span { display: flex; flex-direction: column; line-height: 1.35; min-width: 0; }
@@ -652,6 +696,7 @@ body.home > header.top { flex: none; }
 .milk-forms form { margin-top: 8px; }
 fieldset.weekdays, fieldset.orders-done, fieldset.choice { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 12px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
 fieldset.orders-done { flex-direction: column; margin: 12px 0; }
+fieldset.choice > p { flex: 1 1 100%; margin: 0; }  /* a hint under the boxes of a group: a line of its own */
 .month-nav { gap: 8px; margin-bottom: 12px; align-items: flex-end; }
 .month-nav .row { gap: 8px; }
 .month-nav .btn, .month-nav button { padding: 0 12px; font-size: 16px; }

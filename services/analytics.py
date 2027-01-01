@@ -330,6 +330,7 @@ SELECT (SELECT COUNT(DISTINCT customer_id) FROM running
          - COALESCE((SELECT SUM(m.amount) FROM milk_payments m WHERE m.date <= %(prev_end)s), 0) AS outstanding_prev,
        (SELECT COUNT(DISTINCT b.cattle_id) FROM breedings b JOIN cattle c ON c.id=b.cattle_id
          WHERE c.status='Active' AND b.pregnancy='Confirmed' AND b.actual_calving IS NULL
+           AND NOT EXISTS (SELECT 1 FROM calvings v WHERE v.cattle_id=b.cattle_id AND v.date > b.date)
            AND b.expected_calving <= %(calving_by)s) AS calvings,
        (SELECT COUNT(*) FROM milk_complaints WHERE status='Open') AS complaints,
        (SELECT COUNT(*) FROM vaccinations v JOIN cattle c ON c.id=v.cattle_id

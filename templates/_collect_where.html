@@ -1,0 +1,3 @@
+{# Where products are collected: the farm's address (BRAND_ADDRESS, as on the Contact page) when it is set, and
+   always the Contact page. #}
+<p class="collect-where small">{% if farm_address %}{{ _('Collect at: {address}.', address=farm_address) }} {% endif %}<a href="{{ url_for('site_contact') }}">{{ _('Address and phone on the Contact page') }}</a></p>

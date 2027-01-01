@@ -1,0 +1,68 @@
+{% extends "base.html" %}{% import "_left_names.html" as ln with context %}{% block title %}{{ _('Import finished') }}{% endblock %}
+{% block content %}
+{# The result: counts, "Please check", a closed "Left out" list with the reasons and the optional "Which animal is
+   this?" for unsure names, and a closed "Names you matched" list where a wrong choice is forgotten. #}
+<div class="row spread page-head"><h1>{{ _('Import finished') }}: {{ _(kind_name) }}</h1></div>
+<div class="card">
+  <p class="import-result"><b>{{ plural(counts.records, '{n} record saved', '{n} records saved') }}</b> <span class="muted">({{ f.filename }})</span></p>
+  <ul class="small">
+    {% if f.kind == 'cows' %}<li>{{ plural(counts.new_animals, '{n} new animal added to the register', '{n} new animals added to the register') }}</li>{% endif %}
+    <li>{{ _('{n} already in the app, skipped', n=counts.same) }}</li>
+    {% if counts.results %}<li>{{ plural(counts.results, '{n} service in the app got its result from the file', '{n} services in the app got their result from the file') }}</li>{% endif %}
+    {% if changed %}<li>{{ plural(changed|length, "{n} value changed to the file's", "{n} values changed to the file's") }}</li>{% endif %}
+    {% if counts.left_names %}<li>{{ plural(counts.left_names, '{n} name left out ({m} records)', '{n} names left out ({m} records)', m=counts.left_records) }}</li>{% endif %}
+    {% if counts.not_read %}<li>{{ plural(counts.not_read, '{n} row not saved', '{n} rows not saved') }}</li>{% endif %}
+    {% if data.delivery_notes %}<li>{{ plural(data.delivery_notes, '{n} line under DELIVERY DETAILS kept in the notes', '{n} lines under DELIVERY DETAILS kept in the notes') }}</li>{% endif %}
+  </ul>
+  <div class="actions">
+    {% if f.kind == 'milk' %}<a class="btn" href="{{ url_for('records', kind='milk') }}">{{ _('Open') }} {{ _('Milk production') }}</a>
+    {% elif f.kind == 'heats' %}<a class="btn" href="{{ url_for('records', kind='breeding') }}">{{ _('Open') }} {{ _('Breeding records') }}</a>
+    {% else %}<a class="btn" href="{{ url_for('cattle_list') }}">{{ _('Open') }} {{ _('Cattle register') }}</a>{% endif %}
+    <a class="btn ghost" href="{{ url_for('import_page') }}">{{ _('Import another file') }}</a>
+  </div>
+</div>
+
+{% if check %}
+<div class="card" id="please-check"><h2>{{ _('Please check') }}</h2>
+  <p class="muted small">{{ _('The file gives no sex for these new animals, so they are saved as Female.') }}</p>
+  <ul>{% for tag, cid in check %}<li><a href="{{ url_for('cattle_profile', cid=cid) }}">{{ tag }}</a></li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if changed %}
+<div class="card" id="changed"><h2>{{ _('Changed') }} ({{ changed|length }})</h2>
+  <ul class="small">{% for c in changed %}<li>{{ c.animal }}{% if c.day %}, {{ c.day }}{% endif %}: {{ c.what }}: {{ c.old }} → {{ c.new }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% set n_left = st.left|length + left_rows|length %}
+{% if n_left %}
+<details class="card" id="left-out"><summary><b>{{ _('Left out') }} ({{ n_left }})</b></summary>
+  {% if choices %}{{ ln.left_names(choices, animals) }}
+  {% endif %}
+  {% if left_rows %}<ul class="small">{% for m, link in left_rows %}<li>{{ say(m) }}{% if link %} <a href="{{ link }}">{{ _('Add milk by hand') }}</a>{% endif %}</li>{% endfor %}</ul>{% endif %}
+</details>
+{% endif %}
+
+{% if in_app_total %}
+<details class="card" id="not-in-file"><summary><b>{{ _('In the app, not in this file') }} ({{ in_app_total }})</b></summary>
+  <p class="muted small">{{ _('Records of these animals between their first and last day in the file. Records typed in the app are listed too. Nothing is deleted.') }}</p>
+  <div class="table-wrap cards-box"><table class="cards">
+    <thead><tr><th>{{ _('Animal') }}</th><th>{{ _('Date') }}</th><th>{{ _('What') }}</th><th>{{ _('Value') }}</th><th></th></tr></thead>
+    <tbody>{% for r in in_app %}<tr><td class="title">{{ r.animal }}</td><td class="nw" data-label="{{ _('Date') }}">{{ r.day }}</td>
+      <td data-label="{{ _('What') }}">{{ r.what }}</td><td data-label="{{ _('Value') }}">{{ r.value }}</td>
+      <td class="acts">{% if r.link %}<a href="{{ r.link }}">{{ _('Edit') }}</a>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if in_app_total > in_app|length %}<p class="muted small">{{ _('The newest {n} are shown.', n=in_app|length) }}</p>{% endif %}
+</details>
+{% endif %}
+
+{% if names %}
+<details class="card" id="matched"><summary><b>{{ _('Names you matched') }} ({{ names|length }})</b></summary>
+  <p class="muted small">{{ _('Names a person chose for an animal. Remove only forgets the name: no records are deleted.') }}</p>
+  <ul class="small">{% for n in names %}<li>{{ n.name }} → <a href="{{ url_for('cattle_profile', cid=n.id) }}">{{ n.tag_no }}</a>
+    <form method="post" action="{{ url_for('client_forget_name') }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="name_key" value="{{ n.name_key }}"><button class="sm ghost">{{ _('Remove') }}</button></form></li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% endblock %}

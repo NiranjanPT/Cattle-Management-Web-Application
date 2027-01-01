@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% import "_fields.html" as fx with context %}{% block title %}{{ _('Import from a file') }}{% endblock %}
+{% block content %}
+{# The list import: one row per animal or record, with templates. Not linked since the farm's files are the one
+   import (/import); kept with its tests at /import/lists. #}
+<div class="row spread page-head"><h1>{{ _('Import from a file') }}</h1></div>
+<div class="card"><form method="post" action="{{ url_for('list_import') }}" enctype="multipart/form-data" class="stack two">
+  <input type="hidden" name="csrf" value="{{ csrf_token }}">
+  {% call fx.field('kind', _('What the file holds')) %}<select name="kind">
+    {% for k, s in specs.items() %}<option value="{{ k }}" {{ 'selected' if k == spec.kind }}>{{ _(s.title) }}</option>{% endfor %}</select>{% endcall %}
+  {{ fx.field('file', _('File (.csv or .xlsx, up to 5 MB)'), '', 'file', true, hint=fx.file_lost('file'), accept='.csv,.xlsx', **{'data-max-bytes': MAX_UPLOAD}) }}
+  <p class="full muted small">{{ _('Animals are matched by their tag number. Every row is checked first and you see a preview: nothing is saved until you click Confirm import.') }}
+    {{ _('Up to {n} rows per file.', n=max_rows) }}</p>
+  <div class="full actions"><button>{{ _('Check the file') }}</button>
+    <a class="btn ghost" href="{{ url_for('cattle_list') if spec.kind == 'cattle' else url_for('records', kind=spec.kind) }}">{{ _('Cancel') }}</a></div>
+</form></div>
+<div class="card">
+  <h2>{{ _('Download template') }}</h2>
+  <p class="muted small">{{ _('An Excel file with the right column names, an example row and an Instructions sheet. Fill it in, then upload it here as .xlsx or as CSV UTF-8.') }}</p>
+  <div class="actions">{% for k, s in specs.items() %}
+    <a class="btn {{ '' if k == spec.kind else 'ghost' }}" href="{{ url_for('import_template', kind=k) }}">â¬‡ {{ _(s.title) }}</a>{% endfor %}</div>
+</div>
+{% endblock %}

@@ -1,0 +1,33 @@
+{# The left-out names with "Which animal is this?", on the result page and on the page the fill button shows.
+   choices: [{label, spellings, why (text), records, suggestions [(id, text)], new_ok, tag, name, pick, typed}];
+   animals: rows with tag_no, for the typed tag. Every field goes back with the form, so the fill button's page can
+   be drawn again without the file. #}
+{% macro left_names(choices, animals) -%}
+<form method="post" action="{{ url_for('client_names') }}" class="stack">
+  <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="count" value="{{ choices|length }}">
+  {% for c in choices %}{% set i = loop.index0 %}
+  <fieldset class="left-name"><legend><b>{{ c.label }}</b></legend>
+    {% if c.spellings|length > 1 %}<p class="small muted">{{ _('Also written as') }}: {{ c.spellings[1:]|join(', ') }}</p>{% endif %}
+    <p class="small">{{ c.why }} {{ plural(c.records, '{n} record left out.', '{n} records left out.') }}</p>
+    <input type="hidden" name="label_{{ i }}" value="{{ c.label }}"><input type="hidden" name="why_{{ i }}" value="{{ c.why }}">
+    <input type="hidden" name="records_{{ i }}" value="{{ c.records }}">
+    {% for s in c.spellings %}<input type="hidden" name="names_{{ i }}" value="{{ s }}">{% endfor %}
+    {% for cid, _t in c.suggestions %}<input type="hidden" name="sugg_{{ i }}" value="{{ cid }}">{% endfor %}
+    {% if c.new_ok %}<input type="hidden" name="new_{{ i }}" value="1"><input type="hidden" name="newtag_{{ i }}" value="{{ c.tag }}">
+    <input type="hidden" name="newname_{{ i }}" value="{{ c.name }}">{% endif %}
+    <label>{{ _('Which animal is this?') }}
+      <select name="pick_{{ i }}"><option value="">{{ _('Leave out') }}</option>
+        {% if c.new_ok %}<option value="new" {{ 'selected' if c.pick == 'new' }}>{{ _('Add as new cow: {tag}', tag=c.tag) }}</option>{% endif %}
+        {% for cid, t in c.suggestions %}<option value="{{ cid }}" {{ 'selected' if c.pick == cid|string }}>{{ t }}</option>{% endfor %}
+      </select></label>
+    <label>{{ _('Or the tag number of another animal') }} <input name="tag_{{ i }}" value="{{ c.typed }}" list="all-tags" autocomplete="off"></label>
+    <p class="small muted">{{ _('New animal? Add it under Cattle first, then import the same file again.') if not c.new_ok else _('"Add as new cow" adds it as a female cow, Active, with the tag and name from the file.') }}</p>
+  </fieldset>
+  {% endfor %}
+  <datalist id="all-tags">{% for a in animals %}<option value="{{ a.tag_no }}">{% endfor %}</datalist>
+  <div class="actions">{% if choices|selectattr('new_ok')|list %}<button class="ghost" name="action" value="fill">{{ _('Add all names not in the app as new cows') }}</button>{% endif %}
+    <button>{{ _('Save the choices') }}</button></div>
+  <p class="muted small">{{ _('A choice is remembered: import the same file again, and only the missing rows are added.') }}
+    {% if choices|selectattr('new_ok')|list %}{{ _('"Add all names not in the app as new cows" only fills in the choices; nothing is saved until you click Save the choices.') }}{% endif %}</p>
+</form>
+{%- endmacro %}

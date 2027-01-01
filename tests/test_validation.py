@@ -129,7 +129,7 @@ def csv_file(rows):
 
 
 def preview(b, kind, rows):
-    r = b.post("/import", {"kind": kind, "file": (io.BytesIO(csv_file(rows)), "f.csv")},
+    r = b.post("/import/lists", {"kind": kind, "file": (io.BytesIO(csv_file(rows)), "f.csv")},
                content_type="multipart/form-data")
     return text(r)
 

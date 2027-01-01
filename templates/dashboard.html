@@ -13,7 +13,7 @@
     <a class="btn sm" href="{{ url_for('cattle_form') }}">+ {{ _('Add cattle') }}</a>
     <details class="menu"><summary class="btn sm ghost">+ {{ _('Add record') }} <span aria-hidden="true">▾</span></summary><div class="menu-items">
       {% for k, l in kinds %}<a href="{{ url_for('record_form', kind=k, back=request.path) }}">{{ _(l) }}</a>{% endfor %}</div></details>
-    <a class="btn sm ghost" href="{{ url_for('import_page') }}">⬆ {{ _('Import CSV') }}</a>
+    {% if user.role == 'admin' %}<a class="btn sm ghost" href="{{ url_for('import_page') }}">⬆ {{ _('Import') }}</a>{% endif %}
     <details class="menu"><summary class="btn sm ghost">📊 {{ _('Reports') }} <span aria-hidden="true">▾</span></summary><div class="menu-items">
       <span class="menu-note">{{ _('Export to Excel') }}</span>
       <a href="{{ url_for('cattle_export', status='') }}">{{ _('Cattle register') }}</a>
@@ -84,6 +84,8 @@
       <td class="what">{% if e.kind == 'health' %}🩺 {{ _(e.what) }}{% if e.detail %}: {{ e.detail|dv }}{% endif %}
         {% elif e.kind == 'vaccine' %}💉 {{ _('Vaccinated') }}: {{ e.what|dv }}
         {% elif e.kind == 'service' %}🐂 {{ _(e.what) }}
+        {% elif e.kind == 'heat' %}🔔 {{ _('Heat') }}
+        {% elif e.kind == 'abortion' %}⚠ {{ _('Abortion') }}
         {% else %}🐄 {{ _('Calved') }}{% if e.detail %} ({{ _('Calf {tag}', tag=e.detail) }}){% endif %}{% endif %}</td></tr>{% endfor %}</table></div>
     {% else %}<p class="muted">{{ _('No events recorded yet.') }}</p>{% endif %}
   </section>

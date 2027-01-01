@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{# One screen, no scrolling on a laptop: the header, the hero, the Nakshatra cattle band and the facts strip.
-   Everything else is on its own page: About us, Nakshatra cattle, Products, How to order, Contact. #}
+{# The header, the hero (the turning nakshatra ring round the logo, the tagline and the two order buttons: all of it
+   above the fold on a laptop), the Nakshatra cattle band and the facts strip.
+   Everything else is on its own page: About us, Know your nakshatra, Products, Contact. #}
 {% block title %}{{ _('Pure A2 milk from desi cows') }}{% endblock %}
 {% block head %}
-<meta name="description" content="{{ _('VrushaA2 Dairy Tech Pvt. Ltd.: A2 milk, ghee and dairy products from desi cows, delivered to your door.') }}">
+<meta name="description" content="{{ _('VrushaA2 Dairy Tech Pvt. Ltd.: A2 milk delivered to your home, and ghee and dairy products from desi cows.') }}">
 <meta property="og:title" content="{{ _(COMPANY) }}">
 <meta property="og:image" content="{{ url_for('static', filename='brand/logo-full.png', _external=True) }}">
 {% endblock %}
@@ -12,8 +13,7 @@
 <main id="content" class="site home-main" tabindex="-1">
 <div class="wrap">{% include "_flashes.html" %}</div>
 <section class="hero" aria-labelledby="hero-title"><div class="wrap hero-inner">
-  <img class="hero-logo" src="{{ url_for('static', filename='brand/logo-full.svg') }}" width="525" height="364"
-       alt="{{ _(COMPANY) }}: {{ _(TAGLINE) }}">
+  {% include "_nakshatra_ring.html" %}
   <div class="hero-text">
     <p class="eyebrow">{{ _(COMPANY) }}</p>
     <h1 id="hero-title">{{ _(TAGLINE) }}</h1>
@@ -36,13 +36,13 @@
     <p>{{ _('Our speciality: every cow and bull at VrushaA2 is registered under the nakshatra it was born in, following the Hindu calendar.') }}
       {% if stats.nakshatras %}<b>{{ _('Animals in {n} of 27 nakshatras.', n=stats.nakshatras) }}</b>{% endif %}</p>
   </div>
-  <a class="btn" href="{{ url_for('site_nakshatra') }}">{{ _('See the nakshatra wheel') }} <span aria-hidden="true">→</span></a>
+  <a class="btn" href="{{ url_for('site_nakshatra') }}">{{ _('Know your nakshatra') }} <span aria-hidden="true">→</span></a>
 </div></section>
 <section class="facts-band" aria-label="{{ _('About the farm') }}"><div class="wrap facts-row">
   {% if stats.cattle %}<div><b>{{ stats.cattle }}</b><span>{{ _('desi cattle in our care') }}</span></div>{% endif %}
   {% if stats.products %}<div><b>{{ stats.products }}</b><span>{{ _('dairy products') }}</span></div>{% endif %}
   <div><b>A2</b><span>{{ _('milk from indigenous breeds') }}</span></div>
-  <div><b>₹</b><span>{{ _('pay on delivery') }}</span></div>
+  <div><b>₹</b><span>{{ _('pay when you receive your order') }}</span></div>
 </div></section>
 </main>
 {% endblock %}

@@ -111,12 +111,6 @@ def place(b, day=DAY, slot="Evening", **extra):
                             **extra})
 
 
-def home_delivery(a, on):
-    with a.app.app_context():
-        a.get_db().execute("INSERT INTO settings (key, value) VALUES ('home_delivery', %s) ON CONFLICT (key)"
-                           " DO UPDATE SET value=EXCLUDED.value", ("on" if on else "off",))
-
-
 def last_order(a):
     return one(a, "SELECT * FROM orders ORDER BY id DESC LIMIT 1")
 
@@ -240,14 +234,13 @@ def test_the_cutoff_message_in_marathi(fresh_db, farm, clock):
 
 def test_milk_and_ghee_make_one_waiting_order_and_only_ghee_stock_is_taken(fresh_db, farm):
     a, meera = fresh_db, login(fresh_db, "meera", "meera123")
-    home_delivery(a, True)
     empty(meera)
     meera.post(f"/cart/add/{farm['cow']}", {"qty": "1.5"})
     meera.post(f"/cart/add/{farm['buffalo']}", {"qty": "2"})
     meera.post(f"/cart/add/{farm['ghee']}", {"qty": "2"})
     cart = text(meera.get("/cart"))
     assert 'name="bill_with_milk"' not in cart and "The order waits for the farm to approve it." in cart
-    assert 'name="pickup"' not in cart  # home delivery is on
+    assert 'name="pickup"' not in cart  # milk is always delivered: nothing to tick
     r = place(meera, notes="Ring twice")
     page = follow(meera, r)
     o = last_order(a)
@@ -266,12 +259,10 @@ def test_milk_and_ghee_make_one_waiting_order_and_only_ghee_stock_is_taken(fresh
     page = text(meera.get(f"/orders/{o['id']}"))
     assert "दुधाचा दिवस" in page and "संध्याकाळ" in page
     meera.get("/lang/en")
-    home_delivery(a, False)
 
 
 def test_a_changed_price_is_shown_and_nothing_is_ordered(fresh_db, farm):
     a, meera, admin = fresh_db, login(fresh_db, "meera", "meera123"), login(fresh_db, "admin", "admin123")
-    home_delivery(a, True)
     empty(meera)
     meera.post(f"/cart/add/{farm['buffalo']}", {"qty": "1"})
     meera.post(f"/cart/add/{farm['ghee']}", {"qty": "1"})
@@ -306,12 +297,10 @@ def test_a_changed_price_is_shown_and_nothing_is_ordered(fresh_db, farm):
     assert items(a, last_order(a)["id"]) == [("Bilona ghee", D(1), D("120.00")), ("Buffalo milk", D(1), D("73.00"))]
     with a.app.app_context():
         a.ex("DELETE FROM milk_prices WHERE product_id=%s AND effective_from=%s", (farm["buffalo"], DAY))
-    home_delivery(a, False)
 
 
 def test_hidden_or_unpriced_milk_is_named_and_cannot_be_ordered_and_old_carts_open(fresh_db, farm):
     a, meera = fresh_db, login(fresh_db, "meera", "meera123")
-    home_delivery(a, True)
     empty(meera)
     with meera.client.session_transaction() as s:  # a cart from before this update: milk in whole numbers, no day
         s["cart"] = {str(farm["unpriced"]): 2, str(farm["ghee"]): 1}
@@ -348,43 +337,53 @@ def test_hidden_or_unpriced_milk_is_named_and_cannot_be_ordered_and_old_carts_op
     assert "आता ऑर्डर करता येत नाही: विक्रीसाठी नाही" in text(meera.get("/cart"))
     meera.get("/lang/en")
     empty(meera)
-    home_delivery(a, False)
 
 
-def test_with_home_delivery_off_the_customer_confirms_collecting_from_the_farm(fresh_db, farm):
+def test_milk_is_delivered_products_alone_are_collected_and_both_come_with_the_milk(fresh_db, farm):
+    """No switch: milk is always delivered home (the address needed, nothing to tick); an order with milk and
+    products comes whole with the milk; products alone are collected at the farm (no address needed)."""
     a, meera = fresh_db, login(fresh_db, "meera", "meera123")
-    home_delivery(a, False)
     empty(meera)
+    # milk alone
     meera.post(f"/cart/add/{farm['cow']}", {"qty": "1"})
     page = text(meera.get("/cart"))
-    assert "No home delivery available for now. You can still order milk and collect it from the farm." in page
-    assert "I will collect it from the farm</label>" in page  # milk only: no "(the whole order)"
+    assert "Delivered to your home, morning or evening." in page and 'name="pickup"' not in page
+    assert "Your other products come with the milk." not in page and "No home delivery" not in page
     before = orders(a)
-    page = text(place(meera))
-    assert beside(page, "pickup") == "There is no home delivery for now: tick that you will collect the order from the farm."
-    assert orders(a) == before
+    page = text(meera.post("/cart", {**cart_form(meera), "action": "checkout", "milk_date": DAY, "milk_slot": "Evening",
+                                      "phone": DETAILS["phone"], "address": ""}))
+    assert beside(page, "address") == "Please enter the delivery address." and orders(a) == before  # a missing address
+    page = follow(meera, place(meera))
+    o = last_order(a)
+    assert (o["farm_pickup"], o["milk_slot"], o["address"]) == (0, "Evening", DETAILS["address"])
+    assert "Home delivery" in page and "Collect from the farm" not in page and "You will collect" not in page
+    # milk and ghee together: one delivered order
+    meera.post(f"/cart/add/{farm['cow']}", {"qty": "1"})
+    meera.post(f"/cart/add/{farm['ghee']}", {"qty": "1"})
+    assert "Your other products come with the milk." in text(meera.get("/cart"))
+    follow(meera, place(meera))
+    o = last_order(a)
+    assert (o["farm_pickup"], o["milk_slot"]) == (0, "Evening") and len(items(a, o["id"])) == 2
+    # ghee alone: collected at the farm, no address asked or needed
+    meera.post(f"/cart/add/{farm['ghee']}", {"qty": "1"})
+    page = text(meera.get("/cart"))
+    assert "<b>Collect at the farm.</b>" in page and 'href="/contact"' in page and 'name="address"' not in page
+    assert "Pay when you collect. Phone is required." in page
+    page = follow(meera, meera.post("/cart", {**cart_form(meera), "action": "checkout", "phone": DETAILS["phone"]}))
+    o = last_order(a)
+    assert (o["farm_pickup"], o["milk_slot"], o["expected_delivery"], o["address"]) == (1, None, None, None)
+    assert "You will collect the order at the farm. The farm gives you the day and time when it approves it." in page
+    assert "<b>Collect from the farm</b>" in page and "Total (pay when you collect)" in page
     meera.get("/lang/mr")
-    page = text(place(meera))
-    assert beside(page, "pickup") == "सध्या घरपोच सेवा नाही: तुम्ही ऑर्डर फार्मवरून घेऊन जाल यावर खूण करा."
-    assert "मी फार्मवरून घेऊन जाईन" in page
+    meera.post(f"/cart/add/{farm['ghee']}", {"qty": "1"})
+    page = text(meera.get("/cart"))
+    assert "फार्मवरून घेऊन जा." in page and "घेऊन जाताना पैसे द्या. फोन आवश्यक आहे." in page
     meera.get("/lang/en")
-    meera.post(f"/cart/add/{farm['ghee']}", {"qty": "1"})
-    assert "I will collect it from the farm (the whole order)" in text(meera.get("/cart"))
-    page = follow(meera, place(meera, pickup="1"))
-    o = last_order(a)
-    assert orders(a) == before + 1 and (o["farm_pickup"], o["status"], o["milk_slot"]) == (1, "Pending", "Evening")
-    assert "You will collect the order from the farm." in page and "<dd><b>Collect from the farm</b>" in page
-    # ghee alone, delivery off: as before, no box to tick, no pickup mark
-    meera.post(f"/cart/add/{farm['ghee']}", {"qty": "1"})
-    assert 'name="pickup"' not in text(meera.get("/cart"))
-    follow(meera, meera.post("/cart", {**cart_form(meera), "action": "checkout", **DETAILS}))
-    o = last_order(a)
-    assert (o["farm_pickup"], o["milk_slot"], o["expected_delivery"]) == (0, None, None)
+    empty(meera)
 
 
 def test_a_double_click_makes_one_order(fresh_db, farm):
     a, meera = fresh_db, login(fresh_db, "meera", "meera123")
-    home_delivery(a, True)
     empty(meera)
     meera.post(f"/cart/add/{farm['buffalo']}", {"qty": "1"})
     meera.post("/cart", {**cart_form(meera), "action": "update", "milk_date": DAY, "milk_slot": "Morning"})
@@ -412,7 +411,6 @@ def test_a_double_click_makes_one_order(fresh_db, farm):
 
 def test_two_clicks_at_the_same_moment_make_one_order(fresh_db, farm):
     a, meera = fresh_db, login(fresh_db, "meera", "meera123")
-    home_delivery(a, True)
     empty(meera)
     meera.post(f"/cart/add/{farm['cow']}", {"qty": "3"})
     meera.post("/cart", {**cart_form(meera), "action": "update", "milk_date": DAY, "milk_slot": "Evening"})
@@ -435,12 +433,10 @@ def test_two_clicks_at_the_same_moment_make_one_order(fresh_db, farm):
     for t in threads:
         t.join()
     assert answers == [302, 302] and orders(a) == before + 1
-    home_delivery(a, False)
 
 
 def test_an_order_with_milk_is_paid_on_delivery_never_on_the_milk_bill(fresh_db, farm):
     a, admin, gopal = fresh_db, login(fresh_db, "admin", "admin123"), login(fresh_db, "gopal", "gopal123")
-    home_delivery(a, True)
     admin.post("/admin/milk/subscriptions/new", {"customer_id": farm["gopal"], "product_id": farm["cow"], "qty": "1",
                                                  "frequency": "daily", "slot": "Morning", "start_date": "2026-12-11"})
     gopal.post(f"/cart/add/{farm['ghee']}", {"qty": "1"})
@@ -450,7 +446,21 @@ def test_an_order_with_milk_is_paid_on_delivery_never_on_the_milk_bill(fresh_db,
     assert 'name="bill_with_milk"' not in page and "Pay on delivery. Phone and address are required." in page
     follow(gopal, place(gopal, bill_with_milk="1"))
     assert last_order(a)["bill_with_milk"] == 0
-    home_delivery(a, False)
+    # a subscriber's ghee "with my milk": delivered with the subscription, so the address is needed; not ticked, it
+    # is collected at the farm like anyone's
+    gopal.post(f"/cart/add/{farm['ghee']}", {"qty": "1"})
+    page = text(gopal.get("/cart"))
+    assert "Deliver with my milk and add to my monthly bill" in page and "Needed when it comes with your milk." in page
+    before = orders(a)
+    page = text(gopal.post("/cart", {**cart_form(gopal), "action": "checkout", "phone": DETAILS["phone"], "address": "",
+                                      "bill_with_milk": "1"}))
+    assert beside(page, "address") == "Please enter the delivery address." and orders(a) == before
+    follow(gopal, gopal.post("/cart", {**cart_form(gopal), "action": "checkout", **DETAILS, "bill_with_milk": "1"}))
+    o = last_order(a)
+    assert (o["bill_with_milk"], o["farm_pickup"], o["address"]) == (1, 0, DETAILS["address"])
+    gopal.post(f"/cart/add/{farm['ghee']}", {"qty": "1"})
+    follow(gopal, gopal.post("/cart", {**cart_form(gopal), "action": "checkout", "phone": DETAILS["phone"]}))
+    assert (last_order(a)["bill_with_milk"], last_order(a)["farm_pickup"]) == (0, 1)
 
 
 # ------------------------------------------------------------------ B. staff limits
@@ -485,7 +495,6 @@ def test_only_the_admin_adds_products_and_changes_prices(fresh_db, farm):
 
 def test_only_the_admin_confirms_or_cancels_and_staff_mark_confirmed_orders_delivered(fresh_db, farm):
     a, staff, admin = fresh_db, login(fresh_db, "staff", "staff123"), login(fresh_db, "admin", "admin123")
-    home_delivery(a, True)
     meera = login(a, "meera", "meera123")
     empty(meera)
     meera.post(f"/cart/add/{farm['cow']}", {"qty": "2"})
@@ -524,4 +533,3 @@ def test_only_the_admin_confirms_or_cancels_and_staff_mark_confirmed_orders_deli
     assert stock(a, farm["ghee"]) == ghee + 2 and stock(a, farm["cow"]) == 0
     admin.post(url, {"status": "Confirmed", "expected_delivery": DAY})  # un-cancelled: taken again
     assert stock(a, farm["ghee"]) == ghee and stock(a, farm["cow"]) == 0
-    home_delivery(a, False)

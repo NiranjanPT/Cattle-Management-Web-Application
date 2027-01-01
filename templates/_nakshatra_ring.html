@@ -1,0 +1,26 @@
+{# The home page's logo: the 27 nakshatras as a slowly turning ring (CSS only; still for reduced motion, paused on
+   hover and for keyboard focus), the round mark still and upright in the middle (a link to Know your nakshatra),
+   and the name and tagline below.
+   ring: segments from nak.ring(); each opens its nakshatra's cattle (/nakshatra/<key>). The ring is clipped to its
+   circle (.hero-wheel), so its turning corners never stick out. #}
+<div class="hero-brand">
+  <div class="hero-wheel">
+    <svg class="hero-ring" viewBox="0 0 720 720" role="group" aria-label="{{ _('Nakshatra wheel: our active cattle in each of the 27 nakshatras') }}">
+      {% for s in ring %}
+      <a href="{{ s.href }}" class="ring-seg" aria-label="{{ s.name }}">
+        <path d="{{ s.path }}"/>
+        <g class="ring-label{{ ' flip' if s.flip }}" style="--angle: {{ s.angle }}; transform-origin: {{ s.lx }}px {{ s.ly }}px">
+        <text x="{{ s.lx }}" y="{{ s.ly }}" transform="rotate({{ s.rotate }} {{ s.lx }} {{ s.ly }})" text-anchor="middle" dominant-baseline="central">
+          {%- if s.lines|length == 2 -%}
+          <tspan x="{{ s.lx }}" dy="-0.5em">{{ s.lines[0] }}</tspan><tspan x="{{ s.lx }}" dy="1em">{{ s.lines[1] }}</tspan>
+          {%- else %}{{ s.name }}{% endif -%}
+        </text></g>
+      </a>
+      {% endfor %}
+      <g aria-hidden="true"><circle class="ring-rim" cx="360" cy="360" r="350"/><circle class="ring-disc" cx="360" cy="360" r="200"/></g>
+    </svg>
+    <a class="hero-mark" href="{{ url_for('site_nakshatra') }}" aria-label="{{ _('Know your nakshatra') }}"><img src="{{ url_for('static', filename='brand/logo-mark.svg') }}" width="235" height="235" alt=""></a>
+  </div>
+  <img class="hero-name" src="{{ url_for('static', filename='brand/logo-name.svg') }}" width="525" height="122"
+       alt="{{ _(COMPANY) }}: {{ _(TAGLINE) }}">
+</div>

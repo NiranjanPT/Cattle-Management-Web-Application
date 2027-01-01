@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 from datetime import date
+from decimal import Decimal
 
 import psycopg
 import pytest
@@ -17,14 +18,15 @@ from conftest import ROOT, TEST_URL, alembic, reset_db
 TABLES = {"users", "cattle", "products", "orders", "order_items", "health_records", "vaccinations", "feedings",
           "breedings", "milk_records", "tasks", "task_animals", "text_translations", "settings", "task_events",
           "milk_subscriptions", "milk_subscription_terms", "milk_pauses", "milk_prices", "milk_day_requests",
-          "milk_deliveries", "milk_complaints", "milk_payments", "milk_plan_requests"}
+          "milk_deliveries", "milk_complaints", "milk_payments", "milk_plan_requests", "heats", "calvings",
+          "animal_names", "import_files"}
 
 
 MIGRATIONS = ["0001_initial_schema.py", "0002_tasks.py", "0003_text_translations.py", "0004_user_city_pincode.py",
               "0005_order_expected_delivery.py", "0006_home_delivery.py", "0007_breeding_reminders_genetics.py",
               "0008_task_review.py", "0009_cattle_nakshatra.py", "0010_milk_subscriptions.py",
               "0011_milk_unique_translation_fixes.py", "0012_payment_request_id.py",
-              "0013_milk_orders_approval.py"]  # in order
+              "0013_milk_orders_approval.py", "0014_client_import.py"]  # in order
 
 
 def _migration_module(name="0001_initial_schema.py"):
@@ -412,3 +414,156 @@ def test_0013_waiting_and_rejected_milk_is_never_delivered_or_billed(empty_db, f
         assert {r["subscription_id"] for r in a.q("SELECT subscription_id FROM milk_deliveries")} == {running}
         bill = a._bill_summary(date(2026, 12, 1), date(2026, 12, 31), p["uid"])[0]
         assert (bill["litres"], bill["milk"], bill["due"]) == (20, 1800, 1800)
+
+
+# ---- 0014: room for the client's own Excel files
+
+OLD_0014 = ("cattle", "health_records", "milk_records", "breedings")
+NEW_0014 = ("heats", "calvings", "animal_names", "import_files")
+
+
+def _herd(c):
+    """A cow with a treatment, milk of 2.25 and 5 litres and a service; her calf. As the live code (512f306) saves them."""
+    cow = _insert(c, "cattle", tag_no="C-1", name="Gauri", sex="Female", dob=date(2020, 5, 1), nakshatra="mula")
+    calf = _insert(c, "cattle", tag_no="C-2", sex="Female", dam_id=cow)
+    _insert(c, "health_records", cattle_id=cow, date=date(2026, 12, 1), kind="Treatment", treatment="Tablets", cost=150)
+    for session, litres in (("Morning", "2.25"), ("Evening", "5")):
+        _insert(c, "milk_records", cattle_id=cow, date=date(2026, 12, 1), session=session, litres=Decimal(litres))
+    service = _insert(c, "breedings", cattle_id=cow, date=date(2026, 3, 1), method="AI")
+    return cow, calf, service
+
+
+def _name(c, key, cattle_id):
+    c.execute("INSERT INTO animal_names (name_key, name, cattle_id) VALUES (%s, %s, %s)", (key, key.title(), cattle_id))
+
+
+def _count_all(c, tables):
+    return {t: c.execute(f"SELECT count(*) AS n FROM {t}").fetchone()["n"] for t in tables}
+
+
+def test_migration_0014_keeps_what_is_there(empty_db):
+    alembic("downgrade", "base")
+    alembic("upgrade", "0013")
+    with _connect(empty_db) as c:
+        cow = _herd(c)[0]
+        before = _everything(c, OLD_0014)
+    alembic("upgrade", "0014")
+    with _connect(empty_db) as c:
+        after = _everything(c, OLD_0014)
+        for table in OLD_0014:
+            for old, now in zip(before[table], after[table], strict=True):
+                assert {k: now[k] for k in old} == old, table
+        assert {(r["other_name"], r["birth_time"], r["left_on"], r["left_note"]) for r in after["cattle"]} == {(None,) * 4}
+        assert [r["date_to"] for r in after["health_records"]] == [None]
+        assert [r["litres"] for r in after["milk_records"]] == [Decimal("2.25"), Decimal("5")]
+        _insert(c, "milk_records", cattle_id=cow, date=date(2026, 12, 2), session="Morning", litres=Decimal("2.125"))
+        assert c.execute("SELECT litres FROM milk_records WHERE date='2026-12-02'").fetchone()["litres"] == Decimal("2.125")
+        assert _count_all(c, NEW_0014) == dict.fromkeys(NEW_0014, 0)
+
+
+def test_migration_0014_refuses_wrong_rows(empty_db):
+    def refused(error, rule, fn, *args, **kw):
+        with pytest.raises(error) as e:
+            fn(*args, **kw)
+        assert e.value.diag.constraint_name == rule or rule is None
+
+    check, unique = psycopg.errors.CheckViolation, psycopg.errors.UniqueViolation
+    with _connect(empty_db) as c:
+        cow, calf, service = _herd(c)
+        day = date(2026, 12, 1)
+        refused(check, "health_records_date_to", _insert, c, "health_records", cattle_id=cow, date=day, kind="Treatment",
+                date_to=date(2026, 11, 30))
+        _insert(c, "health_records", cattle_id=cow, date=day, kind="Treatment", date_to=day)  # one day, written from-to
+
+        _insert(c, "heats", cattle_id=cow, date=day)
+        refused(unique, "heats_cattle_id_date_key", _insert, c, "heats", cattle_id=cow, date=day)
+        _insert(c, "heats", cattle_id=calf, date=day)  # another animal on the same day
+
+        twin = {"cattle_id": cow, "date": day, "kind": "Delivery", "calf_sex": "Female", "nakshatra": "rohini"}
+        _insert(c, "calvings", calf_id=calf, breeding_id=service, **twin)
+        _insert(c, "calvings", **twin)  # twins: two on the same day
+        _insert(c, "calvings", cattle_id=cow, date=date(2025, 1, 1), kind="Abortion")
+        for wrong in ({"kind": "Birth"}, {"calf_sex": "Calf"}, {"nakshatra": "pluto"}):
+            refused(check, None, _insert, c, "calvings", **{**twin, **wrong})
+        refused(psycopg.errors.NotNullViolation, None, _insert, c, "calvings", cattle_id=cow, date=day)  # no kind
+
+        _name(c, "gauri", cow)
+        refused(unique, "animal_names_pkey", _name, c, "gauri", calf)
+
+        admin = _insert(c, "users", username="boss", password_hash="x", full_name="Boss", role="admin")
+        file = {"user_id": admin, "kind": "milk", "filename": "milk.xlsx", "data": b"PK\x03\x04"}
+        f = _insert(c, "import_files", nonce="n1", **file)
+        row = c.execute("SELECT choices, created_at FROM import_files WHERE id=%s", (f,)).fetchone()
+        assert row["choices"] == {} and row["created_at"] is not None
+        refused(unique, "import_files_nonce_key", _insert, c, "import_files", nonce="n1", **file)
+
+
+def test_migration_0014_deleting_an_animal_or_user(empty_db):
+    with _connect(empty_db) as c:
+        cow, calf, service = _herd(c)
+        other = _insert(c, "cattle", tag_no="C-3", sex="Female")
+        for animal in (cow, other):
+            _insert(c, "heats", cattle_id=animal, date=date(2026, 12, 1))
+            _name(c, f"name-{animal}", animal)
+        born = _insert(c, "calvings", cattle_id=cow, date=date(2026, 12, 1), kind="Delivery", calf_id=calf,
+                       breeding_id=service)
+        _insert(c, "calvings", cattle_id=other, date=date(2026, 12, 1), kind="Abortion")
+        c.execute("DELETE FROM breedings WHERE id=%s", (service,))
+        c.execute("DELETE FROM cattle WHERE id=%s", (calf,))
+        assert c.execute("SELECT calf_id, breeding_id FROM calvings WHERE id=%s", (born,)).fetchone() == \
+            {"calf_id": None, "breeding_id": None}  # the calving stays on the mother's record
+        c.execute("DELETE FROM cattle WHERE id=%s", (cow,))
+        for table in ("heats", "calvings", "animal_names"):
+            assert {r["cattle_id"] for r in c.execute(f"SELECT cattle_id FROM {table}")} == {other}, table
+        admin = _insert(c, "users", username="boss", password_hash="x", full_name="Boss", role="admin")
+        _insert(c, "import_files", nonce="n1", user_id=admin, kind="milk", filename="milk.xlsx", data=b"x")
+        c.execute("DELETE FROM users WHERE id=%s", (admin,))
+        assert _count_all(c, ["import_files"]) == {"import_files": 0}
+
+
+def test_migration_0014_undo_with_new_rows_and_upgrade_again(empty_db):
+    alembic("downgrade", "base")
+    alembic("upgrade", "0013")
+    with _connect(empty_db) as c:
+        shape_0013 = _shape(c)
+    alembic("upgrade", "0014")
+    with _connect(empty_db) as c:
+        shape_0014 = _shape(c)
+        cow, calf, service = _herd(c)
+        c.execute("UPDATE cattle SET other_name='Moti', birth_time='6-7 AM', left_on='2026-12-20', left_note='Sold'"
+                  " WHERE id=%s", (calf,))
+        c.execute("UPDATE health_records SET date_to='2026-12-05'")
+        _insert(c, "milk_records", cattle_id=cow, date=date(2026, 12, 2), session="Morning", litres=Decimal("2.125"))
+        _insert(c, "heats", cattle_id=cow, date=date(2026, 11, 1))
+        _insert(c, "calvings", cattle_id=cow, date=date(2026, 12, 1), kind="Delivery", calf_id=calf, breeding_id=service)
+        _name(c, "gauri", cow)
+        admin = _insert(c, "users", username="boss", password_hash="x", full_name="Boss", role="admin")
+        _insert(c, "import_files", nonce="n1", user_id=admin, kind="milk", filename="milk.xlsx", data=b"x")
+        before = _everything(c, OLD_0014)
+    alembic("downgrade", "0013")
+    with _connect(empty_db) as c:
+        assert _shape(c) == shape_0013  # nothing of 0014 is left
+        after = _everything(c, OLD_0014)
+        for table in OLD_0014:
+            kept = lambda row: {k: row[k] for k in after[table][0] if k != "litres"}  # noqa: E731
+            assert [kept(r) for r in after[table]] == [kept(r) for r in before[table]], table
+        assert [str(r["litres"]) for r in after["milk_records"]] == ["2.25", "5.00", "2.13"]  # the third decimal rounds
+    alembic("upgrade", "0014")
+    with _connect(empty_db) as c:
+        assert _shape(c) == shape_0014
+        now = _everything(c, OLD_0014)
+        assert {(r["other_name"], r["left_on"]) for r in now["cattle"]} == {(None, None)}
+        assert [r["date_to"] for r in now["health_records"]] == [None]
+        assert _count_all(c, NEW_0014) == dict.fromkeys(NEW_0014, 0)
+
+
+def test_calvings_take_the_same_nakshatras_as_cattle(empty_db):
+    from services import nakshatra as nak
+    with _connect(empty_db) as c:
+        rules = c.execute("SELECT conrelid::regclass::text AS t, pg_get_constraintdef(oid) AS def FROM pg_constraint"
+                          " WHERE contype='c' AND conrelid IN ('cattle'::regclass, 'calvings'::regclass)"
+                          " AND pg_get_constraintdef(oid) LIKE '%nakshatra%'").fetchall()
+    defs = {r["t"]: r["def"] for r in rules}
+    assert len(rules) == 2 and set(defs) == {"cattle", "calvings"}
+    assert defs["calvings"] == defs["cattle"]
+    assert re.findall(r"'(\w+)'", defs["calvings"]) == nak.KEYS

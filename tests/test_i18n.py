@@ -30,11 +30,11 @@ def _template_texts():
 
 
 def _code_texts():
-    """Texts passed to tr() in app.py and services/ (bulk_io, nakshatra, milk), and bulk_io's messages, msg()."""
+    """Texts passed to tr() in app.py and services/ (bulk_io, client_io, nakshatra, milk), and their messages, msg()."""
     found = set()
     for name in ("app.py", os.path.join("services", "bulk_io.py"), os.path.join("services", "checks.py"),
-                 os.path.join("services", "nakshatra.py"),
-                 os.path.join("services", "milk.py")):
+                 os.path.join("services", "nakshatra.py"), os.path.join("services", "client_io.py"),
+                 os.path.join("services", "milk.py"), os.path.join("services", "animal_export.py")):
         s = open(os.path.join(ROOT, name), encoding="utf-8").read()
         found |= {"".join(re.findall(r'"([^"]*)"', m)) for m in re.findall(r'\b(?:tr|msg)\(((?:"[^"]*"\s*)+)', s)}
     return found
@@ -51,6 +51,12 @@ def _data_texts(app):
         for _, label, _, options in cfg["fields"]:
             out |= {label, label.replace(" (blank = auto)", ""), *(options or [])}
     out |= {label for label, _ in app.USER_SORTS.values()}
+    ax = app.animal_export  # the export with filters: its headings, groups, results and the nakshatra basis
+    out |= {*ax.LABELS.values(), *(t for _, t in ax.GROUPS), *ax.RESULTS, *ax.METHODS, "Typed", "Birth time",
+            "Approximate (no birth time)", "Animals", "Services", "Filters", "Filter", "Value", "Note", "Date",
+            "Actual calving", "Birth date", "Age", "Insemination (service)", "Semen or bull", "Only the latest service",
+            "Search", "Sex", "Status", "All", "Stage", "Expected calving", "Last calving", "Milk in a period",
+            "years", "months", "Not known"}
     out |= {*app.breeding.TITLES.values(), *app.breeding.STATUS_LABELS.values(), *app.breeding.DRY_LABELS,
             app.breeding.REINSEMINATE, *app.breeding.STAGES.values(), *app.PURITY, *app.A2_STATUSES,
             *app.taskflow.STATUS_LABELS.values(), *app.taskflow.ACTIONS.values()}
@@ -96,13 +102,13 @@ def test_website_for_visitors(fresh_db):
     b = Browser(fresh_db.app.test_client())
     page = b.get("/").get_data(as_text=True)
     assert "VrushaA2 Dairy Tech" in page and "From sanskar to prosperity" in page
-    assert "brand/logo-full.svg" in page and 'href="/login"' in page and 'href="/login?next=/shop"' in page
-    assert 'href="/register"' in b.get("/how-to-order").get_data(as_text=True)  # signing up is explained there
+    assert "brand/logo-mark.svg" in page and "brand/logo-name.svg" in page and 'href="/login"' in page and 'href="/login?next=/shop"' in page
+    assert 'href="/register"' in b.get("/login").get_data(as_text=True)  # signing up: from Log in
     assert "Gaushala" not in page
     assert b.get("/static/brand/logo-mark.svg").status_code == 200
 
 
-@pytest.mark.parametrize("name", ["logo-mark.svg", "logo-full.svg"])
+@pytest.mark.parametrize("name", ["logo-mark.svg", "logo-full.svg", "logo-name.svg"])
 def test_logo_is_valid_svg(name):
     # browsers show nothing for an SVG that is not well-formed XML (e.g. an undeclared namespace prefix)
     root = ElementTree.parse(os.path.join(ROOT, "static", "brand", name)).getroot()

@@ -131,11 +131,22 @@ def test_orders_by_the_customers_city(fresh_db, town):
 
 
 def test_the_cart_fills_in_the_delivery_address(fresh_db, town):
+    """Milk is delivered, so its cart fills in the customer's address; products alone are collected at the farm and
+    ask for none."""
     b = login(fresh_db, "chitra", "chitra123")
     with fresh_db.app.app_context():
         pid = fresh_db.ex("INSERT INTO products (name, category, price, unit, stock) VALUES ('Ghee', 'Ghee', 500, 'jar', 5)")
+        milk = fresh_db.ex("INSERT INTO products (name, category, price, unit, stock) VALUES ('Cow milk', 'Milk', 0, 'litre', 0)")
+        fresh_db.ex("INSERT INTO milk_prices (product_id, price_per_litre, effective_from) VALUES (%s, 90, '2026-01-01')", (milk,))
     b.post(f"/cart/add/{pid}", {"qty": "1"})
-    assert "Main road\nSangli - 416416</textarea>" in text(b.get("/cart"))
+    page = text(b.get("/cart"))
+    assert 'name="address"' not in page and "<b>Collect at the farm.</b>" in page and "Your details" in page
+    b.post(f"/cart/add/{milk}", {"qty": "1"})
+    page = text(b.get("/cart"))
+    assert "Main road\nSangli - 416416</textarea>" in page and "Delivery details" in page
+    assert "Your other products come with the milk." in page and "Collect at the farm." not in page
+    with fresh_db.app.app_context():
+        fresh_db.ex("UPDATE products SET active=0 WHERE id IN (%s, %s)", (pid, milk))
 
 
 # ------------------------------------------------------------------ the expected delivery date
@@ -214,27 +225,33 @@ def test_an_order_can_be_confirmed_with_delivery_unavailable(fresh_db, town):
     assert order_row(a, oid)["expected_delivery"] is None
 
 
-def test_owner_switches_home_delivery_and_customers_see_it(fresh_db, town):
+def test_there_is_no_home_delivery_switch(fresh_db, town):
+    """Milk is always delivered and other products always collected at the farm: the owner's on/off switch is gone,
+    no page says home delivery is unavailable, and the old saved setting makes no difference."""
     a, admin, staff = fresh_db, login(fresh_db, "admin", "admin123"), login(fresh_db, "staff", "staff123")
     customer = login(a, "chitra", "chitra123")
     visitor = Browser(a.app.test_client())
-    off, on = "No home delivery available for now.", "We are accepting home delivery."
-    pages = [(visitor, u) for u in ("/", "/products", "/how-to-order")] + [(customer, u) for u in ("/shop", "/cart", "/orders")]
-
-    assert all(off in text(b.get(u)) and on not in text(b.get(u)) for b, u in pages)  # off until the owner says so
-    assert "deliver it to your door" not in text(visitor.get("/how-to-order"))
-    assert "Start accepting home delivery" in text(admin.get("/admin/orders"))
-    assert "Start accepting home delivery" not in text(staff.get("/admin/orders")) and off in text(staff.get("/admin/orders"))
-    assert staff.post("/admin/home-delivery", {"value": "on"}).status_code == 403  # the owner's choice
-    assert customer.post("/admin/home-delivery", {"value": "on"}).status_code == 403
+    gone = ("Start accepting home delivery", "Stop home delivery", "No home delivery", "We are accepting home delivery",
+            "सध्या घरपोच सेवा उपलब्ध नाही", "घरपोच सेवा सुरू करा", "घरपोच सेवा बंद करा", "/admin/home-delivery")
+    note = "Milk is delivered to your home, morning or evening. Other products: collect them at the farm."
+    pages = [(visitor, u) for u in ("/", "/products", "/about", "/contact")] + \
+            [(customer, u) for u in ("/shop", "/cart", "/orders")] + [(b, "/admin/orders") for b in (admin, staff)]
+    for setting in ("off", "on", None):
+        with a.app.app_context():
+            if setting:
+                a.get_db().execute("INSERT INTO settings (key, value) VALUES ('home_delivery', %s) ON CONFLICT (key)"
+                                   " DO UPDATE SET value=EXCLUDED.value", (setting,))
+            else:
+                a.get_db().execute("DELETE FROM settings WHERE key='home_delivery'")
+        for lang in ("en", "mr"):
+            for b, u in pages:
+                b.get(f"/lang/{lang}")
+                page = text(b.get(u))
+                assert not any(g in page for g in gone), (setting, lang, u)
+        for b, _u in pages:
+            b.get("/lang/en")
+        assert note in text(visitor.get("/")) and note in text(customer.get("/shop"))
+    for b in (admin, staff, customer):
+        assert b.post("/admin/home-delivery", {"value": "on"}).status_code in (404, 405)
+    # an old home-delivery order still waits with its old choice: "Delivery unavailable", ticked at first
     assert re.search(r'name="delivery_unavailable" value="1" checked', text(admin.get("/admin/orders?status=Pending")))
-
-    r = admin.post("/admin/home-delivery", {"value": "on"}, follow_redirects=True)
-    assert "Customers now see that you are accepting home delivery." in text(r) and "Stop home delivery" in text(r)
-    assert all(on in text(b.get(u)) and off not in text(b.get(u)) for b, u in pages)
-    assert "deliver it to your door" in text(visitor.get("/how-to-order"))
-    with a.app.app_context():
-        a.ex("INSERT INTO orders (user_id, total, address) VALUES (%s, 90, 'Main road')", (town["esha"],))
-    assert not re.search(r'name="delivery_unavailable" value="1" checked', text(admin.get("/admin/orders?status=Pending")))
-    admin.post("/admin/home-delivery", {"value": "off"})
-    assert off in text(visitor.get("/"))

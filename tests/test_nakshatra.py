@@ -1,6 +1,7 @@
 """Nakshatra cattle: the list of 27, the birth nakshatra, the cattle form, register filter, Excel, the wheel on the
 dashboard and the public /nakshatra page. (Migration 0009 is tested in test_scripts.py.)"""
 import io
+import os
 import re
 from datetime import date, datetime, timedelta
 
@@ -9,7 +10,7 @@ from openpyxl import Workbook, load_workbook
 from werkzeug.security import generate_password_hash
 
 import panchang
-from conftest import Browser, login
+from conftest import ROOT, Browser, login
 from services import nakshatra as nak
 
 ENGLISH = ["Ashwini", "Bharani", "Krittika", "Rohini", "Mrigashira", "Ardra", "Punarvasu", "Pushya", "Ashlesha",
@@ -19,7 +20,7 @@ ENGLISH = ["Ashwini", "Bharani", "Krittika", "Rohini", "Mrigashira", "Ardra", "P
 MARATHI = ["अश्विनी", "भरणी", "कृत्तिका", "रोहिणी", "मृगशिरा", "आर्द्रा", "पुनर्वसु", "पुष्य", "आश्लेषा", "मघा",
            "पूर्वा फाल्गुनी", "उत्तरा फाल्गुनी", "हस्त", "चित्रा", "स्वाती", "विशाखा", "अनुराधा", "ज्येष्ठा", "मूळ",
            "पूर्वाषाढा", "उत्तराषाढा", "श्रवण", "धनिष्ठा", "शततारका", "पूर्वा भाद्रपदा", "उत्तरा भाद्रपदा", "रेवती"]
-BORN = date(2022, 6, 15)  # 6:00 AM IST: the moon is 7.3 deg into Mula (of 13.3), far from either edge
+BORN = date(2022, 6, 15)  # at sunrise (and at 6:00 AM) the moon is well into Mula; Purva Ashadha from 3:34 PM
 
 
 # ------------------------------------------------------------------ the list and the birth nakshatra
@@ -41,11 +42,12 @@ def test_lookup(text, key):
     assert nak.lookup(text) == key
 
 
-def test_birth_nakshatra_is_the_moon_at_6_am_ist():
+def test_birth_nakshatra_without_a_time_is_the_moon_at_sunrise():
     assert nak.from_birth_date(BORN) == "mula"
     assert nak.from_birth_date("2022-06-15") == "mula"
-    _, moon, _ = panchang.positions(datetime(2022, 6, 15, 6, tzinfo=panchang.IST))
+    _, moon, _ = panchang.positions(panchang.sunrise(BORN))
     assert nak.KEYS[int(moon // (360 / 27))] == "mula"
+    assert nak.old_six_am(BORN) == "mula"  # the rule before step 3C, kept only to find old values
 
 
 def test_counts_text():
@@ -63,6 +65,21 @@ def test_wheel_shape():
     assert g[7]["lx"] > 360 and g[20]["lx"] < 360  # clockwise: Pushya on the right, Uttara Ashadha on the left
     for s in g:  # no label is upside-down: turned less than 90 deg from level either way
         assert s["rotate"] <= 90 or s["rotate"] >= 270
+    # the /nakshatra wheel keeps its shape (radius 350 in to 130) now that the home page's ring shares the code
+    assert g[0]["path"] == "M319.37 12.37 A350 350 0 0 1 400.63 12.37 L375.09 230.88 A130 130 0 0 0 344.91 230.88 Z"
+
+
+def test_home_ring_segments():
+    link = lambda k: f"/nakshatra/{k}"  # noqa: E731
+    for lang, names in (("en", ENGLISH), ("mr", MARATHI)):
+        r = nak.ring(lang, link)
+        assert [s["name"] for s in r] == names and [s["key"] for s in r] == nak.KEYS
+        assert [s["href"] for s in r] == [f"/nakshatra/{k}" for k in nak.KEYS]
+        assert r[0]["lx"] == 360 and r[0]["ly"] == 360 - nak.RING_LABEL  # Ashwini at the top, in the thinner ring
+        assert "A350 350" in r[0]["path"] and f"A{nak.RING_IN} {nak.RING_IN}" in r[0]["path"]
+    en = {s["name"]: s["lines"] for s in nak.ring("en", link)}
+    assert en["Uttara Bhadrapada"] == ["Uttara", "Bhadrapada"] and en["Mula"] == ["Mula"]  # two words, two lines
+    assert {s["name"]: s["lines"] for s in nak.ring("mr", link)}["पूर्वा फाल्गुनी"] == ["पूर्वा", "फाल्गुनी"]
 
 
 # ------------------------------------------------------------------ the farm side
@@ -162,7 +179,7 @@ def test_form_saves_the_chosen_nakshatra(fresh_db, herd):
     html = text(b.get("/cattle/new"))
     assert 'name="nakshatra"' in html and html.count("<option value=\"") >= 27
     assert 'data-nakshatra-url="/cattle/nakshatra-for"' in html
-    assert "Calculated from birth date, change if needed." in html
+    assert 'id="nak-auto"' in html and 'name="use_calc"' in html
     assert _save(b, tag_no="F-ROH", nakshatra="rohini").status_code == 302
     assert _nakshatra_of(fresh_db, "F-ROH") == "rohini"
     assert _save(b, tag_no="F-BULL", sex="Male", species="Bull", nakshatra="revati").status_code == 302  # bulls too
@@ -188,12 +205,13 @@ def test_form_fills_a_blank_nakshatra_from_the_birth_date(fresh_db, herd):
         cid = fresh_db.q("SELECT id FROM cattle WHERE tag_no='F-AUTO'", one=True)["id"]
     html = text(b.get(f"/cattle/{cid}/edit"))
     assert 'data-calc="mula"' in html and '<option value="mula" selected>' in html
-    assert re.search(r'id="nak-auto"[^>]*role="status">', html)  # the note shows: it is the date's own
+    assert re.search(r'id="nak-auto"[^>]*role="status"><span>Approximate: no birth time. Mula until 3:34 PM', html)
 
 
 def test_birth_date_suggestion(fresh_db, herd):
     b = login(fresh_db, "staff", "staff123")
-    assert b.get("/cattle/nakshatra-for?dob=2022-06-15").get_json() == {"key": "mula", "name": "Mula"}
+    got = b.get("/cattle/nakshatra-for?dob=2022-06-15").get_json()
+    assert (got["key"], got["name"], got["keys"], got["mismatch"]) == ("mula", "Mula", ["mula", "purva_ashadha"], False)
     future = (fresh_db.farm_today() + timedelta(days=2)).isoformat()
     assert b.get(f"/cattle/nakshatra-for?dob={future}").get_json()["key"] is None
     assert b.get("/cattle/nakshatra-for?dob=nonsense").get_json()["key"] is None
@@ -238,7 +256,7 @@ def test_excel_import_reads_english_marathi_and_blank(fresh_db, herd):
             ["X-AUTO", "Female", BORN, ""],
             ["X-NONE", "Female", "", ""],
             ["X-BAD", "Female", "", "Pluto"]]
-    page = text(b.post("/import", {"kind": "cattle", "file": (io.BytesIO(_xlsx(rows)), "n.xlsx")},
+    page = text(b.post("/import/lists", {"kind": "cattle", "file": (io.BytesIO(_xlsx(rows)), "n.xlsx")},
                        content_type="multipart/form-data"))
     assert page.count('class="row-ok"') == 4 and "Nakshatra: Pluto is not one of the 27 nakshatras." in page
     token = re.search(r'name="payload" value="([^"]+)"', page).group(1)
@@ -251,18 +269,24 @@ def test_excel_import_reads_english_marathi_and_blank(fresh_db, herd):
 
 # ------------------------------------------------------------------ the website
 
-def test_public_page_shows_the_wheel_to_visitors(fresh_db, herd):
+def test_public_page_is_know_your_nakshatra(fresh_db, herd):
+    """/nakshatra is Know your nakshatra now (tests/test_know_nakshatra.py): no big wheel; the 27 to choose from."""
     html = text(Browser(fresh_db.app.test_client()).get("/nakshatra"))
-    assert "Nakshatra cattle" in html and 'class="nak-svg"' in html and "brand/logo-mark.svg" in html
-    assert 'href="/nakshatra/mula#animals"' in html and "Choose a nakshatra" in html
-    assert 'href="/nakshatra" class="on" aria-current="page"' in html  # in the website menu
+    assert "<h1" in html and "Know your nakshatra</h1>" in html and 'class="nak-svg"' not in html
+    assert 'href="/nakshatra/mula"' in html and "Or choose a nakshatra" in html
+    assert 'href="/nakshatra" class="on" aria-current="page"' in html  # in the website menu, under its new name
+    assert "Show the whole wheel" not in html and "Choose a nakshatra on the wheel" not in html
 
 
 def test_public_animal_list_hides_private_fields(fresh_db, herd):
     html = text(Browser(fresh_db.app.test_client()).get("/nakshatra/mula"))
     for shown in ("Gauri", "Kamdhenu", "Nandi", "Gir", "Sahiwal", "Khillar", "uploads/gauri.jpg", "2 cows · 1 bull"):
         assert shown in html, shown
-    assert re.search(r'class="nak-seg has on"[^>]*aria-current="true"', html)  # the chosen segment stays lit
+    # a simple page of its own: the nakshatra's name, its animals and the way back; not the wheel page
+    assert re.search(r'<h1 id="nak-title" class="page-title">Mula</h1>', html) and "2 cows · 1 bull" in html
+    assert 'href="/home">Back to home</a>' in html and 'href="/nakshatra" class="on" aria-current="page"' in html
+    for old in ('class="nak-svg"', "nak-cards", "Choose a nakshatra", "Our speciality", "Show the whole wheel"):
+        assert old not in html, old
     for hidden in ("Soldiya", "Gelela", "98765", "98,765", "SECRET-NOTE", "SECRET-DIAG", "Radha", "Anamika"):
         assert hidden not in html, hidden
 
@@ -270,7 +294,11 @@ def test_public_animal_list_hides_private_fields(fresh_db, herd):
 def test_public_page_unknown_nakshatra(fresh_db, herd):
     v = Browser(fresh_db.app.test_client())
     assert v.get("/nakshatra/pluto").status_code == 404
-    assert "No animals in this nakshatra yet." in text(v.get("/nakshatra/revati"))
+    html = text(v.get("/nakshatra/revati"))
+    assert re.search(r'<h1 id="nak-title" class="page-title">Revati</h1>', html)
+    assert "No animals in this nakshatra yet." in html and 'class="nak-animals"' not in html
+    assert 'href="/home">Back to home</a>' in html and 'href="/products">See our products</a>' in html
+    assert "Show the whole wheel" not in html and 'class="nak-svg"' not in html
 
 
 def test_home_page_band(fresh_db, herd):
@@ -278,14 +306,124 @@ def test_home_page_band(fresh_db, herd):
     assert 'class="nak-band"' in html and 'href="/nakshatra"' in html
     assert "Animals in 2 of 27 nakshatras." in html
     assert html.index('class="hero"') < html.index('class="nak-band"') < html.index('class="facts-band"')
+    # the band's button, the menu and the still logo in the middle of the ring lead to Know your nakshatra
+    assert '<a class="btn" href="/nakshatra">Know your nakshatra' in html and "See the nakshatra wheel" not in html
+    assert re.search(r'<a href="/nakshatra"[^>]*>Know your nakshatra</a>', html)
+    wheel = html[html.index('<div class="hero-wheel">'):html.index('<img class="hero-name"')]
+    assert '<a class="hero-mark" href="/nakshatra" aria-label="Know your nakshatra"><img' in wheel  # inside: hover stops it
+
+
+def _ring(html):
+    return re.search(r'<svg class="hero-ring"(.*?)</svg>', html, re.S)
+
+
+def test_home_page_ring(fresh_db, herd):
+    """The turning ring round the logo: 27 links, one to each nakshatra's cattle, named in the page's language."""
+    for lang, names in (("en", ENGLISH), ("mr", MARATHI)):
+        v = Browser(fresh_db.app.test_client())
+        if lang == "mr":
+            v.get("/lang/mr")
+        html = text(v.get("/"))
+        ring = _ring(html)
+        assert ring, lang
+        assert 'role="group" aria-label="' in ring[1] and "aria-hidden" not in ring[1].split(">", 1)[0]
+        links = re.findall(r'<a href="([^"]+)" class="ring-seg" aria-label="([^"]+)">', ring[1])
+        assert links == [(f"/nakshatra/{k}", n) for k, n in zip(nak.KEYS, names)], lang
+        assert "#animals" not in ring[1] and "<title>" not in ring[1]
+        # the mark stays outside the turning svg; the name and tagline are below the wheel
+        after = html[ring.end():]
+        assert after.index("brand/logo-mark.svg") < after.index("brand/logo-name.svg")
+        assert "brand/logo-mark.svg" not in ring[1] and "brand/logo-full.svg" not in ring[0]
+    assert "<tspan" in _ring(text(Browser(fresh_db.app.test_client()).get("/")))[1]  # Uttara / Bhadrapada
+
+
+def test_ring_link_opens_the_nakshatra(fresh_db, herd):
+    """A ring link (and an old one with #animals) opens the nakshatra's own page: its cattle, or a kind message."""
+    v = Browser(fresh_db.app.test_client())
+    ring = _ring(text(v.get("/")))[1]
+    mula = re.search(r'<a href="(/nakshatra/mula)"', ring)[1]
+    assert "Gauri" in text(v.get(mula)) and "Gauri" in text(v.get(mula + "#animals"))
+    revati = re.search(r'<a href="(/nakshatra/revati)"', ring)[1]
+    assert "No animals in this nakshatra yet." in text(v.get(revati))
+
+
+def _css():
+    return open(os.path.join(ROOT, "static", "style.css"), encoding="utf-8").read()
+
+
+def test_home_ring_css():
+    """CSS only: 60-90 s a turn, the names on the same clock; ring and names still for reduced motion, and paused
+    together on hover (mouse only) and for keyboard focus, so a tap or a click and Back leaves them turning; clipped
+    to its circle, so the corners never stick out."""
+    css = _css()
+    turn = re.search(r"\.hero-wheel \{ --ring-turn: (\d+)s;", css)
+    assert turn and 60 <= int(turn[1]) <= 90
+    assert re.search(r"\.hero-ring \{[^}]*animation: hero-turn var\(--ring-turn\) linear infinite", css)
+    assert re.search(r"\.ring-label \{[^}]*animation: ring-upright var\(--ring-turn\) linear infinite;\s*"
+                     r"animation-delay: calc\(var\(--ring-turn\) \* var\(--angle\) / -360\); \}", css)
+    assert re.search(r"@keyframes hero-turn \{ to \{ transform: rotate\(1turn\); \} \}", css)
+    assert re.search(r"\.hero-wheel \{[^}]*overflow: hidden;[^}]*border-radius: 50%", css)
+    assert "@media (prefers-reduced-motion: reduce) { .hero-ring, .ring-label { animation: none; } }" in css
+    assert ".hero-wheel:has(a:focus-visible) :is(.hero-ring, .ring-label) { animation-play-state: paused; }" in css
+    assert "@media (hover: hover) { .hero-wheel:hover :is(.hero-ring, .ring-label) { animation-play-state: paused; } }" in css
+    assert not re.search(r"hero-wheel:focus-within", css)
+    assert len(re.findall(r"\.hero-wheel:hover", css)) == 1  # only in @media (hover: hover): a tap doesn't stop it
+
+
+def _upright_keyframes():
+    body = re.search(r"@keyframes ring-upright \{(.*?)\n\}", _css(), re.S)[1]
+    return [(float(p) / 100, float(d)) for p, d in re.findall(r"([\d.]+)% \{ transform: rotate\((-?\d+)deg\)", body)]
+
+
+def _turned(frames, p):
+    """The label's extra turn at the point p (0-1) of its animation (straight between key frames; the easing of
+    the real page only changes how fast it gets from one to the next)."""
+    for (p0, d0), (p1, d1) in zip(frames, frames[1:]):
+        if p0 <= p <= p1:
+            return d0 + (d1 - d0) * (p - p0) / (p1 - p0)
+    raise AssertionError(p)
+
+
+def test_home_ring_names_never_upside_down(fresh_db, herd):
+    """Bug: after half a turn the names were upside down. Each label's delay comes from its angle on the page, and
+    its animation turns it over at the top and the bottom: at every point of the turn, no name is upside down."""
+    frames = _upright_keyframes()
+    assert frames[0][0] == 0 and frames[-1][0] == 1 and (frames[-1][1] - frames[0][1]) % 360 == 0  # loops smoothly
+    flips = [(round(p1 - p0, 6), d1 - d0) for (p0, d0), (p1, d1) in zip(frames, frames[1:]) if d1 != d0]
+    assert [w * 80 for w, _ in flips] == pytest.approx([0.5, 0.5])  # half a second before the bottom and the top
+    assert [p1 for (p0, d0), (p1, d1) in zip(frames, frames[1:]) if d1 != d0] == [0.5, 1]  # done when it gets there
+    assert [d for _, d in flips] == [-180, -180]  # the same way round every time: through level, not upside down
+    for lang in ("en", "mr"):
+        v = Browser(fresh_db.app.test_client())
+        if lang == "mr":
+            v.get("/lang/mr")
+        ring = _ring(text(v.get("/")))[1]
+        labels = re.findall(r'<g class="ring-label( flip)?" style="--angle: ([\d.]+); transform-origin: ([\d.]+)px ([\d.]+)px">'
+                            r'\s*<text x="([\d.]+)" y="([\d.]+)" transform="rotate\(([\d.]+) ', ring)
+        assert len(labels) == 27, lang
+        for i, (flip, angle, ox, oy, x, y, rotate) in enumerate(labels):
+            angle, rotate = float(angle), float(rotate)
+            assert angle == pytest.approx(i * nak.SPAN, abs=0.01) and (ox, oy) == (x, y)  # its own centre
+            assert bool(flip) == (angle > 180)
+            for step in range(0, 360 * 4):  # the ring at every quarter degree
+                ring_angle = step / 4
+                p = ((angle + ring_angle) / 360) % 1  # the delay -angle/360 of a turn: the label's point in its animation
+                on_screen = (ring_angle + rotate + _turned(frames, p) + 180) % 360 - 180
+                assert abs(on_screen) <= 90 + 1e-9, (lang, i, ring_angle, on_screen)
+            still = (rotate + (-180 if flip else 0) + 180) % 360 - 180  # reduced motion: as the wheel always was
+            assert abs(still) <= 90
 
 
 def test_marathi(fresh_db, herd):
     v = Browser(fresh_db.app.test_client())
     v.get("/lang/mr")
+    html = text(v.get("/nakshatra"))
+    assert "तुमचे नक्षत्र जाणून घ्या" in html and re.search(r'href="/nakshatra/rohini" class="has">\s*<span class="no" aria-hidden="true">4</span><b>रोहिणी</b><span class="c">1 गाय</span>', html)
     html = text(v.get("/nakshatra/mula"))
-    assert "नक्षत्र गोवंश" in html and "रोहिणी" in html and "मूळ" in html and "2 गाई · 1 वळू" in html
-    assert 'aria-label="रोहिणी: 1 गाय"' in html
+    assert '<h1 id="nak-title" class="page-title">मूळ</h1>' in html and "2 गाई · 1 वळू" in html
+    assert "मुख्यपृष्ठावर परत जा</a>" in html and "<title>मूळ · नक्षत्र गोवंश" in html
+    html = text(v.get("/nakshatra/revati"))
+    assert "या नक्षत्रात अजून गोवंश नाही." in html and "आमची उत्पादने पाहा</a>" in html
     assert "नक्षत्र गोवंश" in text(v.get("/"))
     admin = login(fresh_db, "admin", "admin123")
     admin.get("/lang/mr")

@@ -258,3 +258,18 @@ def test_the_filter_bar_is_the_same_on_every_list_and_all_in_marathi(farm, url):
     count = re.search(r'class="muted small"[^>]*>([^<]+)<', shown)[1]
     assert re.search("[\u0900-\u097f]", count) and not re.search("[A-Za-z]", count), count
     assert "<button>Filter</button>" not in shown
+
+
+def test_the_record_form_shows_saved_litres_as_typed(farm):
+    """milk_records.litres has 3 decimals since 0014; the form shows 2.25 and 5, not 2.250 and 5.000."""
+    a, day = farm["a"], farm_today()
+    with a.app.app_context():
+        rid = {"2.25": a.ex("INSERT INTO milk_records (cattle_id, date, session, litres) VALUES (%s,%s,'Evening',2.25)",
+                            (farm["cow"], day + timedelta(days=-400))),
+               "5": a.q("SELECT id FROM milk_records WHERE cattle_id=%s AND litres=5", (farm["cow"],), one=True)["id"],
+               "2.125": a.ex("INSERT INTO milk_records (cattle_id, date, session, litres) VALUES (%s,%s,'Evening',2.125)",
+                             (farm["cow"], day + timedelta(days=-401)))}
+    b = login(a, "staff", "staff123")
+    for shown, i in rid.items():
+        form = text(b.get(f"/records/milk/{i}/edit"))
+        assert re.search(rf'<input name="litres" type="number" step=any min=0 value="{re.escape(shown)}"', form), shown

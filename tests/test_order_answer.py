@@ -76,10 +76,18 @@ def stock(a, pid):
     return one(a, "SELECT stock FROM products WHERE id=%s", (pid,))["stock"]
 
 
-def home_delivery(a, on):
+def saved_before(a, who, lines, **cols):
+    """An order as the version with the home-delivery switch saved it (the cart can't make it any more), waiting
+    for approval: lines = [(product id, name, price, qty)]; cols: its other columns (farm_pickup, milk_slot...)."""
     with a.app.app_context():
-        a.get_db().execute("INSERT INTO settings (key, value) VALUES ('home_delivery', %s) ON CONFLICT (key)"
-                           " DO UPDATE SET value=EXCLUDED.value", ("on" if on else "off",))
+        uid = a.q("SELECT id FROM users WHERE username=%s", (who,), one=True)["id"]
+        row = {"user_id": uid, "status": "Pending", "total": sum(D(str(p)) * D(str(n)) for _, _, p, n in lines),
+               **DETAILS, **cols}
+        oid = a.ex(f"INSERT INTO orders ({', '.join(row)}) VALUES ({', '.join(['%s'] * len(row))})", list(row.values()))
+        for pid, name, price, qty in lines:
+            a.ex("INSERT INTO order_items (order_id, product_id, name, price, qty) VALUES (%s,%s,%s,%s,%s)",
+                 (oid, pid, name, price, qty))
+    return oid
 
 
 def cart_form(b):
@@ -88,17 +96,16 @@ def cart_form(b):
             **dict(re.findall(r'name="((?:qty|litres)_\d+)" value="([^"]*)"', page))}
 
 
-def buy(a, who, things, day=None, slot=None, pickup=False):
-    """An order placed through the cart: things = {product id: quantity}; returns its id."""
+def buy(a, who, things, day=None, slot=None):
+    """An order placed through the cart: things = {product id: quantity}; returns its id. With milk it is delivered
+    (with everything in it); products alone are collected at the farm."""
     b = login(a, who, who + "123")
-    home_delivery(a, not pickup)
     for pid, qty in things.items():
         b.post(f"/cart/add/{pid}", {"qty": str(qty)})
     when = {"milk_date": day, "milk_slot": slot} if day else {}
     b.post("/cart", {**cart_form(b), "action": "update", **when})
-    r = b.post("/cart", {**cart_form(b), "action": "checkout", **when, **DETAILS, **({"pickup": "1"} if pickup else {})})
+    r = b.post("/cart", {**cart_form(b), "action": "checkout", **when, **DETAILS})
     assert r.status_code == 302 and "/orders/" in r.headers["Location"], (flashes(text(r)), re.findall(r'role="alert">([^<]*)', text(r)))
-    home_delivery(a, False)
     return int(r.headers["Location"].rsplit("/", 1)[1])
 
 
@@ -113,11 +120,13 @@ def flashes(page):
 @pytest.fixture(scope="module")
 def placed(fresh_db, farm):
     """A: Meera, cow milk 1.5 L and ghee 2, home delivery, Wed 16 Dec evening. B: Gopal, cow milk 2 L, farm pickup,
-    Thu 17 Dec morning. C: Gopal, ghee 3 alone (no milk). Placed in that order."""
+    Thu 17 Dec morning: an order of the earlier version (milk can't be collected any more), still waiting when this
+    version went live. C: Gopal, ghee 3 alone: collected at the farm. Placed in that order."""
     a, mp = fresh_db, pytest.MonkeyPatch()  # module fixtures run before the clock fixture: the same farm time here
     mp.setattr(a, "farm_now", lambda: datetime(2026, 12, 10, 10, 0, tzinfo=IST))
     ids = {"A": buy(a, "meera", {farm["cow"]: "1.5", farm["ghee"]: 2}, "2026-12-16", "Evening"),
-           "B": buy(a, "gopal", {farm["cow"]: "2"}, "2026-12-17", "Morning", pickup=True),
+           "B": saved_before(a, "gopal", [(farm["cow"], "Cow milk", 90, 2)], farm_pickup=1, milk_slot="Morning",
+                             expected_delivery=date(2026, 12, 17)),
            "C": buy(a, "gopal", {farm["ghee"]: 3})}
     with a.app.app_context():  # a new price after the orders: what was ordered keeps its price
         a.ex("INSERT INTO milk_prices (product_id, price_per_litre, effective_from) VALUES (%s, 99, '2026-12-18')",
@@ -148,7 +157,8 @@ def test_waiting_orders_come_first_with_a_count_and_what_each_needs(fresh_db, fa
     assert "Farm pickup" in second and "Thu 17 Dec 2026, Morning" in second and 'name="collect_from"' in second
     assert 'name="reason"' in second and "✓ Approve" in second and "✕ Reject" in second
     third = block[c_:]
-    assert "Milk day" not in third and 'name="delivery_unavailable"' in third  # no milk: the old delivery choice
+    assert "Milk day" not in third and 'name="delivery_unavailable"' not in third  # no milk: collected at the farm
+    assert "Collection day" in third and 'name="collect_from"' in third and "Farm pickup" in third
     # the list below: a waiting order has no status box, only a link to its answer
     row = re.search(r'<tr><td class="title"><a href="/orders/%d">.*?</tr>' % placed["A"], page, re.S)[0]
     assert "<select" not in row and "Waiting for approval" in row and f'href="#answer-{placed["A"]}"' in row
@@ -299,7 +309,8 @@ def test_a_pickup_is_approved_with_its_time_and_message_and_changed_until_delive
     assert (o["status"], o["collect_from"], o["collect_to"], o["pickup_message"]) == \
         ("Confirmed", time(6), time(8), msg)
     page = text(gopal.get(f"/orders/{oid}"))
-    assert "<dd><b>Collect from the farm</b></dd>" in page
+    assert re.search(r'<dd><b>Collect from the farm</b>\s*<p class="collect-where small">.*?<a href="/contact">Address and '
+                     r'phone on the Contact page</a></p></dd>', page, re.S)  # and where
     assert f"Collection time</dt><dd><b>6:00 AM to 8:00 AM</b><br>{msg}</dd>" in page
     gopal.get("/lang/mr")
     assert "सकाळी 6:00 ते सकाळी 8:00" in text(gopal.get(f"/orders/{oid}"))
@@ -326,7 +337,8 @@ def test_two_admins_answering_at_once_give_one_answer(fresh_db, farm):
     oid = buy(a, "meera", {farm["ghee"]: 4})
     ghee = stock(a, farm["ghee"])
     admins = [login(a, "admin", "admin123") for _ in range(2)]
-    forms = [{"status": "Confirmed", "expected_delivery": "2026-12-12"}, {"status": "Cancelled", "reason": "No ghee"}]
+    forms = [{"status": "Confirmed", "expected_delivery": "2026-12-12", "collect_from": "10:00", "collect_to": "12:00"},
+             {"status": "Cancelled", "reason": "No ghee"}]
     start, answers = threading.Barrier(2), []
 
     def send(b, form):
@@ -395,7 +407,8 @@ def test_one_time_milk_is_marked_delivered_on_the_day_and_never_billed(fresh_db,
     assert order(a, oid)["bill_with_milk"] == 0
     gopal = login(a, "gopal", "gopal123")
     page = text(gopal.get(f"/orders/{oid}"))
-    assert "<dd><b>Delivered</b></dd>" in page and "Collection time" in page
+    assert "<dd><b>Collected</b></dd>" in page and "Collection time" in page  # Delivered, as a collection says it
+    assert order(a, oid)["status"] == "Delivered"  # the saved value stays
     # delivered: the collection time can no longer be changed
     admin = login(a, "admin", "admin123")
     assert 'name="collect_from"' not in text(admin.get(f"/orders/{oid}"))
@@ -407,3 +420,88 @@ def test_a_subscribers_extra_milk_day_is_called_extra_day():
     import i18n
     from services import milk
     assert milk.KINDS["One-time"] == milk.REASONS["One-time"] == "Extra day" and i18n.MR["Extra day"] == "जादा दिवस"
+
+
+# ------------------------------------------------------------------ 8. orders from before the home-delivery switch went
+
+def test_orders_waiting_from_before_are_approved_and_rejected_with_their_own_fields(fresh_db, farm):
+    """Orders the earlier version saved and still waiting when this version goes live: a product order saved for
+    home delivery (Expected delivery, or "Delivery unavailable") and a milk order saved for collection (milk day,
+    Morning/Evening, collection time and message). Each is answered with the fields it was ordered with."""
+    a, admin, meera = fresh_db, login(fresh_db, "admin", "admin123"), login(fresh_db, "meera", "meera123")
+    ghee = [(farm["ghee"], "Bilona ghee", 110, 1)]
+    milk = [(farm["cow"], "Cow milk", 90, 2)]
+    dated, unavailable, refused = (saved_before(a, "meera", ghee, farm_pickup=0) for _ in range(3))
+    collect = saved_before(a, "meera", milk, farm_pickup=1, milk_slot="Morning", expected_delivery=date(2026, 12, 20))
+    refused_milk = saved_before(a, "meera", milk, farm_pickup=1, milk_slot="Evening", expected_delivery=date(2026, 12, 21))
+    block = waiting_block(text(admin.get("/admin/orders")))
+
+    def part(oid):
+        start = block.index(f'id="answer-{oid}"')
+        nxt = [block.index(f'id="answer-{o}"') for o in (dated, unavailable, refused, collect, refused_milk)
+               if block.index(f'id="answer-{o}"') > start]
+        return block[start:min(nxt) if nxt else len(block)]
+    assert 'name="delivery_unavailable"' in part(dated) and "Expected delivery" in part(dated)  # its old fields
+    assert "Collection day" not in part(dated) and 'name="collect_from"' not in part(dated)
+    assert 'name="milk_slot"' in part(collect) and 'name="collect_from"' in part(collect)
+    assert 'name="delivery_unavailable"' not in part(collect)
+    # the product order for home delivery: a date, or "Delivery unavailable", as then
+    page = follow(admin, answer(admin, dated, status="Confirmed", expected_delivery="2026-12-14"))
+    assert f"Order #{dated} approved: expected delivery 14 Dec 2026." in flashes(page)
+    assert (order(a, dated)["status"], order(a, dated)["expected_delivery"]) == ("Confirmed", date(2026, 12, 14))
+    shown = text(meera.get(f"/orders/{dated}"))
+    assert "<dd>Home delivery</dd>" in shown and "Expected delivery</dt><dd><b>Mon 14 Dec 2026</b>" in shown
+    page = follow(admin, answer(admin, unavailable, status="Confirmed", delivery_unavailable="1"))
+    assert f"Order #{unavailable} approved: delivery unavailable." in flashes(page)
+    assert order(a, unavailable)["delivery_unavailable"] == 1
+    ghee_stock = stock(a, farm["ghee"])
+    follow(admin, answer(admin, refused, status="Cancelled", reason="No ghee this week"))
+    o = order(a, refused)
+    assert (o["status"], o["rejected"], o["owner_remark"]) == ("Cancelled", 1, "No ghee this week")
+    assert stock(a, farm["ghee"]) == ghee_stock + 1  # its stock returns, as for any rejected order
+    # the milk order saved for collection: its day, Morning/Evening and the collection time, as then
+    page = follow(admin, answer(admin, collect, status="Confirmed", expected_delivery="2026-12-20", milk_slot="Morning"))
+    assert "Enter the collection time: from when." in flashes(page) and order(a, collect)["status"] == "Pending"
+    page = follow(admin, answer(admin, collect, status="Confirmed", expected_delivery="2026-12-20", milk_slot="Morning",
+                                collect_from="06:30", collect_to="08:00", pickup_message="At the gate"))
+    assert "Collection from the farm: 6:30 AM to 8:00 AM." in flashes(page)
+    o = order(a, collect)
+    assert (o["status"], o["farm_pickup"], o["milk_slot"], o["collect_from"], o["pickup_message"]) == \
+        ("Confirmed", 1, "Morning", time(6, 30), "At the gate")
+    shown = text(meera.get(f"/orders/{collect}"))
+    assert "<b>Collect from the farm</b>" in shown and "6:30 AM to 8:00 AM</b><br>At the gate" in shown
+    follow(admin, answer(admin, refused_milk, status="Cancelled", reason="Milk not available that day"))
+    assert (order(a, refused_milk)["status"], order(a, refused_milk)["rejected"]) == ("Cancelled", 1)
+    assert "Rejected" in text(meera.get(f"/orders/{refused_milk}"))
+    # and both kinds still open for the admin afterwards, with their details
+    for oid in (dated, unavailable, refused, collect, refused_milk):
+        assert admin.get(f"/orders/{oid}").status_code == 200 and meera.get(f"/orders/{oid}").status_code == 200
+
+
+def test_a_new_collection_is_approved_with_its_day_and_time_and_shows_collected(fresh_db, farm):
+    """Products alone, ordered now: collected at the farm. Approving needs the collection day (not "Delivery
+    unavailable") and the collection time; the customer sees them and where; once Delivered it says Collected."""
+    a, admin, staff = fresh_db, login(fresh_db, "admin", "admin123"), login(fresh_db, "staff", "staff123")
+    oid = buy(a, "gopal", {farm["ghee"]: 1})
+    assert order(a, oid)["farm_pickup"] == 1
+    page = follow(admin, answer(admin, oid, status="Confirmed", delivery_unavailable="1", collect_from="10:00",
+                                collect_to="12:00"))
+    assert "Please enter the collection day to confirm this order." in flashes(page)  # no "unavailable" for it
+    page = follow(admin, answer(admin, oid, status="Confirmed", expected_delivery="2026-12-09", collect_from="10:00",
+                                collect_to="12:00"))
+    assert "The collection day cannot be in the past." in flashes(page) and order(a, oid)["status"] == "Pending"
+    page = follow(admin, answer(admin, oid, status="Confirmed", expected_delivery="2026-12-12", collect_from="10:00",
+                                collect_to="12:00"))
+    assert f"Order #{oid} approved: collection on 12 Dec 2026." in flashes(page)
+    gopal = login(a, "gopal", "gopal123")
+    shown = text(gopal.get(f"/orders/{oid}"))
+    assert "Collection day</dt><dd><b>Sat 12 Dec 2026</b>" in shown and "10:00 AM to 12:00 PM" in shown
+    assert 'href="/contact"' in shown and "Total (pay when you collect)" in shown
+    assert "✓ Mark collected" in text(staff.get(f"/orders/{oid}"))
+    follow(staff, staff.post(f"/admin/orders/{oid}/status", {"status": "Delivered"}))
+    assert order(a, oid)["status"] == "Delivered"  # saved as ever
+    assert "<dd><b>Collected</b></dd>" in text(gopal.get(f"/orders/{oid}"))
+    assert re.search(r'<span class="badge ok">Collected</span>', text(gopal.get("/orders")))
+    gopal.get("/lang/mr")
+    assert "घेऊन गेले" in text(gopal.get(f"/orders/{oid}"))
+    gopal.get("/lang/en")

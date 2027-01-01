@@ -155,7 +155,7 @@ def csv_file(rows):
 
 
 def preview(b, rows):
-    page = text(b.post("/import", {"kind": "health", "file": (io.BytesIO(csv_file(rows)), "health.csv")},
+    page = text(b.post("/import/lists", {"kind": "health", "file": (io.BytesIO(csv_file(rows)), "health.csv")},
                        content_type="multipart/form-data"))
     assert "data-once" in re.search(r'<form[^>]*action="/import/confirm"[^>]*>', page).group(0)
     return re.search(r'name="payload" value="([^"]+)"', page).group(1)

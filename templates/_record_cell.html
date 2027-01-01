@@ -1,0 +1,11 @@
+{# One value of a record in a list (the records pages and the animal's profile): a stored choice with its label
+   (Calving for 'Delivery'), the calf as a link, a nakshatra by name ("approximate" when it is only the one worked out
+   from the date), litres to 3 decimals, numbers, dates, text. {% import "_record_cell.html" as rc with context %} #}
+{% macro value(cfg, f, r) -%}
+  {%- set val = r[f[0]] -%}
+  {%- if val is none or val == '' -%}
+  {%- elif f[2] == 'animal' -%}{% if r.calf_tag %}<a href="{{ url_for('cattle_profile', cid=val) }}">{{ r.calf_tag }}</a>{% endif %}
+  {%- elif f[2] == 'nakshatra' -%}{{ nakshatra_name(val, lang) }}{% if r.nak_approx %} <span class="muted small">({{ _('approximate') }})</span>{% endif %}
+  {%- elif f[2] == 'select' and val in (cfg.option_labels or {}) -%}{{ _(cfg.option_labels[val]) }}
+  {%- elif f[0] == 'litres' -%}{{ val|plain }}{%- elif f[2] == 'number' -%}{{ val|num }}{%- elif f[2] == 'date' -%}{{ val|fdate }}{%- else -%}{{ val|dv }}{%- endif -%}
+{%- endmacro %}

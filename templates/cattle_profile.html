@@ -1,13 +1,15 @@
 {% extends "base.html" %}{% block title %}{{ c.tag_no }}{% endblock %}
-{% set tab_names = {'health': 'Health', 'vaccinations': 'Vaccinations', 'feeding': 'Feeding', 'breeding': 'Breeding', 'milk': 'Milk'} %}
+{% set tab_names = {'health': 'Health', 'vaccinations': 'Vaccinations', 'feeding': 'Feeding', 'breeding': 'Breeding', 'milk': 'Milk', 'heats': 'Heats', 'calvings': 'Calvings'} %}
+{% import "_record_cell.html" as rc with context %}
 {% block content %}
 <div class="row spread page-head">
   <h1>{{ c.tag_no }}{% if c.name %} · {{ c.name|dn }}{% endif %} <span class="badge {{ 'ok' if c.status == 'Active' else 'bad' }}">{{ _(c.status) }}</span></h1>
   <div class="row no-print">
     <a class="btn ghost" href="{{ url_for('cattle_form', cid=c.id) }}">{{ _('Edit') }}</a>
+    <a class="btn ghost" href="{{ url_for('cattle_status', cid=c.id) }}">{{ _('Change status') }}</a>
     <button class="ghost" onclick="window.print()">{{ _('Print') }}</button>
-    {% if user.role == 'admin' %}
-    <form method="post" action="{{ url_for('cattle_delete', cid=c.id) }}" class="inline" onsubmit="return confirm({{ _('Delete this animal and all its records?')|tojson|forceescape }})">
+    {% if user.role == 'admin' and not in_use %}{# an animal with records is never deleted: its status changes #}
+    <form method="post" action="{{ url_for('cattle_delete', cid=c.id) }}" class="inline" onsubmit="return confirm({{ _('Delete this animal? This cannot be undone.')|tojson|forceescape }})">
       <input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="danger">{{ _('Delete') }}</button></form>
     {% endif %}
   </div>
@@ -15,7 +17,7 @@
 {# Tabs: app.js shows one panel at a time; without it (and when printing) all panels show, one under another #}
 <div class="tabbar no-print" role="tablist" aria-label="{{ _('About this animal') }}">
   <a role="tab" id="tab-overview" href="#overview" aria-controls="overview" aria-selected="true">{{ _('Overview') }}</a>
-  {% for kind in records if kind != 'milk' or c.sex == 'Female' %}
+  {% for kind in records if kind not in female_kinds or kind == 'breeding' or c.sex == 'Female' %}
   <a role="tab" id="tab-{{ kind }}" href="#{{ kind }}" aria-controls="{{ kind }}" aria-selected="false" tabindex="-1">{{ _(tab_names[kind]) }} <span class="count">{{ data[kind]|length }}{{ '+' if data[kind]|length == 10 }}</span></a>
   {% endfor %}
 </div>
@@ -25,10 +27,12 @@
   {% if c.photo %}<img class="photo" src="{{ url_for('static', filename='uploads/' + c.photo) }}" alt="{{ _('Photo of {tag}', tag=c.tag_no) }}">
   {% else %}<div class="photo" role="img" aria-label="{{ _('No photo') }}">🐄</div>{% endif %}
   <dl class="facts">
+    {% if c.status != 'Active' %}<dt>{{ _(c.status) }}</dt><dd>{{ c.left_on|fdate if c.left_on else '—' }}{% if c.left_note %}, {{ c.left_note|dv }}{% endif %}</dd>{% endif %}
+    {% if c.other_name %}<dt>{{ _('Other name') }}</dt><dd>{{ c.other_name|dv }}</dd>{% endif %}
     <dt>{{ _('Type') }}</dt><dd>{{ _(c.species) }}, {{ _(c.sex) }}</dd>
     <dt>{{ _('Breed') }}</dt><dd>{{ c.breed|dv or '—' }}</dd>
-    <dt>{{ _('Born') }}</dt><dd>{{ c.dob|fdate if c.dob else '—' }} {% if c.dob %}<span class="muted">({{ age_text(c.dob) }})</span>{% endif %}</dd>
-    <dt>{{ _('Nakshatra') }}</dt><dd>{% if c.nakshatra %}<a href="{{ url_for('cattle_list', nakshatra=c.nakshatra) }}" title="{{ _('All active animals of this nakshatra') }}">{{ nakshatra_name(c.nakshatra, lang) }}</a>{% else %}—{% endif %}</dd>
+    <dt>{{ _('Born') }}</dt><dd>{{ c.dob|fdate if c.dob else '—' }} {% if c.dob %}<span class="muted">({{ age_text(c.dob) }})</span>{% endif %}{% if c.birth_time %}, {{ _('time') }} {{ c.birth_time }}{% endif %}</dd>
+    <dt>{{ _('Nakshatra') }}</dt><dd>{% if c.nakshatra %}<a href="{{ url_for('cattle_list', nakshatra=c.nakshatra) }}" title="{{ _('All active animals of this nakshatra') }}">{{ nakshatra_name(c.nakshatra, lang) }}</a>{% if approximate %} <span class="muted small">({{ _('approximate: no birth time') }})</span>{% endif %}{% else %}—{% endif %}</dd>
     <dt>{{ _('Colour') }}</dt><dd>{{ c.color|dv or '—' }}</dd>
     <dt>{{ _('Weight') }}</dt><dd>{{ (c.weight_kg|num ~ ' kg') if c.weight_kg else '—' }}</dd>
     <dt>{{ _('Source') }}</dt><dd>{{ _(c.source) if c.source else '—' }}{% if c.purchase_date %}, {{ c.purchase_date|fdate }}{% endif %}{% if c.purchase_price %}, {{ c.purchase_price|money }}{% endif %}</dd>
@@ -74,7 +78,7 @@
 </div>
 </section>
 
-{% for kind, cfg in records.items() if kind != 'milk' or c.sex == 'Female' %}
+{% for kind, cfg in records.items() if kind not in female_kinds or kind == 'breeding' or c.sex == 'Female' %}
 <section class="tabpanel" id="{{ kind }}" role="tabpanel" aria-labelledby="tab-{{ kind }}" tabindex="0">
 <div class="card">
   <div class="card-head"><h2>{{ _(cfg.title) }}</h2>
@@ -83,7 +87,7 @@
   {% set rows = data[kind] %}
   {% if rows %}<div class="table-wrap cards-box"><table class="cards">
     <thead><tr>{% for f in cfg.fields if f[0] in cfg.list %}<th class="{{ 'n' if f[2] == 'number' }}">{{ _(f[1]|replace(' (blank = auto)', '')) }}</th>{% endfor %}</tr></thead>
-    <tbody>{% for r in rows %}<tr>{% for f in cfg.fields if f[0] in cfg.list %}<td class="{{ 'n' if f[2] == 'number' }}{{ ' nw' if f[2] == 'date' }}{{ ' title' if loop.first }}" data-label="{{ _(f[1]|replace(' (blank = auto)', '')) }}">{% if f[2] == 'number' %}{{ r[f[0]]|num }}{% elif f[2] == 'date' and r[f[0]] %}{{ r[f[0]]|fdate }}{% elif r[f[0]] is not none %}{{ r[f[0]]|dv }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    <tbody>{% for r in rows %}<tr>{% for f in cfg.fields if f[0] in cfg.list %}<td class="{{ 'n' if f[2] == 'number' }}{{ ' nw' if f[2] == 'date' }}{{ ' title' if loop.first }}" data-label="{{ _(f[1]|replace(' (blank = auto)', '')) }}">{{ rc.value(cfg, f, r) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
   {% if rows|length == 10 %}<p class="small muted">{{ _('The latest 10.') }} <a href="{{ url_for('records', kind=kind, cattle_id=c.id) }}">{{ _('View all') }}</a></p>{% endif %}
   {% else %}<p class="muted small">{{ _('No records yet.') }}</p>{% endif %}

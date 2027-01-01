@@ -3,7 +3,7 @@
 <div class="row spread page-head"><h1>{{ _('Your cart') }}</h1></div>
 {% include "_delivery_note.html" %}
 {% if lines %}
-{# The delivery details are remembered in this tab (app.js) while quantities are changed or a product is removed.
+{# The phone, address and notes are remembered in this tab (app.js) while quantities are changed or a product is removed.
    Milk: litres in half litres, and one day and Morning/Evening for all of it; app.js shows each milk's price on the
    day chosen (without JavaScript, Update quantities does). Each line sends back the price shown (price_N), and the page
    the customer's newest order number (last_order): Place order checks both. #}
@@ -20,8 +20,7 @@
     {% set chosen = form.milk_slot if form else milk_slot %}
     {% for s in MILK.SLOTS %}<label class="check"><input type="radio" name="milk_slot" value="{{ s }}" {{ 'checked' if chosen == s }}> {{ _(s) }}</label>{% endfor %}
     {{ fx.err('milk_slot') }}</fieldset>
-  {% if pickup_needed %}<p class="full delivery-note off">{{ _('No home delivery available for now.') }} {{ _('You can still order milk and collect it from the farm.') }}</p>
-  <label class="full check"><input type="checkbox" name="pickup" value="1" {{ 'checked' if form and form.pickup }}{{ fx.inv('pickup') }}> {{ _('I will collect it from the farm') }}{% if lines|rejectattr('milk')|list %} ({{ _('the whole order') }}){% endif %}</label>{{ fx.err('pickup') }}{% endif %}
+  <p class="full small">{{ _('Delivered to your home, morning or evening.') }}{% if lines|rejectattr('milk')|list %} {{ _('Your other products come with the milk.') }}{% endif %}</p>
 </div></div>
 {% endif %}
 <div class="card">
@@ -38,23 +37,27 @@
   <button type="button" class="ghost" data-step="1" aria-label="{{ _('Half a litre more') }}">+</button></div>{{ fx.err('litres_%s' % pid) }}
   {%- else %}<input type="number" name="qty_{{ pid }}" value="{{ l.qty }}" min="0" style="width:80px" data-forget aria-label="{{ _('Quantity of {product}', product=l.p.name|dv) }}"{{ fx.inv('qty_%s' % pid) }}>{{ fx.err('qty_%s' % pid) }}{% endif %}</td>
 <td class="n" data-label="{{ _('Subtotal') }}" data-sub>{{ l.sub|money }}</td>
-{#- formnovalidate: removing or updating must not wait for the delivery details below -#}
+{#- formnovalidate: removing or updating must not wait for the details below -#}
 <td class="n acts"><button class="danger sm" formaction="{{ url_for('cart_remove', pid=pid) }}" formnovalidate
   data-confirm="{{ _('Remove {product} from your cart?', product=l.p.name|dv) }}" aria-label="{{ _('Remove {product} from cart', product=l.p.name|dv) }}">{{ _('Remove') }}</button></td></tr>{% endfor %}
 </tbody>
 <tfoot><tr><th colspan="3" class="n">{{ _('Total') }}</th><th class="n" data-total>{{ total|money }}</th><th></th></tr></tfoot>
 </table></div>
 <p><button class="ghost" name="action" value="update" formnovalidate>{{ _('Update quantities') }}</button> <span class="small muted">{{ _('Set a quantity to 0 to remove it.') }}</span></p></div>
-<div class="card"><h2>{{ _('Delivery details') }}</h2>
+{# milk (and anything ordered with it) is delivered home; products alone are collected at the farm, unless a
+   subscriber has them come with the milk (the monthly bill) #}
+{% set on_bill = subscriber and not has_milk %}
+<div class="card"><h2>{{ _('Delivery details') if has_milk else _('Your details') }}</h2>
+{% if not has_milk %}<p><b>{{ _('Collect at the farm.') }}</b> {{ _('The farm gives you the day and time when it approves your order.') }}</p>{% include "_collect_where.html" %}{% endif %}
 <div class="stack two">
   {{ fx.field('phone', _('Phone'), (form.phone if form else user.phone) or '', 'tel', true, inputmode='tel', minlength='10', maxlength='20', autocomplete='tel', placeholder='98220 00000') }}
-  {{ fx.field('address', _('Delivery address'), form.address if form else ([user.address, ' - '.join([user.city or '', user.pincode or '']|select)]|select|join('
-')), 'textarea', true, full=true, autocomplete='street-address') }}
-  {{ fx.field('notes', _('Notes (delivery time, etc.)'), form.notes if form else '', 'textarea', full=true) }}
-  {% set on_bill = subscriber and not has_milk %}{# an order with one-time milk is paid on delivery: never on the bill #}
+  {% if has_milk or on_bill %}{{ fx.field('address', _('Delivery address'), form.address if form else ([user.address, ' - '.join([user.city or '', user.pincode or '']|select)]|select|join('
+')), 'textarea', has_milk, full=true, autocomplete='street-address', hint='' if has_milk else _('Needed when it comes with your milk.')) }}{% endif %}
+  {{ fx.field('notes', _('Notes'), form.notes if form else '', 'textarea', full=true) }}
+  {# an order with one-time milk is paid on delivery: never on the bill #}
   {% if on_bill %}<label class="full check"><input type="checkbox" name="bill_with_milk" value="1" {{ 'checked' if (form.bill_with_milk if form else true) }}> {{ _('Deliver with my milk and add to my monthly bill') }}</label>{% endif %}
-  <p class="full small muted">{{ _('Pay on delivery, or with your monthly milk bill if ticked above. Phone and address are required.') if on_bill else _('Pay on delivery. Phone and address are required.') }}</p>
-  {% if has_milk %}<p class="full small muted">{{ _('The order waits for the farm to approve it.') }}</p>{% endif %}
+  <p class="full small muted">{% if has_milk %}{{ _('Pay on delivery. Phone and address are required.') }}{% elif on_bill %}{{ _('Ticked: it comes with your milk and goes on your monthly milk bill. Not ticked: collect it at the farm and pay when you collect. Phone is required.') }}{% else %}{{ _('Pay when you collect. Phone is required.') }}{% endif %}</p>
+  <p class="full small muted">{{ _('The order waits for the farm to approve it.') }}</p>
   <div class="full actions"><button name="action" value="checkout">{{ _('Place order') }} · <span data-total>{{ total|money }}</span></button></div>
 </div></div>
 </form>

@@ -67,13 +67,14 @@ def stock(app_module, pid):
 def farm_pages(f):
     T = farm_today()
     pages = ["/dashboard", "/cattle", "/cattle?status=&q=gir", "/cattle/new", f"/cattle/{f['cow']}",
+             f"/cattle/{f['cow']}/status", "/cattle/status", "/cattle/status?sold=1",
              f"/cattle/{f['cow']}/edit", f"/cattle/{f['calf']}", "/admin/orders", "/admin/orders?status=Pending",
              "/admin/products", f"/admin/products/{f['product']}/edit"]
     for kind, rid in f["rid"].items():
         pages += [f"/records/{kind}", f"/records/{kind}/new", f"/records/{kind}/{rid}/edit",
                   f"/records/{kind}?cattle_id={f['cow']}&from={T - timedelta(days=30)}&to={T}",
-                  f"/records/{kind}/export.xlsx", f"/import?kind={kind}", f"/import/template/{kind}.xlsx"]
-    pages += ["/import", "/import/template/cattle.xlsx", "/cattle/export.xlsx", "/cattle/export.xlsx?status=&q=gir"]
+                  f"/records/{kind}/export.xlsx", f"/import/lists?kind={kind}", f"/import/template/{kind}.xlsx"]
+    pages += ["/import/lists", "/import/template/cattle.xlsx", "/cattle/export.xlsx", "/cattle/export.xlsx?status=&q=gir"]
     return pages
 
 
@@ -83,7 +84,8 @@ def everyone_pages(f):
 
 
 ADMIN_ONLY = ["/admin/users", "/admin/users?role=staff", "/admin/users/new", "/tasks/new",
-              "/tasks/export.xlsx", "/tasks/export.xlsx?tab=done", "/farm/milk/settings/milk/new", "/admin/products/new"]
+              "/tasks/export.xlsx", "/tasks/export.xlsx?tab=done", "/farm/milk/settings/milk/new", "/admin/products/new",
+              "/import"]
 
 
 def assert_pages(b, urls, status):
@@ -412,9 +414,26 @@ def test_update_to_zero_removes(fresh_db, farm):
     assert cart_qty(shopper, pid) is None
 
 
-@pytest.mark.parametrize("phone,address", [("", "Kothrud, Pune"), ("98220 00000", "   "), ("12345", "Kothrud, Pune"),
+def test_products_alone_need_no_address(fresh_db, farm):
+    """A good phone and no address: the order is placed, to be collected at the farm."""
+    pid = farm["product"]
+    before = stock(fresh_db, pid)
+    shopper = login(fresh_db, "customer", "customer123")
+    shopper.post(f"/cart/add/{pid}", {"qty": "1"})
+    shown = dict(re.findall(r'<input type="hidden" name="(price_\d+|last_order)" value="([^"]*)"',
+                            shopper.get("/cart").get_data(as_text=True)))  # checkout checks the prices shown
+    r = shopper.post("/cart", {**shown, f"qty_{pid}": "1", "action": "checkout", "phone": "98220 00000", "address": "   "})
+    assert r.status_code == 302 and "/orders/" in r.headers["Location"]
+    with fresh_db.app.app_context():
+        o = fresh_db.q("SELECT * FROM orders ORDER BY id DESC LIMIT 1", one=True)
+    assert (o["farm_pickup"], o["address"], o["status"]) == (1, None, "Pending") and stock(fresh_db, pid) == before - 1
+
+
+@pytest.mark.parametrize("phone,address", [("", "Kothrud, Pune"), ("", "   "), ("12345", "Kothrud, Pune"),
                                            ("call me maybe", "Kothrud, Pune")])
 def test_checkout_needs_phone_and_address(fresh_db, farm, phone, address):
+    """Products alone are collected at the farm: the phone is needed, the address is not (milk needs one, see
+    test_milk_order_once.py). A wrong phone is refused, and nothing is ordered."""
     pid = farm["product"]
     before = stock(fresh_db, pid)
     with fresh_db.app.app_context():
@@ -424,9 +443,8 @@ def test_checkout_needs_phone_and_address(fresh_db, farm, phone, address):
     r = shopper.post("/cart", {f"qty_{pid}": "1", "action": "checkout", "phone": phone, "address": address,
                                "notes": "after 6 pm"})
     html = r.get_data(as_text=True)
-    phone_bad, address_bad = phone != "98220 00000", not address.strip()  # each problem beside its own field
-    assert r.status_code == 200 and phone_bad == ("Please enter a phone number of 10 to 13 digits." in beside(html, "phone"))
-    assert address_bad == ("Please enter the delivery address." in beside(html, "address"))
+    assert r.status_code == 200 and "Please enter a phone number of 10 to 13 digits." in beside(html, "phone")
+    assert "Please enter the delivery address." not in html  # a collection: no address needed
     assert "after 6 pm" in html  # what was typed is kept
     assert stock(fresh_db, pid) == before and cart_qty(shopper, pid) == 1
     with fresh_db.app.app_context():
@@ -452,13 +470,19 @@ def test_remove_animal_from_register(fresh_db, farm):
     admin = login(fresh_db, "admin", "admin123")
     html = admin.get("/cattle?status=Active&q=del").get_data(as_text=True)
     assert f'action="/cattle/{cid}/delete"' in html and 'aria-label="Delete DEL-1"' in html
-    assert "Delete DEL-1 (Shyama) and all its" in html.replace("&#34;", '"')
+    assert "Delete DEL-1 (Shyama)? This cannot be undone." in html.replace("&#34;", '"')
+    # a milk record: never deleted (its records would go with it); the status changes instead
     r = admin.post(f"/cattle/{cid}/delete", {"back": "/cattle?status=Active&q=del"})
     assert r.status_code == 302 and r.headers["Location"] == "/cattle?status=Active&q=del"
-    assert "Animal and all its records deleted" in admin.get(r.headers["Location"]).get_data(as_text=True)
+    assert "DEL-1 can&#39;t be deleted" in admin.get(r.headers["Location"]).get_data(as_text=True)
+    with fresh_db.app.app_context():
+        assert fresh_db.q("SELECT 1 FROM milk_records WHERE cattle_id=%s", (cid,)) != []
+        fresh_db.ex("DELETE FROM milk_records WHERE cattle_id=%s", (cid,))
+    r = admin.post(f"/cattle/{cid}/delete", {"back": "/cattle?status=Active&q=del"})
+    assert r.status_code == 302 and r.headers["Location"] == "/cattle?status=Active&q=del"
+    assert "Animal deleted." in admin.get(r.headers["Location"]).get_data(as_text=True)
     with fresh_db.app.app_context():
         assert fresh_db.q("SELECT 1 FROM cattle WHERE id=%s", (cid,)) == []
-        assert fresh_db.q("SELECT 1 FROM milk_records WHERE cattle_id=%s", (cid,)) == []  # ON DELETE CASCADE
 
 
 def test_remove_ignores_outside_back_link(fresh_db, farm):

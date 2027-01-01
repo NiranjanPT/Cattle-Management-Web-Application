@@ -1,5 +1,6 @@
 """VrushaA2 Dairy Tech: the company website and the VrushaA2 web application (Flask + PostgreSQL)."""
 import atexit
+from collections import Counter, defaultdict
 import copy
 import io
 import os
@@ -8,9 +9,9 @@ import secrets
 import threading
 import weakref
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from functools import wraps
+from functools import lru_cache, wraps
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -22,6 +23,7 @@ from flask import (Flask, abort, flash, g, has_request_context, redirect, reques
 from werkzeug.exceptions import HTTPException
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 import psycopg_pool
 from psycopg_pool import ConnectionPool
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -29,9 +31,10 @@ from werkzeug.utils import secure_filename
 
 import i18n
 import panchang
-from services import analytics, breeding, bulk_io, checks
+from services import analytics, animal_export, breeding, bulk_io, checks, client_io
 from services import milk as msub
 from services import nakshatra as nak
+from services import places
 from services import tasks as taskflow
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -104,7 +107,8 @@ _cut_connections = weakref.WeakSet()  # connections cut by the time limit: close
 def db_limits(statement=None, page=None):
     """A route that can need more time than DB_STATEMENT_LIMIT / DB_PAGE_LIMIT. Measured on two years of a large farm
     (Neon, 28 Dec): all 292,000 milk records exported in 42 s (one statement 24 s); 5,000 animals imported in 49 s
-    (one statement 47 s); 5,000 milk rows imported in 15 s; Analytics for two years 12 s."""
+    (one statement 47 s); 5,000 milk rows imported in 15 s; Analytics for two years 12 s. The farm\'s milk file
+    (43,071 records, local database, 1 Jan 2027): preview 1.4 s, confirm 2.6 s, export of every day 0.6 s."""
     def deco(fn):
         @wraps(fn)
         def wrapper(*a, **kw):
@@ -188,10 +192,33 @@ atexit.register(pool.close)
 QUERY_STATS = os.environ.get("QUERY_STATS") == "1"  # a Server-Timing header with each page's queries (local use)
 
 
+def _pool_wait():
+    left = _db_time_left()
+    return POOL_WAIT_SECONDS if left is None else max(min(POOL_WAIT_SECONDS, left), 0.5)
+
+
+def _connections_lost():
+    return pool.get_stats().get("connections_lost", 0)
+
+
 def get_db():
     if "db" not in g:
-        left = _db_time_left()
-        g.db = pool.getconn(timeout=POOL_WAIT_SECONDS if left is None else max(min(POOL_WAIT_SECONDS, left), 0.5))
+        lost = _connections_lost()
+        try:
+            g.db = pool.getconn(timeout=_pool_wait())
+        except psycopg_pool.PoolTimeout:
+            # While this request waited, the pool found idle connections Neon had dropped and threw them away
+            # (1 Jan 2027: GET /import, 4 stale ones, 503 after 5 s; the next page worked). It is opening new ones:
+            # a page view waits for one once more, if the page has time. Only a GET or HEAD, never a save; no
+            # statement was sent on a connection yet, so nothing is repeated. Neon simply unreachable (nothing
+            # thrown away): the busy page as before.
+            if not (has_request_context() and request.method in ("GET", "HEAD") and not g.get("saving")
+                    and not g.get("db_waited_again") and _connections_lost() > lost and _time_for_a_repeat()):
+                raise
+            g.db_waited_again = True
+            app.logger.warning("stale database connections replaced: %s %s waits once more for a connection",
+                               request.method, request.path)
+            g.db = pool.getconn(timeout=_pool_wait())
     return g.db
 
 
@@ -597,13 +624,10 @@ def cutoff_text():
     return i18n.clock_text(milk_cutoff(), lang())
 
 
-def home_delivery():
-    """Whether the farm is taking home deliveries; the owner switches it on Customer orders. Off until then."""
-    try:
-        row = q("SELECT value FROM settings WHERE key='home_delivery'", one=True)
-    except psycopg.errors.UndefinedTable:  # before `alembic upgrade head`
-        return False
-    return bool(row) and row["value"] == "on"
+def farm_address():
+    """Where customers collect their products: BRAND_ADDRESS (as on the Contact page), or '' when it isn't set
+    (the page then points to Contact)."""
+    return os.environ.get("BRAND_ADDRESS", "").strip()
 
 
 @app.context_processor
@@ -611,7 +635,7 @@ def inject():
     cart = session.get("cart", {})
     if g.get("db_down"):  # the busy page: nothing from the database
         return {"user": None, "csrf_token": session.get("csrf", ""), "tasks_due": 0, "new_orders": 0,
-                "milk_requests": 0, "milk_complaints": 0, "home_delivery": False, "cart_count": 0,
+                "milk_requests": 0, "milk_complaints": 0, "farm_address": farm_address(), "cart_count": 0,
                 "today": farm_today(), "lang": lang()}
     user = current_user()
     # for the menu: the tasks waiting for this user (the admin: to review or to assign; staff: their own sent
@@ -630,7 +654,7 @@ def inject():
         new_orders = q("SELECT COUNT(*) AS n FROM orders WHERE status='Pending'", one=True)["n"]
     return {"user": user, "csrf_token": session.get("csrf", ""), "tasks_due": tasks_due, "new_orders": new_orders,
             "milk_requests": milk_requests, "milk_complaints": milk_complaints,
-            "home_delivery": home_delivery(),
+            "farm_address": farm_address(),
             "cart_count": (sum(cart.values()) if cart else 0) + len(session.get("milk_cart") or {}),  # milk: 1 a line
             "today": farm_today(), "lang": lang()}
 
@@ -638,7 +662,7 @@ def inject():
 # ---------------------------------------------------------------- where each page sits: Back button and breadcrumbs
 
 SITE_PAGES = {"site_about": "About us", "site_nakshatra": "Nakshatra cattle", "site_products": "Products",
-              "site_order": "How to order", "site_contact": "Contact"}
+              "site_contact": "Contact"}
 TOP_PAGES = {"index", "website", "login", "dashboard"}  # no Back button on these (Analytics has one: to the dashboard)
 
 
@@ -674,8 +698,11 @@ def _parent(ep, args, user):
         "cattle_list": ("dashboard", {}), "cattle_profile": ("cattle_list", {}),
         "cattle_form": ("cattle_profile", {"cid": args["cid"]}) if args.get("cid") else ("cattle_list", {}),
         "records": ("dashboard", {}), "record_form": ("records", {"kind": kind}),
-        "import_page": ("records", {"kind": kind}) if kind in RECORDS else ("cattle_list", {}),
-        "import_confirm": ("import_page", {}), "tasks": ("dashboard", {}), "task_form": ("tasks", {}), "task_detail": ("tasks", {}),
+        "list_import": ("records", {"kind": kind}) if kind in RECORDS else ("cattle_list", {}),
+        "import_page": ("cattle_list", {}),
+        "import_confirm": ("list_import", {}), "client_step": ("import_page", {}),
+        "client_confirm": ("import_page", {}), "client_upload": ("cattle_list", {}), "client_milk_export": ("cattle_list", {}),
+        "tasks": ("dashboard", {}), "task_form": ("tasks", {}), "task_detail": ("tasks", {}),
         "products": ("dashboard", {}), "product_form": ("products", {}), "manage_orders": ("dashboard", {}),
         "users": ("dashboard", {}), "user_form": ("users", {}), "nakshatras": ("calendar", {}),
         "shop": site_home if customer else ("dashboard", {}), "cart": ("shop", {}), "my_orders": ("shop", {}),
@@ -702,7 +729,7 @@ def _page_label(ep, args):
                "cattle_list": "Cattle", "tasks": "Tasks",
                "products": "Products and stock", "manage_orders": "Customer orders", "users": "Users",
                "calendar": "Calendar", "shop": "Shop", "my_orders": "My orders", "login": "Log in",
-               "import_page": "Import from a file", "milk_my": "My milk", "milk_bill": "My bill",
+               "import_page": "Import from a file", "list_import": "Import from a file", "milk_my": "My milk", "milk_bill": "My bill",
                "milk_settings": "Milk settings", "milk_new": "Start a milk subscription",
                "farm_milk": "Milk", "farm_milk_customers": "Customers", "farm_milk_bills": "Bills",
                "farm_milk_settings": "Settings", "milk_sub_new": "New subscription", "farm_milk_kind": "Milk",
@@ -792,6 +819,23 @@ def num(v):
     return f"{Decimal(str(v)):,.1f}".rstrip("0").rstrip(".")
 
 
+app.jinja_env.tests["date"] = lambda v: isinstance(v, date)  # {{ v|fdate if v is date else v }}
+
+
+@app.template_filter("cell_name")
+def cell_name(col, row):
+    """An Excel cell name from a column index (from 0) and a row number: C12."""
+    return client_io.cell_name(row, col)
+
+
+@app.template_filter("plain")
+def plain(v):
+    """A saved number for a form's input, exact and without trailing zeros: 2.250 -> 2.25, 5.000 -> 5, 150.00 -> 150."""
+    if v is None or v == "":
+        return ""
+    return f"{Decimal(str(v)).normalize():f}"
+
+
 @app.template_filter("dt")
 def dt(v, fmt=None):
     """A TIMESTAMPTZ shown in farm time: its date and 12-hour time (07 Nov 2026, 8:15 AM), or `fmt` for just a date."""
@@ -860,26 +904,199 @@ def _website():
     stats = {"cattle": q("SELECT COUNT(*) AS n FROM cattle WHERE status='Active'", one=True)["n"],
              "products": q("SELECT COUNT(*) AS n FROM products WHERE active=1", one=True)["n"],
              "nakshatras": len(nakshatra_counts())}
-    return render_template("home.html", stats=stats)
+    ring = nak.ring(lang(), lambda k: url_for("site_nakshatra", key=k))
+    return render_template("home.html", stats=stats, ring=ring)
 
 
-@app.route("/nakshatra")
+_NAK_ANIMALS_SQL = ("SELECT tag_no, name, photo, breed, sex, species FROM cattle WHERE status='Active' AND nakshatra=%s"
+                    " ORDER BY sex, name NULLS LAST, tag_no")
+
+
+def _nak_animals(key):
+    """A nakshatra's Active animals for the website (templates/_nak_animals.html) and their counts in words. Only
+    what a visitor may see: name (or tag), photo, breed and sex. Never c.*, so prices, purchase details, health
+    records and notes can't reach these pages."""
+    animals = q(_NAK_ANIMALS_SQL, (key,))
+    buffalo = sum(a["species"] == "Buffalo" for a in animals)  # counted apart, as nakshatra_counts() does
+    female = sum(a["species"] != "Buffalo" and a["sex"] == "Female" for a in animals)
+    male = sum(a["species"] != "Buffalo" and a["sex"] == "Male" for a in animals)
+    return animals, nak.counts_text(female, male, tr, buffalo)
+
+
+BIRTH_FIELDS = ("birth_date", "birth_time", "place", "lat", "lon", "tz")
+FIRST_BIRTH_DATE = date(1900, 1, 1)
+_OFFSET = re.compile(r"^(?:utc|gmt)?\s*([+-])\s*(\d{1,2})(?:\s*[:.]?\s*(\d{2}))?$", re.I)
+_HHMM = re.compile(r"^(?:[01]?\d|2[0-3]):[0-5]\d$")
+_DMY = re.compile(r"^(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(\d{4})$")
+
+
+@lru_cache(maxsize=1)
+def _zones():
+    """{lower-case name: IANA name} of every time zone the tzdata package knows."""
+    import zoneinfo
+    return {z.lower(): z for z in zoneinfo.available_timezones() if "/" in z and not z.startswith(("Etc/", "SystemV/"))}
+
+
+def _zone(text):
+    """A time zone typed by hand: an IANA name (Europe/London) or a UTC offset (+05:30, -4, UTC+5:30); None if
+    neither."""
+    m = _OFFSET.match(text)
+    if m:
+        h, mi = int(m[2]), int(m[3] or 0)
+        if h > 14 or mi > 59 or h * 60 + mi > 14 * 60:
+            return None
+        return timezone((1 if m[1] == "+" else -1) * timedelta(hours=h, minutes=mi))
+    name = _zones().get(text.strip().lower())
+    return ZoneInfo(name) if name else None
+
+
+def _birth_date(text):
+    text = text.strip()
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        m = _DMY.match(text)
+        if m:
+            try:
+                return date(int(m[3]), int(m[2]), int(m[1]))
+            except ValueError:
+                return None
+    return None
+
+
+def _coordinate(text, limit):
+    try:
+        v = float(text.replace(",", ".").replace("−", "-"))
+    except ValueError:
+        return None
+    return v if -limit <= v <= limit and v == v else None
+
+
+def _village_hint(with_time):
+    text = tr("Village not in the list? Choose the nearest town.")
+    return text + " " + tr("Within India this doesn't change the nakshatra.") if with_time else text
+
+
+def _birth_check(form):
+    """The birth details checked: (day, time or None, latitude, longitude, zone, place text, errors). Nothing is
+    calculated, saved or logged here: a problem is a message at its field (errors)."""
+    errors, day, at, lat, lon, zone, where = {}, None, None, None, None, None, ""
+    if not form["birth_date"]:
+        errors["birth_date"] = tr("Give the birth date.")
+    else:
+        day = _birth_date(form["birth_date"])
+        if day is None:
+            errors["birth_date"] = tr("Write the date as DD/MM/YYYY, for example 15/06/1990.")
+        elif day < FIRST_BIRTH_DATE:
+            errors["birth_date"] = tr("The date must be from 1 January 1900.")
+    if not form["no_time"]:
+        if not form["birth_time"]:
+            errors["birth_time"] = tr("Give the birth time, or tick “I don't know the time”.")
+        elif _HHMM.match(form["birth_time"]):  # what a time box sends: 24-hour HH:MM
+            at = datetime.strptime(form["birth_time"], "%H:%M").time()
+        else:
+            bt, _problem = nak.read_time(form["birth_time"])
+            if bt is None:
+                errors["birth_time"] = tr("Write the time as 10:30 AM or 22:30.")
+            elif bt.end is not None:
+                errors["birth_time"] = tr("Give one time, not a range.")
+            else:
+                at = bt.start
+    by_hand = any(form[k] for k in ("lat", "lon", "tz"))
+    if by_hand:
+        for k, msg in (("lat", "Give the latitude."), ("lon", "Give the longitude."), ("tz", "Give the time zone.")):
+            if not form[k]:
+                errors[k] = tr(msg)
+        if form["lat"]:
+            lat = _coordinate(form["lat"], 90)
+            if lat is None:
+                errors["lat"] = tr("Latitude is a number from -90 to 90, for example 16.85.")
+        if form["lon"]:
+            lon = _coordinate(form["lon"], 180)
+            if lon is None:
+                errors["lon"] = tr("Longitude is a number from -180 to 180, for example 74.58.")
+        if form["tz"]:
+            zone = _zone(form["tz"])
+            if zone is None:
+                errors["tz"] = tr("Unknown time zone. Choose one from the list, or write an offset such as +05:30.")
+        where = f"{form['lat']}, {form['lon']}"
+    elif not form["place"]:
+        errors["place"] = tr("Give the birth place.")
+    else:
+        found = places.find(form["place"])
+        if found is None:
+            errors["place"] = tr("This place is not in our list.") + " " + _village_hint(not form["no_time"])
+        elif found == places.SEVERAL:
+            errors["place"] = tr("Towns in more than one state have this name. Choose one from the list.")
+        else:
+            lat, lon, zone, where = found.lat, found.lon, ZoneInfo(places.ZONE), places.label(found, lang())
+    if day is not None and zone is not None and "birth_date" not in errors:
+        now = datetime.now(zone)
+        if day > now.date():
+            errors["birth_date"] = tr("The birth date can't be in the future.")
+        elif at is not None and day == now.date() and (at.hour, at.minute) > (now.hour, now.minute):
+            errors["birth_time"] = tr("This time is still to come today.")
+    return day, at, lat, lon, zone, where, errors
+
+
+def _birth_result(p, where):
+    """What the page says about a person's nakshatra p (nak.person): names in the page's language, times in the
+    place's zone."""
+    name = lambda k: nak.name(k, lang())  # noqa: E731
+    clock_at = lambda t: i18n.clock_text(t, lang())  # noqa: E731
+    out = {"key": p.key, "name": name(p.key), "no": nak.KEYS.index(p.key) + 1, "approximate": p.approximate,
+           "where": where, "time": clock_at(p.moment), "day": None, "near": None}
+    if p.approximate and p.changes:
+        text = name(p.keys[0])
+        for t, k in p.changes:
+            text += " " + tr("until {time}, then {name}", time=clock_at(t), name=name(k))
+        out["day"] = text
+    if p.near is not None:
+        entered = next(k for t, k in p.changes if t == p.near)
+        out["near"] = tr("The moon entered {name} at {time}, close to this time. If you are not sure of the birth "
+                         "time, it may be the nakshatra before or after.", name=name(entered), time=clock_at(p.near))
+    return out
+
+
+@app.route("/nakshatra", methods=["GET", "POST"])
 @app.route("/nakshatra/<key>")
 def site_nakshatra(key=None):
-    """The public Nakshatra cattle page: the wheel, and the active animals of the nakshatra chosen on it.
-
-    Only what a visitor may see: name (or tag), photo, breed and sex of active animals. Never c.*, so prices,
-    purchase details, health records and notes can't reach this page.
-    """
-    if key is not None and nak.by_key(key) is None:
-        abort(404)
-    animals = q("SELECT tag_no, name, photo, breed, sex, species FROM cattle WHERE status='Active' AND nakshatra=%s"
-                " ORDER BY sex, name NULLS LAST, tag_no", (key,)) if key else []
-    counts = nakshatra_counts()
-    wheel = nakshatra_wheel(counts, lambda k: url_for("site_nakshatra", key=k) + "#animals", key)
-    chosen = next((s for s in wheel if s["key"] == key), None)
-    return render_template("site_nakshatra.html", wheel=wheel, chosen=chosen, animals=animals,
-                           with_animals=len(counts))
+    """Know your nakshatra: a visitor's birth nakshatra from birth date, time (or none) and place, by the same
+    calculation as the cattle, with the farm's Active cattle of that nakshatra; below, all 27 to choose from.
+    The birth details are never saved, logged or put in the address: a POST, answered on the same page, not kept
+    by the browser (no-store). /nakshatra/<key>: a simple page of one nakshatra's Active animals."""
+    if key is not None:
+        one = nak.by_key(key)
+        if one is None:
+            abort(404)
+        animals, counts = _nak_animals(key)
+        return render_template("site_nakshatra_one.html", nak_name=nak.name(key, lang()), animals=animals,
+                               counts=counts)
+    form, errors, result, animals, counts = {}, {}, None, [], ""
+    if request.method == "POST":
+        form = {k: request.form.get(k, "").strip()[:100] for k in BIRTH_FIELDS}
+        form["no_time"] = request.form.get("no_time") == "1"
+        day, at, lat, lon, zone, where, errors = _birth_check(form)
+        if not errors:
+            p = nak.person(day, at, lat, lon, zone)
+            if p is None:
+                errors["birth_time"] = tr("The sun doesn't rise there on that day. Give the birth time.")
+            else:
+                result = _birth_result(p, where)
+                animals, counts = _nak_animals(p.key)
+    herd = nakshatra_counts()
+    choose = []
+    for i, k in enumerate(nak.KEYS):
+        c = herd.get(k, {})
+        total = sum(c.values())
+        choose.append({"no": i + 1, "key": k, "name": nak.name(k, lang()), "has": total > 0,
+                       "text": nak.counts_text(c.get("Female", 0), c.get("Male", 0), tr, c.get("Buffalo", 0))})
+    resp = flask.make_response(render_template(
+        "site_nakshatra.html", form=form, errors=errors, result=result, animals=animals, counts=counts,
+        choose=choose, places=places.labels(lang()), zones=sorted(_zones().values()),
+        village_hint=_village_hint(bool(form) and not form.get("no_time") and bool(form.get("birth_time")))))
+    resp.headers["Cache-Control"] = "no-store"  # the browser keeps no copy of a result with birth details
+    return resp
 
 
 # The website's other pages, one each for the menu
@@ -898,7 +1115,8 @@ def site_products():
 
 @app.route("/how-to-order")
 def site_order():
-    return render_template("site_order.html")
+    """The old page on ordering is gone: its address leads to the products (and from there to the shop)."""
+    return redirect(url_for("site_products"), 301)
 
 
 @app.route("/contact")
@@ -1175,15 +1393,18 @@ def user_delete(uid):
 
 GENETICS_FIELDS = ["breed_purity", "cross_percent", "a2_status", "a2_test_date", "a2_test_lab", "inaph_id",
                    "registration_no"]
-CATTLE_FIELDS = ["tag_no", "name", "species", "breed", "sex", "dob", "nakshatra", "color", "weight_kg", "source",
-                 "purchase_date", "purchase_price", "dam_id", "sire", "status", "notes", *GENETICS_FIELDS]
+CATTLE_FIELDS = ["tag_no", "name", "other_name", "species", "breed", "sex", "dob", "birth_time", "nakshatra", "color",
+                 "weight_kg", "source", "purchase_date", "purchase_price", "dam_id", "sire", "status", "left_on",
+                 "left_note", "notes", *GENETICS_FIELDS]
 SPECIES = ["Cow", "Buffalo", "Bull", "Ox", "Calf", "Heifer"]
 BREEDS = ["Gir", "Sahiwal", "Red Sindhi", "Tharparkar", "Khillar", "Deoni", "Kankrej", "Ongole",
-          "Hallikar", "HF Cross", "Jersey Cross", "Murrah", "Mehsana", "Jaffarabadi", "Pandharpuri", "Other"]
+          "Hallikar", "Rathi", "Hariana", "HF Cross", "Jersey Cross", "Murrah", "Mehsana", "Jaffarabadi", "Pandharpuri",
+          "Other"]
 PURITY, A2_STATUSES = checks.PURITY, checks.A2_STATUSES
 CATTLE_LABELS = {"tag_no": "Tag number", "weight_kg": "Weight (kg)", "dob": "Date of birth",
                  "purchase_date": "Purchase date", "purchase_price": "Purchase price (₹)", "a2_test_date": "A2 test date",
-                 "dam_id": "Mother (dam)", "sire": "Father (sire / semen)", "cross_percent": "Cross %"}
+                 "dam_id": "Mother (dam)", "sire": "Father (sire / semen)", "cross_percent": "Cross %",
+                 "status": "Status", "left_on": "Date sold or died", "left_note": "Note on sale or death"}
 
 
 UNREADABLE = "{col}: {value} is not a number.", "{col}: {value} is not a date written YYYY-MM-DD."
@@ -1227,14 +1448,98 @@ def _read_fields(f, types, labels):
     return vals, problems
 
 
-def _birth_nakshatra(vals):
-    """The form's nakshatra: one of the 27 keys, or blank. Blank with a birth date: worked out from the date."""
+def _form_day(v):
+    d = v if isinstance(v, date) else parse_date(v)
+    return d if d and 1900 <= d.year <= 2100 else None
+
+
+def _unclear_nakshatra(c):
+    """The Cow Details import left this animal's nakshatra empty because the client's one was not clear (step 3B):
+    it is not worked out by itself, only with "Use calculated"."""
+    return bool(c) and not c["nakshatra"] and "Client's file: Nakshatra " in (c["notes"] or "")
+
+
+def _birth_nakshatra(vals, c=None, use_calc=False):
+    """The form's nakshatra: one of the 27 keys, or blank. "Use calculated", or blank with a birth date: the
+    calculated one (nakshatra.birth: the birth time, else sunrise). A saved value that was the calculation for the
+    SAVED date and time follows a changed date or time; any other value (by hand, the client's, one the app worked
+    out at 6:00 AM before step 3C) is never changed."""
     if vals["nakshatra"] and vals["nakshatra"] not in nak.KEYS:
         return tr("Choose a nakshatra from the list.")
-    if not vals["nakshatra"] and vals["dob"]:
-        d = vals["dob"] if isinstance(vals["dob"], date) else parse_date(vals["dob"])
-        vals["nakshatra"] = nak.from_birth_date(d) if d and 1900 <= d.year <= 2100 else None
+    d = _form_day(vals["dob"])
+    calc = nak.birth(d, vals.get("birth_time") or None).key if d else None
+    if use_calc:
+        vals["nakshatra"] = calc or vals["nakshatra"]
+    elif not vals["nakshatra"]:
+        vals["nakshatra"] = None if _unclear_nakshatra(c) else calc
+    elif c and c["dob"] and calc and vals["nakshatra"] == c["nakshatra"] \
+            and c["nakshatra"] == nak.birth(c["dob"], c["birth_time"] or None).key:
+        vals["nakshatra"] = calc
     return None
+
+
+def _birth_time_problem(vals, c=None):
+    """(field, Msg) for a birth time typed in the form, or None. Text saved before (or imported) that can't be read
+    stays as it is: it counts as no time and never blocks saving the other fields."""
+    text = vals.get("birth_time")
+    if not text or (c and text == c["birth_time"]):
+        return None
+    bt, problem = nak.read_time(text)
+    if problem == "ampm":
+        return "birth_time", bulk_io.msg("{col}: write AM or PM.", col="Birth time")
+    if problem:
+        return "birth_time", bulk_io.msg("{col}: {value} is not a time, for example 2:30 AM or 1 AM to 4 AM.",
+                                         col="Birth time", value=text)
+    d = _form_day(vals.get("dob"))
+    if d is None:
+        return "birth_time", bulk_io.msg("{col}: give the date of birth too.", col="Birth time")
+    now = farm_now()
+    if d == now.date() and bt.start > now.time().replace(tzinfo=None):
+        return "birth_time", bulk_io.msg("{col}: can't be later than now.", col="Birth time")
+    return None
+
+
+def _nak_sequence(b, name, at):
+    """"Chitra until 5:30 PM, then Swati." for the changes in a birth's period."""
+    if not b.changes:
+        return tr("{name} all day.", name=name(b.keys[0])) if b.approximate else \
+            tr("{name} all the time.", name=name(b.keys[0]))
+    parts = [tr("{name} until {time}", name=name(b.keys[0]), time=at(b.changes[0][0]))]
+    for i, (_, key) in enumerate(b.changes):
+        parts.append(tr("then {name} until {time}", name=name(key), time=at(b.changes[i + 1][0]))
+                     if i + 1 < len(b.changes) else tr("then {name}", name=name(key)))
+    return ", ".join(parts) + "."
+
+
+def _nakshatra_note(dob, time_text, chosen=None, unclear=False):
+    """What the cattle form says under the nakshatra for a birth date and time: {"key", "keys", "lines",
+    "mismatch" (the chosen one is not possible: "Use calculated")}; None without a birth date."""
+    d = _form_day(dob)
+    if d is None:
+        return None
+    b = nak.birth(d, time_text or None)
+    L = lang()
+    name = lambda k: nak.name(k, L)  # noqa: E731
+    at = lambda t: i18n.clock_text(t, L)  # noqa: E731
+    if b.exact:
+        lines = [tr("Calculated for {time}.", time=at(b.start))]
+    elif b.approximate:
+        lines = [tr("Approximate: no birth time.") + " " + _nak_sequence(b, name, at)]
+        if b.problem:
+            lines.append(tr("The birth time can't be read, so it is not used."))
+    else:
+        lines = [tr("Between {start} and {end}:", start=at(b.start), end=at(b.end)) + " " + _nak_sequence(b, name, at)]
+    if b.near:
+        lines.append(tr("Close to a change ({time}). Please check your panchang.", time=at(b.near)))
+    if b.sunrise_key:
+        lines.append(tr("At sunrise: {name}.", name=name(b.sunrise_key)))
+    mismatch = bool(chosen) and chosen in nak.KEYS and chosen not in b.keys
+    if mismatch:
+        lines.append(tr("Calculated: {calc}. Saved: {saved}.", calc=name(b.key), saved=name(chosen)))
+    elif unclear and not chosen:
+        lines.append(tr("The client's file names a nakshatra that is not clear, so none is worked out by itself."))
+        mismatch = True
+    return {"key": b.key, "keys": list(b.keys), "lines": lines, "mismatch": mismatch}
 
 
 def _cattle_filters():
@@ -1253,8 +1558,10 @@ _STAGE_SQL = {"pregnant": "f.is_pregnant", "milking": "f.is_milking",
               "heifer": "f.is_heifer", "calf": "f.is_calf"}
 
 # Each animal's flags, all false unless she is an active female:
-#   is_pregnant: her latest breeding record is Confirmed and has no calving yet
-#   is_milking:  she has calved (a calving on any breeding record, or a calf with her as its mother), has milk
+#   is_pregnant: her latest breeding record is Confirmed and has no calving yet (on it, or a calving or abortion of
+#                hers saved after it)
+#   is_milking:  she has calved (a calving on any breeding record, a calving record (an abortion is not one), or a
+#                calf with her as its mother), has milk
 #                recorded since breeding.milking_since(today), and her latest record is not marked completely
 #                dry (a calving on that same record ends the dry period)
 #   is_dry:      she has calved and is not milking
@@ -1263,14 +1570,17 @@ _STAGE_SQL = {"pregnant": "f.is_pregnant", "milking": "f.is_milking",
 _CATTLE_SQL = (
     "SELECT c.*, d.tag_no AS dam_tag, f.is_pregnant, f.is_milking, f.is_dry, f.is_heifer, f.is_calf FROM cattle c"
     " LEFT JOIN cattle d ON d.id=c.dam_id"
-    " LEFT JOIN LATERAL (SELECT b.pregnancy, b.actual_calving, b.dried_off_on FROM breedings b"
+    " LEFT JOIN LATERAL (SELECT b.date, b.pregnancy, b.actual_calving, b.dried_off_on FROM breedings b"
     "  WHERE b.cattle_id=c.id ORDER BY b.date DESC, b.id DESC LIMIT 1) lb ON TRUE"
     " CROSS JOIN LATERAL (SELECT c.status='Active' AND c.sex='Female' AS herd,"
-    "  COALESCE(lb.pregnancy='Confirmed' AND lb.actual_calving IS NULL, FALSE) AS pregnant,"
+    "  COALESCE(lb.pregnancy='Confirmed' AND lb.actual_calving IS NULL"
+    "   AND NOT EXISTS (SELECT 1 FROM calvings v WHERE v.cattle_id=c.id AND v.date > lb.date), FALSE) AS pregnant,"
     "  (EXISTS (SELECT 1 FROM breedings x WHERE x.cattle_id=c.id AND x.actual_calving IS NOT NULL)"
+    "   OR EXISTS (SELECT 1 FROM calvings v WHERE v.cattle_id=c.id AND v.kind='Delivery')"
     "   OR EXISTS (SELECT 1 FROM cattle k WHERE k.dam_id=c.id)) AS calved,"
     "  (EXISTS (SELECT 1 FROM milk_records m WHERE m.cattle_id=c.id AND m.date>=%s)"
-    "   AND NOT COALESCE(lb.dried_off_on IS NOT NULL AND lb.actual_calving IS NULL, FALSE)) AS milked,"
+    "   AND NOT COALESCE(lb.dried_off_on IS NOT NULL AND lb.actual_calving IS NULL AND NOT EXISTS (SELECT 1 FROM"
+    "   calvings v WHERE v.cattle_id=c.id AND v.kind='Delivery' AND v.date > lb.date), FALSE)) AS milked,"
     "  COALESCE(c.dob >= %s OR (c.dob IS NULL AND c.species='Calf'), FALSE) AS young) h"
     " CROSS JOIN LATERAL (SELECT h.herd AND h.pregnant AS is_pregnant, h.herd AND h.calved AND h.milked AS is_milking,"
     "  h.herd AND h.calved AND NOT h.milked AS is_dry, c.status='Active' AND h.young AS is_calf,"
@@ -1328,15 +1638,269 @@ def cattle_list():
                            nk=nk, stages=breeding.STAGES, counts=_stage_counts(s, nk), everyone=everyone)
 
 
+# ---------------------------------------------------------------- the animal export with filters (page and file)
+# CUSTOM_EXPORT_PLAN.md. Everything is in the address (GET): Back, a bookmark and the download link keep the same
+# filters. services/animal_export.py reads the address and builds the one query; nothing is saved or changed.
+
+def _export_filters():
+    """(Filters, errors {field: text}, the breeds the herd has) from the address. Milk is for the admin only: for
+    staff a milk period or milk column in the address is dropped."""
+    breeds = [r["breed"] for r in q("SELECT DISTINCT breed FROM cattle WHERE breed IS NOT NULL AND breed <> ''"
+                                    " ORDER BY breed")]
+    f, errors = animal_export.parse(request.args, farm_today(), breeds,
+                                    milk_allowed=current_user()["role"] == "admin")
+    return f, {k: say(m) for k, m in errors.items()}, breeds
+
+
+def _export_sql(f, unknown=None):
+    today = farm_today()
+    return animal_export.query(_CATTLE_SQL, [breeding.milking_since(today), breeding.calf_since(today)], f, today,
+                               unknown)
+
+
+def _export_url(endpoint="animal_export_page", **changes):
+    """This address with some values set (None leaves one out), keeping every other filter."""
+    params = request.args.to_dict(flat=False)
+    params.pop("page", None)
+    for k, v in changes.items():
+        if v is None:
+            params.pop(k, None)
+        else:
+            params[k] = [v]
+    return url_for(endpoint, **params)
+
+
+# the notes under the count: a filter in use leaves out the animals without its value, unless "Not known" is ticked
+_UNKNOWN_NOTES = (("dob", "uses_dob", "dob_unknown", "{n} animal has no birth date and is not in this list.",
+                   "{n} animals have no birth date and are not in this list."),
+                  ("nak", "uses_nak", "nak_unknown", "{n} animal has no nakshatra and is not in this list.",
+                   "{n} animals have no nakshatra and are not in this list."),
+                  ("breed", "uses_breed", "breed_unknown", "{n} animal has no breed and is not in this list.",
+                   "{n} animals have no breed and are not in this list."))
+
+
+@app.route("/cattle/export")
+@login_required(*FARM)
+def animal_export_page():
+    """Choose filters, see how many animals match and which, choose columns, download one Excel file."""
+    f, errors, breeds = _export_filters()
+    today = farm_today()
+    rows, pager, notes = None, None, []
+    if not errors:
+        sql, args = _export_sql(f)
+        rows, pager = paged(sql, args, order="tag_no")
+        for kind, used, tick, one, many in _UNKNOWN_NOTES:
+            if getattr(f, used) and not getattr(f, tick):
+                n = q("SELECT COUNT(*) AS n FROM ({}) x".format(_export_sql(f, kind)[0]), _export_sql(f, kind)[1],
+                      one=True)["n"]
+                if n:
+                    notes.append((plural(n, one, many), _export_url(**{tick: "1"})))
+    ready = [(url_for("animal_export_page", exp_from=today.isoformat(),
+                      exp_to=(today + timedelta(days=30)).isoformat()), "Calving in the next 30 days"),
+             (url_for("animal_export_page", result="Pending", svc_latest="1"), "Inseminated, result pending"),
+             (url_for("animal_export_page", stage="heifer", age_from="18", age_unit="months"), "Heifers over 18 months")]
+    semen = [r["s"] for r in q("SELECT DISTINCT bull_or_semen AS s FROM breedings WHERE bull_or_semen IS NOT NULL"
+                                " AND bull_or_semen <> '' ORDER BY 1 LIMIT 200")]
+    hidden = [(k, v) for k, vs in request.args.lists() if k not in ("col", "page") for v in vs]
+    return render_template("animal_export.html", f=f, errors=errors, breeds=breeds, rows=rows, pager=pager,
+                           notes=notes, ready=ready, semen=semen, hidden=hidden, args=request.args,
+                           columns=animal_export.COLUMNS, groups=animal_export.GROUPS, results=animal_export.RESULTS,
+                           methods=animal_export.METHODS, stages=breeding.STAGES,
+                           admin=current_user()["role"] == "admin")
+
+
+def _export_cell(key, r, today):
+    """One cell of the Animals sheet, in the visitor's language: headings and list values translated, names written
+    by sound and typed text from saved translations only (the file waits for no translation service)."""
+    day = animal_export.age_day(r, today)
+    if key == "tag":
+        return r["tag_no"]
+    if key == "name":
+        return data_name(r["name"]) or None
+    if key in ("sex", "status", "species"):
+        return tr(r[key]) if r.get(key) else None
+    if key == "breed":
+        if not r.get("breed"):
+            return None
+        words = animal_export.type_words(r.get("notes")) if r["breed"] == "Other" else ""
+        return data_text(r["breed"]) + (f" ({words})" if words else "")
+    if key == "dob":
+        return r["dob"]
+    if key == "age":
+        m = animal_export.age_months(r["dob"], day)
+        if m is None:
+            return None
+        y, mm = divmod(m, 12)
+        return tr("{y} y {m} m", y=y, m=mm) if y else tr("{m} m", m=mm)
+    if key == "age_months":
+        return animal_export.age_months(r["dob"], day)
+    if key == "nakshatra":
+        return nak.name(r["nakshatra"], lang()) or None
+    if key == "nak_basis":
+        return tr(animal_export.nakshatra_basis(r)) if r.get("nakshatra") else None
+    if key in ("other_name",):
+        return data_name(r["other_name"]) or None
+    if key == "birth_time":
+        return r["birth_time"]
+    if key in ("color", "left_note", "notes", "father", "source"):
+        v = r.get({"father": "sire"}.get(key, key))
+        return data_text(v) or None
+    if key == "weight":
+        return float(r["weight_kg"]) if r["weight_kg"] is not None else None
+    if key == "mother":
+        return r["dam_tag"]
+    if key == "left_on":
+        return r["left_on"]
+    if key == "stage":
+        on = [label for k, label in breeding.STAGES.items() if k != "pregnant_milking" and r.get(
+            animal_export.STAGE_SQL[k].replace("a.", ""))]
+        return ", ".join(tr(x) for x in on) or None
+    if key == "svc_date":
+        return r["svc_date"]
+    if key == "svc_method":
+        return tr(r["svc_method"]) if r["svc_method"] else None
+    if key == "svc_semen":
+        return data_text(r["svc_semen"]) or None
+    if key == "svc_result":
+        return tr(r["svc_result"]) if r["svc_result"] else None
+    if key == "svc_fits":
+        return r["svc_fits"] or 0
+    if key == "expected":
+        return r["exp_calving"] if r["is_pregnant"] else None
+    if key == "last_calving":
+        return r["last_calving"]
+    if key == "calf_sex":
+        return ", ".join(tr(x.strip()) for x in r["calf_sex"].split(",")) if r["calf_sex"] else None
+    if key == "calvings":
+        return r["n_calvings"] or 0
+    if key == "last_heat":
+        return r["last_heat"]
+    if key == "litres":
+        return float(r["litres"]) if r.get("litres") is not None else None
+    if key == "milk_days":
+        return r.get("milk_days") or 0
+    if key == "litres_per_day":
+        return round(float(r["litres"]) / r["milk_days"], 2) if r.get("milk_days") else None
+    return None
+
+
+def _animal_workbook(f, rows, services):
+    """Animals (the chosen columns), Services (when an insemination filter is used) and Filters (in words)."""
+    today = farm_today()
+    sheets = [(tr("Animals"), [tr(animal_export.LABELS[k]) for k in f.cols],
+               [[_export_cell(k, r, today) for k in f.cols] for r in rows], True)]
+    if services is not None:
+        sheets.append((tr("Services"), [tr(x) for x in ("Tag", "Name", "Service date", "Method", "Semen or bull",
+                                                        "Result", "Expected calving", "Actual calving")],
+                       [[s["tag_no"], data_name(s["name"]) or None, s["date"], tr(s["method"]) if s["method"] else None,
+                         data_text(s["bull_or_semen"]) or None, tr(s["result"]), s["expected"], s["actual_calving"]]
+                        for s in services], True))
+    lines = [(tr("Date"), today), (tr("Animals"), len(rows))]
+    lines += animal_export.words(f, tr, lambda k: nak.name(k, lang()), fdate)
+    lines.append((tr("Note"), tr("A report, not for importing: the import reads the farm's own files.")))
+    sheets.append((tr("Filters"), [tr("Filter"), tr("Value")], [list(x) for x in lines], False))
+    return bulk_io.workbook_sheets(sheets)
+
+
+@app.route("/cattle/export/filtered.xlsx")
+@login_required(*FARM)
+def animal_export_file():
+    f, errors, _ = _export_filters()
+    if errors:
+        flash(tr("Please correct the fields marked below."), "error")
+        return redirect(_export_url())
+    sql, args = _export_sql(f)
+    rows = q(sql + " ORDER BY tag_no", args)
+    services = q(*animal_export.services_query(sql, args, f)) if f.uses_service else None
+    data = _animal_workbook(f, rows, services)
+    if len(data) > client_io.EXPORT_MAX_BYTES:
+        flash(tr("The file would be larger than 4.4 MB, which can't be downloaded. Choose fewer animals or columns."),
+              "error")
+        return redirect(_export_url())
+    return _spreadsheet(data, f"animals-{farm_today()}.xlsx")
+
+
 @app.route("/cattle/nakshatra-for")
 @login_required(*FARM)
 def nakshatra_for():
-    """The cattle form's suggestion: the birth nakshatra of ?dob=YYYY-MM-DD. {"key": null} for a bad or future date."""
+    """The cattle form's suggestion: the birth nakshatra of ?dob=YYYY-MM-DD and ?time= (as typed), with the note
+    under the box; ?nakshatra= a value chosen by hand, to say when it is not possible. {"key": null} for a bad or
+    future date or a time the form would refuse (its problem is the note)."""
     d = parse_date(request.args.get("dob"))
     if d is None or d > farm_today() or d.year < 1900:
-        return {"key": None, "name": None}
-    key = nak.from_birth_date(d)
-    return {"key": key, "name": nak.name(key, lang())}
+        return {"key": None, "name": None, "keys": [], "note": [], "mismatch": False}
+    time_text = (request.args.get("time") or "").strip()[:40]
+    problem = _birth_time_problem({"birth_time": time_text, "dob": d})
+    if problem:
+        return {"key": None, "name": None, "keys": [], "note": [say(problem[1])], "mismatch": False}
+    note = _nakshatra_note(d, time_text, request.args.get("nakshatra") or None)
+    return {"key": note["key"], "name": nak.name(note["key"], lang()), "keys": note["keys"], "note": note["lines"],
+            "mismatch": note["mismatch"]}
+
+
+# ---------------------------------------------------------------- the nakshatra difference list (admin)
+# Animals whose saved nakshatra is not the one worked out from the birth date and time. Nothing is changed by itself:
+# the admin ticks rows and presses "Use calculated". Each animal in one group, checked in this order (Niranjan,
+# 1 Jan 2027): the client's way until 2023 (the nakshatra at that day's sunrise), then the app's own rule before
+# step 3C (6:00 AM), and only then "not possible". The page shows them in NAK_GROUPS order.
+NAK_GROUPS = [("impossible", "Not possible on that date or time"), ("sunrise", "Nakshatra at sunrise that day"),
+              ("six", "Calculated earlier at 6:00 AM")]
+
+
+def _nak_group(r):
+    """Which group of the difference list an animal is in (None: its saved nakshatra fits), and its Birth."""
+    b = nak.birth(r["dob"], r["birth_time"] or None)
+    saved = r["nakshatra"]
+    if saved == b.key:
+        return None, b
+    if b.time is not None and saved not in b.keys and saved == nak.from_birth_date(r["dob"]):
+        return "sunrise", b
+    if saved == nak.old_six_am(r["dob"]):
+        return "six", b
+    if saved not in b.keys:
+        return "impossible", b
+    return None, b
+
+
+def _nak_seen(r):
+    """What the page showed of a row: it is changed only if its nakshatra, birth date and time are still these."""
+    return f"{r['nakshatra']}|{r['dob']}|{r['birth_time'] or ''}"
+
+
+@app.route("/cattle/nakshatra-check", methods=["GET", "POST"])
+@login_required("admin")
+def nakshatra_check():
+    if request.method == "POST":
+        ticked = sorted({int(x) for x in request.form.getlist("cid") if x.isdigit()})
+        done = left = 0
+        with get_db().transaction():
+            rows = q("SELECT id, dob, birth_time, nakshatra FROM cattle WHERE id = ANY(%s) ORDER BY id FOR UPDATE",
+                     (ticked,)) if ticked else []
+            for r in rows:
+                if r["dob"] and _nak_seen(r) == request.form.get(f"seen_{r['id']}"):
+                    ex("UPDATE cattle SET nakshatra=%s WHERE id=%s",
+                       (nak.birth(r["dob"], r["birth_time"] or None).key, r["id"]))
+                    done += 1
+            left = len(ticked) - done
+        if not ticked:
+            flash(tr("Tick at least one animal."), "error")
+        else:
+            flash(plural(done, "Nakshatra changed for {n} animal.", "Nakshatra changed for {n} animals."), "ok")
+        if left:
+            flash(plural(left, "{n} animal was changed meanwhile and is left as it is.",
+                         "{n} animals were changed meanwhile and are left as they are."), "error")
+        return redirect(url_for("nakshatra_check"))
+    L = lang()
+    name = lambda k: nak.name(k, L)  # noqa: E731
+    at = lambda t: i18n.clock_text(t, L)  # noqa: E731
+    groups = {k: [] for k, _ in NAK_GROUPS}
+    for r in q("SELECT id, tag_no, name, dob, birth_time, nakshatra FROM cattle"
+               " WHERE dob IS NOT NULL AND nakshatra IS NOT NULL ORDER BY tag_no"):
+        group, b = _nak_group(r)
+        if group:
+            groups[group].append({**r, "calc": b.key, "approximate": b.approximate, "seen": _nak_seen(r),
+                                  "day": _nak_sequence(nak.birth(r["dob"]), name, at)})
+    return render_template("nakshatra_check.html", groups=groups, group_names=NAK_GROUPS)
 
 
 def _save_photo(file):
@@ -1353,10 +1917,10 @@ def _save_photo(file):
 
 
 CATTLE_TYPES = {"weight_kg": "number", "purchase_price": "number", "cross_percent": "number", "dob": "date",
-                "purchase_date": "date", "a2_test_date": "date"}
+                "purchase_date": "date", "a2_test_date": "date", "left_on": "date"}
 
 
-def _cattle_check(vals, cid):
+def _cattle_check(vals, cid, saved_row=None, use_calc=False):
     """The cattle rules (services/checks.py) for a form's values: [(field, Msg)]."""
     problems = []
     if not vals["tag_no"]:
@@ -1381,7 +1945,10 @@ def _cattle_check(vals, cid):
     problems += checks.cattle_problems(vals, farm_today(), CATTLE_LABELS, self_tag=vals["tag_no"], self_id=cid,
                                        dam=dam, sire_animal=sire_animal)
     problems += checks.genetics_problems(vals, CATTLE_LABELS)
-    nak_problem = _birth_nakshatra(vals)
+    time_problem = _birth_time_problem(vals, saved_row)
+    if time_problem:
+        problems.append(time_problem)
+    nak_problem = _birth_nakshatra(vals, saved_row, use_calc)
     if nak_problem:
         problems.append(("nakshatra", bulk_io.msg(nak_problem)))
     return problems
@@ -1400,7 +1967,8 @@ def cattle_form(cid=None):
         form = f.to_dict()  # what was typed comes back on the form if anything is wrong
         vals, problems = _read_fields(f, {k: CATTLE_TYPES.get(k, "text") for k in CATTLE_FIELDS}, CATTLE_LABELS)
         vals["tag_no"] = vals["tag_no"] or ""
-        problems += [p for p in _cattle_check(vals, cid) if p[0] not in {x[0] for x in problems}]
+        problems += [p for p in _cattle_check(vals, cid, c, bool(f.get("use_calc")))
+                     if p[0] not in {x[0] for x in problems}]
         errors = field_errors(problems)
         if not errors:
             photo = _save_photo(request.files.get("photo"))
@@ -1417,10 +1985,13 @@ def cattle_form(cid=None):
             return redirect(url_for("cattle_profile", cid=cid))
         status = form_problem_status(problems)
     dams = q("SELECT id, tag_no, name FROM cattle WHERE sex='Female' AND id<>%s ORDER BY tag_no", (cid or 0,))
-    # the birth date's own nakshatra: the form's script replaces it when the date changes, but not a choice made by hand
-    calc = nak.from_birth_date(c["dob"]) if c and c["dob"] else ""
+    # the nakshatra of the form's date and time: the form's script follows them while the box holds it (or is blank),
+    # never a choice made by hand; the note says how it was worked out
+    note = _nakshatra_note(form.get("dob"), form.get("birth_time"), form.get("nakshatra") or None,
+                           _unclear_nakshatra(c))
     return render_template("cattle_form.html", c=c, form=form, errors=errors, dams=dams, species=SPECIES,
-                           breeds=BREEDS, purity=PURITY, a2_statuses=A2_STATUSES, nakshatra_calc=calc), status
+                           breeds=BREEDS, purity=PURITY, a2_statuses=A2_STATUSES, nakshatra_calc=note["key"] if note else "",
+                           nak_note=note), status
 
 
 @app.route("/cattle/<int:cid>")
@@ -1432,6 +2003,7 @@ def cattle_profile(cid):
         abort(404)
     data = {k: q(f"SELECT * FROM {cfg['table']} WHERE cattle_id=%s ORDER BY {cfg['date']} DESC LIMIT 10", (cid,))
             for k, cfg in RECORDS.items()}
+    data["calvings"] = _with_calves(data["calvings"])
     calves = q("SELECT id, tag_no, name, dob FROM cattle WHERE dam_id=%s ORDER BY dob", (cid,))
     milk30 = q("SELECT COALESCE(SUM(litres),0) t, COUNT(DISTINCT date) d FROM milk_records"
                " WHERE cattle_id=%s AND date>=%s", (cid, (farm_today() - timedelta(days=30)).isoformat()), one=True)
@@ -1440,36 +2012,224 @@ def cattle_profile(cid):
                            " WHERE x.task_id=t.id AND x.cattle_id=%s))", (*scope_args, cid))
     today = farm_today()
     latest = q("SELECT * FROM breedings WHERE cattle_id=%s ORDER BY date DESC, id DESC LIMIT 1", (cid,), one=True)
+    born = nak.birth(c["dob"], c["birth_time"] or None) if c["dob"] else None
     return render_template("cattle_profile.html", c=c, data=data, calves=calves, milk30=milk30,
-                           records=RECORDS, task_rows=task_rows,
+                           approximate=bool(born and born.approximate and c["nakshatra"] == born.key),
+                           records=RECORDS, female_kinds=FEMALE_KINDS, task_rows=task_rows,
                            breeding_status=breeding.status_of(latest, today) if c["sex"] == "Female" else None,
-                           breeding_rows=breeding_reminders(today, cid))
+                           breeding_rows=breeding_reminders(today, cid),
+                           in_use=current_user()["role"] == "admin" and _animal_in_use(cid))
+
+
+# An animal with anything recorded is never deleted (a Sold or Dead status keeps it and its records instead):
+# records, a calf (its mother link), a task, a heat, a calving as the mother or as the calf.
+_IN_USE_SQL = ("SELECT EXISTS (SELECT 1 FROM health_records WHERE cattle_id=%(id)s)"
+               " OR EXISTS (SELECT 1 FROM vaccinations WHERE cattle_id=%(id)s)"
+               " OR EXISTS (SELECT 1 FROM feedings WHERE cattle_id=%(id)s)"
+               " OR EXISTS (SELECT 1 FROM breedings WHERE cattle_id=%(id)s)"
+               " OR EXISTS (SELECT 1 FROM milk_records WHERE cattle_id=%(id)s)"
+               " OR EXISTS (SELECT 1 FROM cattle WHERE dam_id=%(id)s)"
+               " OR EXISTS (SELECT 1 FROM task_animals WHERE cattle_id=%(id)s)"
+               " OR EXISTS (SELECT 1 FROM heats WHERE cattle_id=%(id)s)"
+               " OR EXISTS (SELECT 1 FROM calvings WHERE cattle_id=%(id)s OR calf_id=%(id)s) AS used")
+
+
+def _animal_in_use(cid):
+    return q(_IN_USE_SQL, {"id": cid}, one=True)["used"]
 
 
 @app.route("/cattle/<int:cid>/delete", methods=["POST"])
 @login_required("admin")
 def cattle_delete(cid):
-    ex("DELETE FROM cattle WHERE id=%s", (cid,))
-    flash(tr("Animal and all its records deleted."), "ok")
+    """Only an animal added by mistake that has nothing yet. Checked in the same transaction as the delete: the row
+    is locked first, so a record being saved for it meanwhile waits and is seen."""
     # the register sends its own URL, so search and filter are kept
     back = safe_local_url(request.form.get("back"), url_for("cattle_list"))
-    return redirect(back if back.startswith("/cattle") else url_for("cattle_list"))
+    back = back if back.startswith("/cattle") else url_for("cattle_list")
+    with get_db().transaction():
+        c = q("SELECT id, tag_no FROM cattle WHERE id=%s FOR UPDATE", (cid,), one=True)
+        if c and _animal_in_use(cid):
+            flash(tr("{tag} can't be deleted: it has records, calves, tasks, heats or calvings. Change its status to "
+                     "Sold or Dead instead.", tag=c["tag_no"]), "error")
+            return redirect(back if request.form.get("back") else url_for("cattle_profile", cid=cid))
+        if c:
+            ex("DELETE FROM cattle WHERE id=%s", (cid,))
+    flash(tr("Animal deleted."), "ok")
+    return redirect(back)
+
+
+# ---------------------------------------------------------------- Sold and Dead: one animal, or many at once
+# A Sold or Dead animal keeps its profile, records, milk totals and exports; it leaves herd counts and reminders
+# (they count status='Active'). Back to Active brings it all back and empties the date and note.
+
+def _status_form(f, dob=None, key="status"):
+    """(status, left_on, left_note, problems) from a status form; `key`: the status box's name."""
+    status = f.get(key)
+    left_on, bad = checks.parse_day(f.get("left_on"))
+    note = (f.get("left_note") or "").strip()[:500] or None
+    problems = []
+    if status not in checks.STATUSES:
+        problems.append((key, bulk_io.msg("{col}: choose one of the list.", col="Status")))
+    if bad:
+        problems.append(("left_on", bulk_io.msg("{col}: {value} is not a date written YYYY-MM-DD.",
+                                                col="Date sold or died", value=f.get("left_on"))))
+    elif status != "Active":
+        problems += checks.left_problems(left_on, farm_today(), dob)
+    if status == "Active":
+        left_on, note = None, None
+    return status, left_on, note, problems
+
+
+def _set_status(was, status, left_on, note, keep=False):
+    """Save one status for animals {cattle_id: the status the page showed}, all or none, in one transaction.
+    An animal deleted or given another status meanwhile saves nothing: returns their tags ([] when saved).
+    keep: an empty date or note keeps the animal's own (many at once); Active always empties both."""
+    ids = sorted(was)
+    with get_db().transaction():
+        rows = {r["id"]: r for r in q("SELECT id, tag_no, status FROM cattle WHERE id = ANY(%s) ORDER BY id FOR UPDATE",
+                                      (ids,))}
+        changed = [rows[i]["tag_no"] if i in rows else f"#{i}" for i in ids
+                   if i not in rows or rows[i]["status"] != was[i]]
+        if changed:
+            return changed
+        if keep:
+            ex("UPDATE cattle SET status=%(s)s,"
+               " left_on = CASE WHEN %(s)s = 'Active' THEN NULL ELSE COALESCE(%(d)s::date, left_on) END,"
+               " left_note = CASE WHEN %(s)s = 'Active' THEN NULL ELSE COALESCE(%(n)s, left_note) END"
+               " WHERE id = ANY(%(ids)s)", {"s": status, "d": left_on, "n": note, "ids": ids})
+        else:
+            ex("UPDATE cattle SET status=%s, left_on=%s, left_note=%s WHERE id = ANY(%s)",
+               (status, None if status == "Active" else left_on, None if status == "Active" else note, ids))
+    return []
+
+
+@app.route("/cattle/<int:cid>/status", methods=["GET", "POST"])
+@login_required(*FARM)
+def cattle_status(cid):
+    """"Change status" on the profile: status, date and note of one animal. The boxes show what is saved, so what is
+    in them is what is saved (as the cattle form)."""
+    c = q("SELECT id, tag_no, name, status, dob, left_on, left_note FROM cattle WHERE id=%s", (cid,), one=True) \
+        or abort(404)
+    form, errors, code = dict(c), {}, 200
+    form["was"] = c["status"]
+    if request.method == "POST":
+        form = request.form.to_dict()
+        status, left_on, note, problems = _status_form(request.form, c["dob"])
+        if not problems:
+            changed = _set_status({cid: request.form.get("was")}, status, left_on, note)
+            if not changed:
+                flash(tr("Status saved."), "ok")
+                return redirect(url_for("cattle_profile", cid=cid))
+            flash(tr("Nothing was saved: the status of {tags} was changed meanwhile. Check it and choose again.",
+                     tags=", ".join(changed)), "error")
+            form = {**dict(c), "was": c["status"]}
+            code = 409
+        else:
+            errors, code = field_errors(problems), form_problem_status(problems)
+    return render_template("cattle_status.html", c=c, form=form, errors=errors, statuses=checks.STATUSES), code
+
+
+# the Last ... warnings of the many-at-once check page: (key, label, table, date column)
+_LAST_RECORD = [("milk", "Last milk", "milk_records", "date"), ("health", "Last health record", "health_records", "date"),
+                ("vaccinations", "Last vaccination", "vaccinations", "date_given"),
+                ("feeding", "Last feeding", "feedings", "date"), ("breeding", "Last breeding record", "breedings", "date"),
+                ("heat", "Last heat", "heats", "date"), ("calving", "Last calving", "calvings", "date")]
+
+
+def _last_records(ids):
+    """{cattle_id: {kind: latest date}} of the records of these animals."""
+    sql = " UNION ALL ".join(f"SELECT cattle_id, '{k}' AS kind, max({col}) AS d FROM {table}"
+                             f" WHERE cattle_id = ANY(%(ids)s) GROUP BY cattle_id" for k, _, table, col in _LAST_RECORD)
+    out = defaultdict(dict)
+    for r in (q(sql, {"ids": ids}) if ids else []):
+        out[r["cattle_id"]][r["kind"]] = r["d"]
+    return out
+
+
+def _status_many_rows(f):
+    """The animals the many-at-once page lists, with its filters (search, status, marked sold in the client's file)."""
+    s, status, sold = (f.get("q") or "").strip(), f.get("status", "Active"), f.get("sold") == "1"
+    sql, args = "SELECT id, tag_no, name, other_name, status, dob, left_on, left_note, notes FROM cattle c WHERE TRUE", []
+    if sold:  # the same rule the Cow Details import writes its sold marks with
+        cond, arg = client_io.sold_note_sql()
+        sql += f" AND c.status='Active' AND {cond}"
+        args.append(arg)
+    elif status:
+        sql += " AND c.status=%s"
+        args.append(status)
+    if s:
+        sql += " AND (c.tag_no ILIKE %s OR c.name ILIKE %s OR c.other_name ILIKE %s)"
+        args += [f"%{s}%"] * 3
+    rows = q(sql + " ORDER BY c.tag_no", args)
+    for r in rows:
+        r["sold_marks"] = client_io.sold_marks(r["notes"])
+    return rows, {"q": s, "status": "Active" if sold else status, "sold": sold}
+
+
+@app.route("/cattle/status", methods=["GET", "POST"])
+@login_required(*FARM)
+def cattle_status_many():
+    """Change many at once: tick animals, choose one status, date and note; a check page asks before saving; saved
+    all or nothing, and not over an animal whose status changed meanwhile. An empty date or note keeps the
+    animal's own; only Active empties them."""
+    f = request.form if request.method == "POST" else request.args
+    rows, filters = _status_many_rows(f)
+    ticked = [int(x) for x in request.form.getlist("cid") if x.isdigit()] if request.method == "POST" else []
+    page = lambda mode, **kw: render_template(  # noqa: E731
+        "cattle_status_many.html", mode=mode, rows=rows, filters=filters, ticked=set(ticked), form=f,
+        statuses=checks.STATUSES, **kw)
+    if request.method == "GET" or request.form.get("back"):
+        return page("list", errors={})
+    status, left_on, note, problems = _status_form(request.form, key="new_status")
+    by_id = {r["id"]: r for r in q("SELECT id, tag_no, name, status, dob, left_on, left_note FROM cattle"
+                                   " WHERE id = ANY(%s) ORDER BY tag_no", (ticked,))} if ticked else {}
+    if not by_id:
+        problems.append(("cid", bulk_io.msg("Tick at least one animal.")))
+    if left_on and status != "Active":
+        late = [r["tag_no"] for r in by_id.values() if r["dob"] and left_on < r["dob"]]
+        if late:
+            problems.append(("left_on", bulk_io.msg("{col}: before the date of birth of {tags}.",
+                                                    col="Date sold or died", tags=", ".join(late))))
+    if problems:
+        return page("list", errors=field_errors(problems)), form_problem_status(problems)
+    was = {i: request.form.get(f"was_{i}") for i in by_id}
+    if request.form.get("confirm"):
+        changed = _set_status(was, status, left_on, note, keep=True)
+        if not changed:
+            flash(plural(len(was), "Status changed for {n} animal.", "Status changed for {n} animals."), "ok")
+            return redirect(url_for("cattle_status_many", q=filters["q"] or None, status=filters["status"],
+                                    sold=1 if filters["sold"] else None))
+        flash(tr("Nothing was saved: the status of {tags} was changed meanwhile. Check the list and choose again.",
+                 tags=", ".join(changed)), "error")
+        rows, filters = _status_many_rows(f)
+        return page("list", errors={}), 409
+    last = _last_records(list(by_id)) if status != "Active" else {}
+    warnings = {}
+    for i, r in by_id.items():
+        day = left_on or (r["left_on"] if r["status"] in ("Sold", "Dead") else None)
+        if day:
+            warnings[i] = [(label, last[i][k]) for k, label, *_ in _LAST_RECORD if last[i].get(k) and last[i][k] > day]
+    return page("check", animals=list(by_id.values()), was=was, status=status, left_on=left_on, note=note,
+                warnings=warnings)
 
 
 # ---------------------------------------------------------------- health, vaccination, feeding, breeding, milk
 
-# field: (name, label, type, options). type is date | text | number | select | textarea
+# field: (name, label, type, options). type is date | text | number | select | textarea | animal (another animal,
+# e.g. the calf) | nakshatra (one of the 27 or blank). A kind may add "optional": selects that may stay blank, and
+# "option_labels": how a stored value is shown (calvings keep 'Delivery' in the database; the screens say Calving).
 RECORDS = {
     "health": {
         "table": "health_records", "title": "Health records", "one": "health record", "date": "date",
         "fields": [("date", "Date", "date", None),
+                   ("date_to", "Until", "date", None),
                    ("kind", "Type", "select", ["Check-up", "Illness", "Treatment", "Deworming", "Injury", "Surgery"]),
                    ("diagnosis", "Diagnosis / symptoms", "text", None),
                    ("treatment", "Treatment / medicine", "text", None),
                    ("vet_name", "Vet name", "text", None),
                    ("cost", "Cost (₹)", "number", None),
                    ("notes", "Notes", "textarea", None)],
-        "required": ["date", "kind"], "list": ["date", "kind", "diagnosis", "treatment", "cost"],
+        "required": ["date", "kind"], "list": ["date", "date_to", "kind", "diagnosis", "treatment", "cost"],
     },
     "vaccinations": {
         "table": "vaccinations", "title": "Vaccinations", "one": "vaccination", "date": "date_given",
@@ -1507,6 +2267,25 @@ RECORDS = {
                    ("notes", "Notes", "textarea", None)],
         "required": ["date", "method"], "list": ["date", "method", "pregnancy", "expected_calving", "actual_calving"],
     },
+    "heats": {
+        "table": "heats", "title": "Heats", "one": "heat", "date": "date",
+        "fields": [("date", "Date", "date", None),
+                   ("notes", "Notes", "textarea", None)],
+        "required": ["date"], "list": ["date", "notes"],
+    },
+    "calvings": {
+        "table": "calvings", "title": "Calvings", "one": "calving", "date": "date",
+        "fields": [("date", "Date", "date", None),
+                   ("kind", "Calving or abortion", "select", ["Delivery", "Abortion"]),
+                   ("calf_sex", "Calf's sex", "select", ["Female", "Male"]),
+                   ("calf_id", "Calf", "animal", None),
+                   ("bull_or_semen", "Bull / semen ID", "text", None),
+                   ("semen_from", "Semen from", "text", None),
+                   ("nakshatra", "Calf's nakshatra", "nakshatra", None),
+                   ("notes", "Notes", "textarea", None)],
+        "required": ["date", "kind"], "list": ["date", "kind", "calf_sex", "calf_id", "nakshatra"],
+        "optional": ["calf_sex"], "option_labels": {"Delivery": "Calving"},
+    },
     "milk": {
         "table": "milk_records", "title": "Milk production", "one": "milk record", "date": "date",
         "fields": [("date", "Date", "date", None),
@@ -1516,6 +2295,8 @@ RECORDS = {
         "required": ["date", "session", "litres"], "list": ["date", "session", "litres"],
     },
 }
+FEMALE_KINDS = ("milk", "breeding", "heats", "calvings")  # records only a female has
+NO_FILE_KINDS = ("heats", "calvings")  # no CSV import / Excel export: the farm's heat file is their import
 GESTATION_DAYS = breeding.GESTATION_DAYS  # others: breeding.DEFAULT_GESTATION_DAYS (283); set in services/breeding.py
 VACC_DUE_SOON_DAYS = 14  # a vaccine shows as due (dashboard, Mark as given) from 14 days before its next due date
 # a vaccination is still due until a later dose of the same vaccine is recorded for the animal; `v` is the row
@@ -1557,16 +2338,32 @@ def _record_rows(cfg, cid, d_from, d_to):
     return q(sql + f" ORDER BY r.{cfg['date']} DESC, r.id DESC", args)
 
 
+def _with_calves(rows):
+    """Calving rows with their calf's tag and whether the nakshatra is only the date's worked-out one (no calf born
+    that day with a readable birth time): shown "approximate"."""
+    ids = sorted({r["calf_id"] for r in rows if r.get("calf_id")})
+    calves = {k["id"]: k for k in q("SELECT id, tag_no, dob, birth_time FROM cattle WHERE id = ANY(%s)", (ids,))} \
+        if ids else {}
+    for r in rows:
+        k = calves.get(r.get("calf_id"))
+        r["calf_tag"] = k["tag_no"] if k else None
+        timed = bool(k and k["dob"] == r["date"] and not nak.birth(k["dob"], k["birth_time"] or None).approximate)
+        r["nak_approx"] = bool(r.get("nakshatra")) and not timed and r["nakshatra"] == nak.from_birth_date(r["date"])
+    return rows
+
+
 @app.route("/records/<kind>")
 @login_required(*FARM)
 def records(kind):
     cfg = RECORDS.get(kind) or abort(404)
     cid, d_from, d_to = _record_filters()
     rows, pager = paged(*_record_query(cfg, cid, d_from, d_to), order=f"{cfg['date']} DESC, id DESC")
+    if kind == "calvings":
+        rows = _with_calves(rows)
     animals = q("SELECT id, tag_no, name FROM cattle ORDER BY tag_no")
     labels = {f[0]: f[1] for f in cfg["fields"]}
     return render_template("records.html", kind=kind, cfg=cfg, rows=rows, pager=pager, animals=animals, cid=cid,
-                           d_from=d_from or "", d_to=d_to or "", labels=labels,
+                           d_from=d_from or "", d_to=d_to or "", labels=labels, files=kind not in NO_FILE_KINDS,
                            due_by=farm_today() + timedelta(days=VACC_DUE_SOON_DAYS))
 
 
@@ -1601,6 +2398,9 @@ def record_form(kind, rid=None):
             problems.append(("cattle_id", bulk_io.msg("Choose at least one animal.")))
         bad = {p[0] for p in problems}
         problems += [p for p in checks.record_problems(kind, cfg["fields"], vals, farm_today()) if p[0] not in bad]
+        if kind == "calvings":
+            bad = {p[0] for p in problems}
+            problems += [p for p in _calving_problems(vals, cattle_ids) if p[0] not in bad]
         if kind == "milk" and cattle_ids and not ({"date", "session"} & {p[0] for p in problems}):
             dup = _milk_taken(cattle_ids, vals["date"], vals["session"], rid)
             if dup:
@@ -1609,7 +2409,7 @@ def record_form(kind, rid=None):
         errors = field_errors(problems)
         if not errors:
             try:
-                done = _save_records(kind, cfg, r, rid, cattle_ids, vals, task, user, f)
+                done, notes = _save_records(kind, cfg, r, rid, cattle_ids, vals, task, user, f)
             except psycopg.errors.UniqueViolation:  # the same cow's session saved by someone else a moment ago
                 dup = _milk_taken(cattle_ids, vals["date"], vals["session"], rid) if kind == "milk" else None
                 errors = {"session": say(_milk_dup_msg(dup)) if dup else tr("This record is already saved.")}
@@ -1618,6 +2418,8 @@ def record_form(kind, rid=None):
             else:
                 flash(tr("Saved {n} {what}.", n=len(cattle_ids),
                          what=tr(cfg["one"] + ("s" if len(cattle_ids) > 1 else ""))), "ok")
+                for category, note in notes:
+                    flash(note, category)
                 if done:
                     flash(tr("Submitted for approval: {title}.", title=data_text(done["title"])), "ok")
                 return redirect(_safe_back(url_for("records", kind=kind)))
@@ -1633,11 +2435,14 @@ def record_form(kind, rid=None):
         prefill = {TASK_ITEM_FIELD[kind]: task["item"]} if task["item"] else {}
     elif due:
         pre_ids, prefill = {due["cattle_id"]}, _given_prefill(due, farm_today())
+    elif r:  # editing: the record's own animal (else the browser shows the first one, and Save would move it)
+        pre_ids, prefill = {r["cattle_id"]}, {}
     else:
         pre_ids, prefill = {request.args.get("cattle_id", type=int)}, {}
     if request.method == "POST":  # a problem: the animals chosen stay chosen
         pre_ids = {int(x) for x in request.form.getlist("cattle_id") if x.isdigit()}
-    return render_template("record_form.html", kind=kind, cfg=cfg, r=r, animals=animals, pre_ids=pre_ids,
+    calves = q("SELECT id, tag_no, name, dob FROM cattle ORDER BY tag_no") if kind == "calvings" else []
+    return render_template("record_form.html", kind=kind, cfg=cfg, r=r, animals=animals, pre_ids=pre_ids, calves=calves,
                            prefill=prefill, task=task, due_dose=due, back=request.values.get("back", ""),
                            errors=errors, form=form, dup_link=dup_link), status
 
@@ -1656,10 +2461,130 @@ def _milk_dup_msg(dup):
                        session=tr(dup["session"]), date=fdate(dup["date"]))
 
 
+# ---------------------------------------------------------------- calvings: the breeding form and the Calving form
+# A birth is a row in `calvings` (kind 'Delivery', shown as Calving; or 'Abortion'). A service's "Actual calving"
+# and its calvings (breeding_id) are kept in step: saving the date writes or moves the calving (twins too), emptying
+# it removes a calving that has nothing but the date and only unlinks one with its own details.
+
+_CALVING_DETAILS = ("calf_id", "calf_sex", "bull_or_semen", "semen_from", "notes")
+
+
+def _calving_has_details(c):
+    """More than a date: a calf, its sex, semen, from, notes, or a nakshatra other than the date's worked-out one."""
+    if any(c.get(k) not in (None, "") for k in _CALVING_DETAILS):
+        return True
+    return bool(c.get("nakshatra")) and c["nakshatra"] != nak.from_birth_date(c["date"])
+
+
+def _calf_nakshatra(calf_id, day):
+    """A NEW calving's blank nakshatra: the calf's own when it was born that day (it knows the birth time), else the
+    one worked out from the date (approximate)."""
+    if calf_id:
+        k = q("SELECT dob, nakshatra FROM cattle WHERE id=%s", (calf_id,), one=True)
+        if k and k["dob"] == day and k["nakshatra"]:
+            return k["nakshatra"]
+    return nak.from_birth_date(day)
+
+
+def _sync_actual_calving(bid, cid, new):
+    """After a service is saved: its calvings follow "Actual calving". [(flash category, text)]."""
+    notes = []
+    linked = q("SELECT * FROM calvings WHERE breeding_id=%s ORDER BY id", (bid,))
+    if new:
+        if linked:
+            if any(c["date"] != new for c in linked):
+                ex("UPDATE calvings SET date=%s WHERE breeding_id=%s", (new, bid))
+                notes.append(("ok", plural(len(linked), "The calving moved to {date} with it.",
+                                           "The {n} calvings of this service moved to {date} with it.",
+                                           date=fdate(new))))
+            return notes
+        same = q("SELECT id FROM calvings WHERE cattle_id=%s AND date=%s AND kind='Delivery' AND breeding_id IS NULL",
+                 (cid, new))
+        if same:
+            ex("UPDATE calvings SET breeding_id=%s WHERE id = ANY(%s)", (bid, [c["id"] for c in same]))
+        else:
+            ex("INSERT INTO calvings (cattle_id, date, kind, breeding_id, nakshatra) VALUES (%s, %s, 'Delivery', %s, %s)",
+               (cid, new, bid, nak.from_birth_date(new)))
+        return notes
+    for c in linked:  # emptied: never lose a calving's own details
+        if _calving_has_details(c):
+            ex("UPDATE calvings SET breeding_id=NULL WHERE id=%s", (c["id"],))
+            notes.append(("ok", tr("The calving of {date} is kept (it has details); only its link to the service is "
+                                   "removed.", date=fdate(c["date"]))))
+        else:
+            ex("DELETE FROM calvings WHERE id=%s", (c["id"],))
+    return notes
+
+
+def _link_calving(calving_id, cid, day):
+    """A calving links the latest fitting service (250-320 days before, buffalo 280-340) whose actual calving is
+    empty or the same day (a twin), and sets it: actual calving, Pending -> Confirmed. The service's date or None."""
+    species = (q("SELECT species FROM cattle WHERE id=%s", (cid,), one=True) or {}).get("species")
+    lo, hi = client_io.CONFIRM_DAYS.get(species, client_io.CONFIRM_DEFAULT)
+    s = q("SELECT id, date FROM breedings WHERE cattle_id=%s AND date BETWEEN %s AND %s"
+          " AND (actual_calving IS NULL OR actual_calving=%s) ORDER BY date DESC, id DESC LIMIT 1",
+          (cid, day - timedelta(days=hi), day - timedelta(days=lo), day), one=True)
+    if not s:
+        return None
+    ex("UPDATE calvings SET breeding_id=%s WHERE id=%s", (s["id"], calving_id))
+    ex("UPDATE breedings SET actual_calving=%s, pregnancy=CASE WHEN pregnancy='Pending' THEN 'Confirmed'"
+       " ELSE pregnancy END WHERE id=%s", (day, s["id"]))
+    return s["date"]
+
+
+def _calving_saved(cid, old, calving_id, row):
+    """After the Calving form saved one cow's calving: its service follows. [(flash category, text)]."""
+    notes, day = [], row["date"]
+    bid = old["breeding_id"] if old else None
+    if bid and row["kind"] != "Delivery":  # now an abortion: no longer this service's calving
+        ex("UPDATE calvings SET breeding_id=NULL WHERE id=%s", (calving_id,))
+        if not q("SELECT 1 AS x FROM calvings WHERE breeding_id=%s", (bid,)):
+            ex("UPDATE breedings SET actual_calving=NULL WHERE id=%s", (bid,))
+            notes.append(("ok", tr("The service has no actual calving now.")))
+    elif bid and old["date"] != day:
+        ex("UPDATE breedings SET actual_calving=%s WHERE id=%s", (day, bid))
+        ex("UPDATE calvings SET date=%s WHERE breeding_id=%s", (day, bid))
+        notes.append(("ok", tr("The service's actual calving, and a twin, moved to {date} too.", date=fdate(day))))
+    elif not bid and row["kind"] == "Delivery":
+        served = _link_calving(calving_id, cid, day)
+        if served:
+            notes.append(("ok", tr("Linked to the service of {date}; its actual calving is set.", date=fdate(served))))
+    near = q("SELECT c.date, k.tag_no FROM calvings c JOIN cattle k ON k.id=c.cattle_id WHERE c.cattle_id=%s"
+             " AND c.id<>%s AND c.date<>%s AND abs(c.date - %s) < %s ORDER BY c.date LIMIT 1",
+             (cid, calving_id, day, day, client_io.TWO_DATES_DAYS), one=True)
+    if near:
+        notes.append(("error", tr("Check the dates: {tag} has another calving on {date}, less than 240 days away.",
+                                  tag=near["tag_no"], date=fdate(near["date"]))))
+    return notes
+
+
+def _calving_problems(vals, cattle_ids):
+    """The Calving form's own checks; the calf's id is read into vals. [(field, Msg)]."""
+    out = []
+    calf = str(vals.get("calf_id") or "").strip()
+    vals["calf_id"] = None
+    if calf:
+        k = q("SELECT id, dam_id, tag_no FROM cattle WHERE id=%s", (int(calf),), one=True) if calf.isdigit() else None
+        if k is None:
+            out.append(("calf_id", bulk_io.msg("{col}: choose an animal from the list.", col="Calf")))
+        elif k["id"] in cattle_ids:
+            out.append(("calf_id", bulk_io.msg("{col}: a cow can't be her own calf.", col="Calf")))
+        elif len(cattle_ids) > 1:
+            out.append(("calf_id", bulk_io.msg("{col}: one calf can't belong to several cows.", col="Calf")))
+        elif k["dam_id"] and k["dam_id"] not in cattle_ids:
+            out.append(("calf_id", bulk_io.msg("{col}: {tag} is another cow's calf.", col="Calf", tag=k["tag_no"])))
+        else:
+            vals["calf_id"] = k["id"]
+    if vals.get("nakshatra") and vals["nakshatra"] not in nak.KEYS:
+        out.append(("nakshatra", bulk_io.msg("Choose a nakshatra from the list.")))
+    return out
+
+
 def _save_records(kind, cfg, r, rid, cattle_ids, vals, task, user, f):
     """Save the record (one per animal) and hand the task in, all in one transaction: all of it or nothing.
-    Returns the task handed in, or None. A refused row (e.g. the milk index) rolls everything back."""
-    done = None
+    Returns (the task handed in or None, [(flash category, text)]). A refused row (e.g. the milk index) rolls
+    everything back."""
+    done, notes = None, []
     with get_db().transaction():
         for cid in cattle_ids:
             row = dict(vals)
@@ -1667,21 +2592,28 @@ def _save_records(kind, cfg, r, rid, cattle_ids, vals, task, user, f):
                 species = q("SELECT species FROM cattle WHERE id=%s", (cid,), one=True)
                 days = breeding.gestation_days(species["species"] if species else None)
                 row["expected_calving"] = row["date"] + timedelta(days=days)
+            if kind == "calvings" and not r and not row.get("nakshatra"):  # an edited calving's blank stays blank
+                row["nakshatra"] = _calf_nakshatra(row.get("calf_id"), row["date"])
             row["cattle_id"] = cid
             cols = list(row)
             if r:
                 ex(f"UPDATE {cfg['table']} SET {', '.join(k + '=%s' for k in cols)} WHERE id=%s",
                    [row[k] for k in cols] + [rid])
+                new_id = rid
             else:
-                ex(f"INSERT INTO {cfg['table']} ({', '.join(cols)}) VALUES ({', '.join('%s' for _ in cols)})",
-                   [row[k] for k in cols])
+                new_id = ex(f"INSERT INTO {cfg['table']} ({', '.join(cols)}) VALUES ({', '.join('%s' for _ in cols)})",
+                            [row[k] for k in cols])
+            if kind == "breeding":
+                notes += _sync_actual_calving(new_id, cid, row["actual_calving"])
+            elif kind == "calvings":
+                notes += _calving_saved(cid, r, new_id, row)
         if task:  # locked and checked again: a second click hands nothing in twice
             done = q("SELECT * FROM tasks WHERE id=%s FOR UPDATE", (task["id"],), one=True)
             if done and done["status"] == taskflow.ASSIGNED and taskflow.can_submit(done, user):
                 submit_task(done, (f.get("task_note") or "").strip())
             else:
                 done = None
-    return done
+    return done, notes
 
 
 def _due_vaccination(vid):
@@ -1705,16 +2637,28 @@ def _given_prefill(due, today):
 @app.route("/records/<kind>/<int:rid>/delete", methods=["POST"])
 @login_required(*FARM)
 def record_delete(kind, rid):
+    """A service's calvings stay when it is deleted (their link goes); a calving deleted takes its service's actual
+    calving with it when no twin is left."""
     cfg = RECORDS.get(kind) or abort(404)
-    ex(f"DELETE FROM {cfg['table']} WHERE id=%s", (rid,))
-    flash(tr("Record deleted."), "ok")
+    notes = []
+    with get_db().transaction():
+        if kind == "breeding" and q("SELECT 1 AS x FROM calvings WHERE breeding_id=%s", (rid,)):
+            notes.append(tr("Its calving is kept."))
+        if kind == "calvings":
+            c = q("SELECT breeding_id FROM calvings WHERE id=%s", (rid,), one=True)
+        ex(f"DELETE FROM {cfg['table']} WHERE id=%s", (rid,))
+        if kind == "calvings" and c and c["breeding_id"] and \
+                not q("SELECT 1 AS x FROM calvings WHERE breeding_id=%s", (c["breeding_id"],)):
+            ex("UPDATE breedings SET actual_calving=NULL WHERE id=%s", (c["breeding_id"],))
+            notes.append(tr("The service has no actual calving now."))
+    flash(" ".join([tr("Record deleted.")] + notes), "ok")
     return redirect(safe_local_url(request.referrer, url_for("records", kind=kind)))
 
 
 # ---------------------------------------------------------------- bulk import (CSV / Excel) and Excel export
 # The reading, checking, saving and spreadsheet writing are in services/bulk_io.py; these are the pages.
 
-IMPORT_SPECS = bulk_io.make_specs(RECORDS, SPECIES, BREEDS)
+IMPORT_SPECS = bulk_io.make_specs({k: v for k, v in RECORDS.items() if k not in NO_FILE_KINDS}, SPECIES, BREEDS)
 # The checked file goes from the preview to "Confirm import" inside the page, signed with the secret key
 # so it can't be changed on the way, and good for an hour. Nothing is stored on the server in between.
 _import_signer = URLSafeTimedSerializer(app.secret_key, salt="bulk-import")
@@ -1755,9 +2699,30 @@ def _spreadsheet(data, name):
     return resp
 
 
-@app.route("/import", methods=["GET", "POST"])
-@login_required(*FARM)
+FARM_FORMATS = [("cows", "Cow Details"), ("heats", "Heat and semen"), ("milk", "Milk")]  # the one import: the farm's files
+
+
+@app.route("/import")
+@login_required("admin")
 def import_page():
+    """The one import: the farm's own Excel files (Cow Details, heat and semen, milk), and their downloads."""
+    return _farm_import_form({})
+
+
+def _farm_import_form(errors, status=200):
+    today = farm_today()
+    return render_template("import.html", errors=errors, formats=FARM_FORMATS,
+                           chosen=request.form.get("format") or "cows",
+                           milk_from=request.args.get("from") or date(today.year, 1, 1).isoformat(),
+                           milk_to=request.args.get("to") or date(today.year, 12, 31).isoformat(),
+                           max_bytes=CLIENT_MAX_BYTES), status
+
+
+@app.route("/import/lists", methods=["GET", "POST"])
+@login_required(*FARM)
+def list_import():
+    """The list import (one row per animal or record, with templates). Not linked from any page since the farm's
+    files are the one import (2 Jan 2027); kept with its tests."""
     kind = request.values.get("kind", "cattle")
     spec = IMPORT_SPECS.get(kind) or IMPORT_SPECS["cattle"]
     errors = {}
@@ -1794,7 +2759,12 @@ def import_page():
                                    columns=columns, empty=empty,
                                    total=len(results), good=good, bad=len(results) - good, ignored=ignored,
                                    payload=payload, say=say)
-    return render_template("import.html", spec=spec, specs=IMPORT_SPECS, max_rows=bulk_io.MAX_ROWS, errors=errors)
+    return _import_form(spec, errors)
+
+
+def _import_form(spec, errors, status=200):
+    return render_template("import_lists.html", spec=spec, specs=IMPORT_SPECS, max_rows=bulk_io.MAX_ROWS,
+                           errors=errors), status
 
 
 @app.route("/import/confirm", methods=["POST"])
@@ -1804,11 +2774,11 @@ def import_confirm():
     data = _unsign(request.form.get("payload"))
     if not data or data.get("kind") not in IMPORT_SPECS:
         flash(tr("This preview has expired. Please upload the file again."), "error")
-        return redirect(url_for("import_page"))
+        return redirect(url_for("list_import"))
     spec = IMPORT_SPECS[data["kind"]]
     if data["nonce"] in session.get("imports_done", []):  # "Confirm" pressed twice, or the page sent again
         flash(tr("This file has already been imported."), "error")
-        return redirect(url_for("import_page", kind=spec.kind))
+        return redirect(url_for("list_import", kind=spec.kind))
     found, _, _ = bulk_io.match_columns(spec, data["header"])
     # checked again: the register may have changed since the preview
     results = bulk_io.validate(spec, [tuple(r) for r in data["rows"]], found, _animals_by_tag(), farm_today(),
@@ -1824,19 +2794,19 @@ def import_confirm():
             if not get_db().execute("INSERT INTO settings (key, value) VALUES (%s, %s) ON CONFLICT (key) DO NOTHING"
                                     " RETURNING key", ("import:" + data["nonce"], farm_now().isoformat())).fetchone():
                 flash(tr("This file has already been imported."), "error")
-                return redirect(url_for("import_page", kind=spec.kind))
+                return redirect(url_for("list_import", kind=spec.kind))
             imported = bulk_io.save(get_db(), spec, results, GESTATION_DAYS)
     except psycopg.errors.UniqueViolation:  # rolled back: a milk record saved by someone else since the check
         flash(tr("Nothing was imported: a milk record in this file was saved meanwhile by someone else. "
                  "Check the file again."), "error")
-        return redirect(url_for("import_page", kind=spec.kind))
+        return redirect(url_for("list_import", kind=spec.kind))
     except psycopg.OperationalError:  # the connection was lost or cut: db_busy says it may or may not have saved
         raise
     except psycopg.Error as e:  # the database refused a row: rolled back, nothing saved
         app.logger.warning("bulk import of %s refused: %s", spec.kind, type(e).__name__)
         flash(tr("Nothing was imported: the database refused one of the rows. Please check the file "
                  "and try again."), "error")
-        return redirect(url_for("import_page", kind=spec.kind))
+        return redirect(url_for("list_import", kind=spec.kind))
     session["imports_done"] = (session.get("imports_done", []) + [data["nonce"]])[-10:]
     skipped = [[r.line, *r.cells, "; ".join(say(m) for m in r.errors)] for r in results if not r.ok]
     return render_template("import_done.html", spec=spec, file=data["file"], imported=imported,
@@ -1851,7 +2821,7 @@ def import_skipped():
     data = _unsign(request.form.get("payload"))
     if not data or data.get("kind") not in IMPORT_SPECS:
         flash(tr("This preview has expired. Please upload the file again."), "error")
-        return redirect(url_for("import_page"))
+        return redirect(url_for("list_import"))
     spec = IMPORT_SPECS[data["kind"]]
     header = [tr("Row")] + [tr(label) for label in spec.labels()] + [tr("Problems")]
     resp = flask.Response(bulk_io.csv_bytes(header, data["rows"]), mimetype="text/csv")
@@ -1865,6 +2835,878 @@ def import_skipped():
 def import_template(kind):
     spec = IMPORT_SPECS.get(kind) or abort(404)
     return _spreadsheet(bulk_io.template(spec, tr), f"{spec.slug}-template.xlsx")
+
+
+# ---------------------------------------------------------------- the farm's own Excel files (admin only)
+# Reading, matching and writing them: services/client_io.py. The uploaded file waits in import_files between the
+# upload and "Confirm import" (a page can't carry the milk file's 43,000 records on Vercel). Only the admin who sent
+# it can open it; it goes on confirm, on cancel, and after a day.
+
+def _client_file(nonce, lock=False):
+    return q("SELECT id, nonce, kind, filename, data, choices FROM import_files WHERE nonce=%s AND user_id=%s"
+             " AND created_at > now() - interval '1 day'" + (" FOR UPDATE" if lock else ""),
+             (nonce, current_user()["id"]), one=True)
+
+
+def _client_data(f):
+    """The uploaded file read again: a client_io.MilkFile or CowFile."""
+    return client_io.read_file(bytes(f["data"]), farm_today(), f["filename"], BREEDS)
+
+
+def _item_key(data, e):
+    """The question an entry belongs to: one per spelling (milk, Cow Details), one per animal (heat file: Cw 98,
+    Cwk 98, CW K98 - Name are one question)."""
+    return e.ask if data.kind == "heats" else client_io.name_key(e.label)
+
+
+def _client_state(f, data):
+    """Which animal each entry of the file is, by the sure rules only (client_io.Herd.match): the app's tag, a number
+    only one animal has, a calf by its mother and name, or a name a person matched before (animal_names). An unsure
+    name is never guessed: its rows are left out, with the reason, and the rest is imported. In the Cow Details file
+    a name that is clearly no animal of the app (nothing close, a free tag) is a new animal; without a sex in the
+    file it is saved Female and listed under "Please check". chosen: {entry index: cattle_id, a negative number for a
+    new animal, or None (left out)}."""
+    animals = q("SELECT id, tag_no, name, dam_id, sex FROM cattle ORDER BY lower(tag_no), id")
+    remembered = {r["name_key"]: r["cattle_id"] for r in q("SELECT name_key, cattle_id FROM animal_names")}
+    herd = client_io.Herd(animals, remembered)
+    milk, heats, cows = data.kind == "milk", data.kind == "heats", data.kind == "cows"
+    unnumbered = lambda e: client_io.parse_label(e.match_text).series is None  # noqa: E731
+    same_name = Counter(client_io.name_key(e.name) for e in data.entries if e.name and unnumbered(e) and cows)
+    items = {}
+    for e in data.entries:  # one item per spelling (milk, Cow Details), per animal (heat file: Cw 98, Cwk 98 ...)
+        key = _item_key(data, e)
+        found = herd.match(e.match_text)
+        if key not in items:
+            tag, name = client_io.new_animal_guess(e.match_text)
+            items[key] = {"key": key, "label": e.label, "found": found, "entries": [], "spellings": [],
+                          "tag": (tag or "")[:40], "name": e.name or name, "sex": e.sex,
+                          "same_name": bool(e.name and unnumbered(e) and same_name[client_io.name_key(e.name)] > 1)}
+        item = items[key]
+        if item["found"].cattle_id is None and found.cattle_id is not None:
+            item["found"] = found
+        item["entries"].append(e)
+        if e.label not in item["spellings"]:
+            item["spellings"].append(e.label)
+    if heats:
+        for item in items.values():
+            client_io.neighbour_suggestions(item["entries"], herd, item["found"])
+    taken = {checks.norm_tag(a["tag_no"]) for a in animals}
+    guessed = Counter(checks.norm_tag(i["tag"]) for i in items.values() if cows and i["found"].cattle_id is None)
+    mentions = client_io.mother_mentions(data, herd) if cows else {}
+    new_info, left = {}, []
+    for item in items.values():
+        found, cid, why = item["found"], item["found"].cattle_id, None
+        lab = client_io.parse_label(item["entries"][0].match_text)
+        # a number no animal of the app has (and no K / neighbour doubt): the look-alike tags suggested for it say
+        # nothing; it is not in the app (a new animal in the Cow Details file)
+        new_number = bool(lab.series and lab.mother is None and not found.why
+                          and not herd.by_number.get((lab.series, lab.number)))
+        if cid is None:
+            free = item["tag"] and checks.norm_tag(item["tag"]) not in taken and guessed[checks.norm_tag(item["tag"])] == 1
+            if cows and (new_number or not found.suggestions) and not item["same_name"] and free:
+                cid = -(len(new_info) + 1)
+                # no sex in the file: Female, listed to check unless the sheet shows her own calving, heat,
+                # insemination or pregnancy, or another sheet surely names her as a mother; a male word or a
+                # mother's name that fits two animals decides nothing
+                signs = {client_io.sex_signs(e) for e in item["entries"]}
+                named = {mentions.get(id(e)) for e in item["entries"]}
+                sure_female = "male" not in signs and "unsure" not in named and ("female" in signs or "sure" in named)
+                new_info[cid] = {"tag": item["tag"], "name": item["name"], "sex": item["sex"] or "Female",
+                                 "sex_check": item["sex"] is None and not sure_female}
+            elif found.why == "k":
+                why = bulk_io.msg("No animal has this number in the main series; the suggested one has it in the K "
+                                  "series.")
+            elif found.why == "several":
+                why = bulk_io.msg("More than one animal has this number.")
+            elif found.why == "neighbours":
+                why = bulk_io.msg("Its row stands between two numbers above 100: it may be the suggested one.")
+            elif item["same_name"]:
+                why = bulk_io.msg("Two sheets have this name, so it is not guessed.")
+            elif found.suggestions and not new_number:
+                why = bulk_io.msg("It is spelled close to another animal's name or tag, so it is not guessed.")
+            elif cows:
+                why = bulk_io.msg("Its tag {tag} is already used, or two new animals would get it.",
+                                  tag=item["tag"] or "-")
+            else:
+                why = bulk_io.msg("Not in the app: import Cow Details first, or choose the animal below.")
+                item["new_ok"] = bool(item["tag"])  # "Add as new cow" on the result page, only when a person picks it
+        elif milk and herd.animals[cid]["sex"] != "Female":
+            cid, why = None, bulk_io.msg("{tag} is not a female, so its milk is not saved.",
+                                         tag=herd.animals[cid]["tag_no"])
+        item["cid"], item["why"] = cid, why
+        if cid is None:
+            left.append(item)
+    chosen = {n: items[_item_key(data, e)]["cid"] for n, e in enumerate(data.entries)}
+    for item in items.values():
+        days = sorted({d for e in item["entries"] for d in e.days})
+        item.update(records=sum(e.count for e in item["entries"]), first=days[0] if days else None,
+                    last=days[-1] if days else None)
+    return {"herd": herd, "items": list(items.values()), "chosen": chosen, "new_info": new_info, "left": left,
+            "answers": {}, "problems": []}
+
+
+def _milk_saved(ids):
+    """{(cattle_id, day, session): litres} already saved for these animals."""
+    ids = sorted({i for i in ids if i and i > 0})
+    rows = q("SELECT cattle_id, date, session, litres FROM milk_records WHERE cattle_id = ANY(%s)", (ids,)) if ids else []
+    return {(r["cattle_id"], r["date"], r["session"]): r["litres"] for r in rows}
+
+
+_CATTLE_FIELDS = "id, tag_no, name, other_name, breed, dob, birth_time, nakshatra, sire, dam_id, sex, status, notes"
+
+
+def _app_calvings(ids):
+    """{cattle_id: [calvings rows]} of these animals, with a service's actual calving that has no calvings row (id
+    None): an import never saves that calving a second time."""
+    out = defaultdict(list)
+    if not ids:
+        return out
+    for r in q("SELECT id, cattle_id, date, kind, calf_sex, calf_id, nakshatra, bull_or_semen, semen_from, breeding_id"
+               " FROM calvings WHERE cattle_id = ANY(%s) UNION ALL SELECT NULL, b.cattle_id, b.actual_calving, 'Delivery',"
+               " NULL, NULL, NULL, NULL, NULL, b.id FROM breedings b WHERE b.cattle_id = ANY(%s) AND b.actual_calving IS NOT NULL"
+               " AND NOT EXISTS (SELECT 1 FROM calvings v WHERE v.cattle_id=b.cattle_id AND v.date=b.actual_calving)",
+               (ids, ids)):
+        out[r["cattle_id"]].append(r)
+    return out
+
+
+def _cows_plan(data, st, chosen=None):
+    """client_io.plan_cows with what the app has: every animal, and the health records and vaccinations of the
+    animals in the file."""
+    chosen = st["chosen"] if chosen is None else chosen
+    ids = sorted({c for c in chosen.values() if c and c > 0})
+    app_rows = {r["id"]: r for r in q(f"SELECT {_CATTLE_FIELDS} FROM cattle")}
+    health, rows = defaultdict(set), {"health": defaultdict(list), "vacc": {}}
+    for r in (q("SELECT id, cattle_id, date, treatment, diagnosis FROM health_records WHERE cattle_id = ANY(%s)"
+                " ORDER BY id", (ids,)) if ids else []):
+        for col in ("treatment", "diagnosis"):
+            for text in (r[col] or "").splitlines():
+                health[(r["cattle_id"], r["date"])].add(client_io.line_key(text))
+                rows["health"][(r["cattle_id"], r["date"])].append((r["id"], col, text))
+    for r in (q("SELECT id, cattle_id, date_given, vaccine FROM vaccinations WHERE cattle_id = ANY(%s) ORDER BY id",
+                (ids,)) if ids else []):
+        rows["vacc"].setdefault((r["cattle_id"], r["date_given"], r["vaccine"]), r["id"])
+    vacc = set(rows["vacc"])
+    herd = client_io.Herd(list(app_rows.values()), {})
+    return client_io.plan_cows(data, chosen, herd, app_rows, health, vacc, st["new_info"], _app_calvings(ids), rows)
+
+
+KIND_NAMES = {"cows": "Cow Details", "heats": "Heat and semen", "milk": "Milk"}
+CLIENT_MAX_BYTES = 4_400_000   # an upload on Vercel is at most about 4.5 MB: a farm file is refused above this
+
+
+@app.route("/import/farm", methods=["POST"])
+@login_required("admin")
+def client_upload():
+    file = request.files.get("client_file")
+    chosen = request.form.get("format")
+    try:
+        if chosen not in KIND_NAMES:
+            raise bulk_io.FileProblem(bulk_io.msg("Choose what the file holds."))
+        if not file or not file.filename:
+            raise bulk_io.FileProblem(bulk_io.msg("Choose a file to import."))
+        data = file.read(CLIENT_MAX_BYTES + 1)
+        if len(data) > CLIENT_MAX_BYTES:
+            raise bulk_io.FileProblem(bulk_io.msg("This file is larger than 4.4 MB. Start a new milk file: download "
+                                                  "this year's milk file below and go on in that one. Nothing was "
+                                                  "saved."))
+        kind = client_io.read_file(data, farm_today(), file.filename, BREEDS).kind  # checked now, read again later
+        if kind != chosen:
+            raise bulk_io.FileProblem(bulk_io.msg("This is not a {chosen} file: it looks like the {found} file. "
+                                                  "Nothing was saved.", chosen=tr(KIND_NAMES[chosen]),
+                                                  found=tr(KIND_NAMES[kind])))
+    except bulk_io.FileProblem as e:
+        flash(tr("Please correct the fields marked below."), "error")
+        return _farm_import_form({"client_file": " ".join(say(m) for m in e.msgs)})
+    nonce = secrets.token_urlsafe(16)
+    with get_db().transaction():
+        ex("DELETE FROM import_files WHERE created_at < now() - interval '1 day'")
+        ex("INSERT INTO import_files (nonce, user_id, kind, filename, data) VALUES (%s, %s, %s, %s, %s)",
+           (nonce, current_user()["id"], kind, secure_filename(file.filename) or f"{kind}.xlsx", data))
+    return redirect(url_for("client_step", nonce=nonce))
+
+
+def _plan_of(data, st):
+    if data.kind == "milk":
+        return client_io.plan_milk(data, st["chosen"], _milk_saved(st["chosen"].values()))
+    return _heats_plan(data, st) if data.kind == "heats" else _cows_plan(data, st)
+
+
+def _summary(data, st, plan):
+    """The counts of the short summary and of the result page."""
+    if data.kind == "milk":
+        new, same = len(plan.new), plan.same
+        not_read = len(data.problems) + len(plan.different) + len(plan.twice) + len(plan.held)
+    else:
+        c = plan.counts
+        new = c["heats"] + c["services"] + c["calvings"] + c["abortions"] + c["illness"] if data.kind == "heats" \
+            else c["health"] + c["vaccinations"] + c["calvings"] + c["abortions"]
+        same = c["same"]
+        not_read = len(data.problems) + len(plan.problems) + len(plan.two_dates) + len(getattr(plan, "two_mothers", []))
+    return {"new_animals": len(st["new_info"]), "records": new, "same": same, "left_names": len(st["left"]),
+            "diffs": len(plan.diffs), "results": len(getattr(plan, "results", [])),
+            "left_records": sum(i["records"] for i in st["left"]), "not_read": not_read,
+            "sex_check": sum(1 for v in st["new_info"].values() if v.get("sex_check"))}
+
+
+@app.route("/import/farm/<nonce>")
+@login_required("admin")
+def client_step(nonce):
+    """The short summary of what Import would save, and one Import button. No questions: unsure names are left
+    out, the result page lists them."""
+    f = _client_file(nonce) or abort(404)
+    data = _client_data(f)
+    st = _client_state(f, data)
+    plan = _plan_of(data, st)
+    diffs = client_io.newest_first(plan.diffs)
+    per = client_io.SHOWN
+    pages = max(1, -(-len(diffs) // per))
+    page = request.args.get("page") or "1"
+    page = min(max(int(page), 1), pages) if page.isdigit() else 1
+    shown = diffs[(page - 1) * per:page * per]
+    return render_template("client_preview.html", f=f, data=data, counts=_summary(data, st, plan),
+                           kind_name=KIND_NAMES[data.kind], diffs=_diff_rows(shown, st), page=page, pages=pages,
+                           first=(page - 1) * per + 1, last=(page - 1) * per + len(shown), total=len(diffs),
+                           all_ticked=request.args.get("all") == "1")
+
+
+@app.route("/import/farm/<nonce>/cancel", methods=["POST"])
+@login_required("admin")
+def client_cancel(nonce):
+    ex("DELETE FROM import_files WHERE nonce=%s AND user_id=%s", (nonce, current_user()["id"]))
+    flash(tr("The file was removed. Nothing was imported."), "ok")
+    return redirect(url_for("import_page"))
+
+
+def _remember_names(cur, data, st, chosen):
+    """Every spelling answered on the page is remembered for the next file (the heat file: each spelling of the
+    animal's one question)."""
+    names = {}
+    for n, e in enumerate(data.entries):
+        key = client_io.name_key(e.label)
+        if chosen.get(n) and (st["answers"].get(_item_key(data, e)) or {}).get("pick") not in (None, "leave"):
+            names[key] = (key, e.label[:200], chosen[n])
+    if names:
+        cur.executemany("INSERT INTO animal_names (name_key, name, cattle_id) VALUES (%s, %s, %s)"
+                        " ON CONFLICT (name_key) DO UPDATE SET name=EXCLUDED.name, cattle_id=EXCLUDED.cattle_id",
+                        list(names.values()))
+
+
+def _confirm_milk(data, st, ticked):
+    ids = {p: ex("INSERT INTO cattle (tag_no, name, sex) VALUES (%s, %s, %s)", (a["tag"], a.get("name"), a["sex"]))
+           for p, a in sorted(st["new_info"].items(), reverse=True)}
+    chosen = {n: ids.get(c, c) for n, c in st["chosen"].items()}
+    plan = client_io.plan_milk(data, chosen, _milk_saved(chosen.values()), ticked)
+    with get_db().cursor() as cur:
+        with cur.copy("COPY milk_records (cattle_id, date, session, litres) FROM STDIN") as cp:
+            for row in plan.new:
+                cp.write_row(row)
+        _remember_names(cur, data, st, chosen)
+    return plan, ids
+
+
+_NEW_CATTLE = ("tag_no", "name", "other_name", "species", "breed", "sex", "dob", "birth_time", "nakshatra", "sire",
+               "notes", "status", "left_on", "source")
+
+
+def _confirm_cows(data, st):
+    """New animals first, then mothers (also between new ones), empty fields, notes, health records and vaccinations.
+    A field is filled only while it is still empty, also if someone saved the animal since the preview."""
+    plan = _cows_plan(data, st)
+    ids = {}
+    for p in plan.animals:
+        if p.new:
+            vals = {**p.values, "tag_no": st["new_info"][p.cid]["tag"], "notes": "\n".join(p.notes) or None}
+            ids[p.cid] = ex(f"INSERT INTO cattle ({', '.join(_NEW_CATTLE)}) VALUES ({', '.join(['%s'] * len(_NEW_CATTLE))})",
+                            [vals.get(c) for c in _NEW_CATTLE])
+    real = lambda c: ids.get(c, c)  # noqa: E731
+    with get_db().cursor() as cur:
+        for p in plan.animals:
+            cid = real(p.cid)
+            if p.dam is not None:
+                cur.execute("UPDATE cattle SET dam_id=%s WHERE id=%s AND dam_id IS NULL", (real(p.dam), cid))
+            if p.new:
+                continue
+            fields = [f for f in client_io.FILLED if f in p.values]
+            if fields:
+                cur.execute("UPDATE cattle SET " + ", ".join(
+                    f"{f} = CASE WHEN {f} IS NULL OR {f}::text = '' THEN %s ELSE {f} END" for f in fields)
+                    + " WHERE id=%s", [p.values[f] for f in fields] + [cid])
+            if p.notes:
+                text = "\n".join(p.notes)
+                cur.execute("UPDATE cattle SET notes = CASE WHEN notes IS NULL OR notes = '' THEN %s"
+                            " ELSE notes || E'\\n' || %s END WHERE id=%s", (text, text, cid))
+        health = [(real(p.cid), *h) for p in plan.animals for h in p.health]
+        if health:
+            cur.executemany("INSERT INTO health_records (cattle_id, date, date_to, kind, diagnosis, treatment, vet_name,"
+                            " notes) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)", health)
+        vacc = [(real(p.cid), *v) for p in plan.animals for v in p.vaccinations]
+        if vacc:
+            cur.executemany("INSERT INTO vaccinations (cattle_id, date_given, vaccine, dose, given_by)"
+                            " VALUES (%s, %s, %s, %s, %s)", vacc)
+        _fill_calvings(cur, plan.fill, real)
+        _remember_names(cur, data, st, {n: real(c) for n, c in st["chosen"].items() if c is not None})
+    for c in plan.calvings:  # few: one by one, each links its service as the Calving form does
+        new_id = ex("INSERT INTO calvings (cattle_id, date, kind, calf_sex, calf_id, nakshatra, notes)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    (real(c.cid), c.day, c.kind, c.calf_sex, real(c.calf_id) if c.calf_id else None, c.nakshatra, c.notes))
+        if c.kind == "Delivery":
+            _link_calving(new_id, real(c.cid), c.day)
+    return plan, ids
+
+
+_FILLED_CALVING = ("calf_sex", "calf_id", "nakshatra", "bull_or_semen", "semen_from")
+
+
+def _fill_calvings(cur, fills, real):
+    """Empty fields of calvings in the app, from a farm file: only while still empty."""
+    for cid, vals in fills:
+        cols = [f for f in _FILLED_CALVING if f in vals]
+        cur.execute("UPDATE calvings SET " + ", ".join(f"{f} = COALESCE({f}, %s)" for f in cols) + " WHERE id=%s",
+                    [real(vals[f]) if f == "calf_id" else vals[f] for f in cols] + [cid])
+
+
+def _heats_plan(data, st):
+    """client_io.plan_heats with what the app holds for the animals of the heat file."""
+    ids = sorted({c for c in st["chosen"].values() if c and c > 0})
+    app_rows, have = {}, {"heats": set(), "breedings": defaultdict(list), "calvings": Counter(),
+                          "calves": defaultdict(list), "illness": set()}
+    if ids:
+        rows, heats, services, calves, illness = q_many(
+            ("SELECT id, tag_no, name, sex, species, dob, dam_id, status, notes FROM cattle WHERE id = ANY(%s)", (ids,)),
+            ("SELECT id, cattle_id, date, notes FROM heats WHERE cattle_id = ANY(%s) ORDER BY id", (ids,)),
+            ("SELECT id, cattle_id, date, method, bull_or_semen, pregnancy, expected_calving, actual_calving, notes"
+             " FROM breedings WHERE cattle_id = ANY(%s) ORDER BY date, id", (ids,)),
+            ("SELECT id, dam_id, dob FROM cattle WHERE dam_id = ANY(%s)", (ids,)),
+            ("SELECT cattle_id, date, diagnosis FROM health_records WHERE kind='Illness' AND cattle_id = ANY(%s)",
+             (ids,)))
+        app_rows = {r["id"]: r for r in rows}
+        have["heats"] = {(r["cattle_id"], r["date"]) for r in heats}
+        have["heat_rows"] = {}
+        for r in heats:
+            have["heat_rows"].setdefault((r["cattle_id"], r["date"]), r)
+        have["service_rows"] = defaultdict(list)
+        for r in services:
+            have["breedings"][r["cattle_id"]].append(r["date"])
+            have["service_rows"][r["cattle_id"]].append(r)
+        have["calving_rows"] = defaultdict(list)
+        for r in [r for rs in _app_calvings(ids).values() for r in rs]:
+            have["calvings"][(r["cattle_id"], r["date"])] += 1
+            have["calving_rows"][(r["cattle_id"], r["date"])].append(r)
+        for v in have["calving_rows"].values():
+            v.sort(key=lambda r: (r["id"] is None, r["id"] or 0))
+        for r in calves:
+            have["calves"][r["dam_id"]].append((r["id"], r["dob"]))
+        for r in illness:
+            for line in (r["diagnosis"] or "").splitlines() or [""]:
+                have["illness"].add((r["cattle_id"], r["date"], client_io.line_key(line)))
+    return client_io.plan_heats(data, st["chosen"], app_rows, st["new_info"], have, farm_today())
+
+
+def _confirm_heats(data, st):
+    """New animals, then services (their ids link the calvings), calvings, heats, illnesses, mothers and birth dates
+    only where empty, sold marks in the notes. All in client_confirm's one transaction."""
+    plan = _heats_plan(data, st)
+    dobs = dict(plan.dobs)
+    ids = {}
+    for cid, v in sorted(plan.new.items(), reverse=True):
+        ids[cid] = ex("INSERT INTO cattle (tag_no, name, sex, species, status, left_on, notes, dob)"
+                      " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                      (st["new_info"][cid]["tag"], v["name"], v["sex"], v["species"], v["status"], v["left_on"],
+                       v["notes"], dobs.get(cid)))
+    real = lambda c: ids.get(c, c)  # noqa: E731
+    with get_db().cursor() as cur:
+        service_ids = {}
+        if plan.services:
+            cur.executemany("INSERT INTO breedings (cattle_id, date, method, bull_or_semen, pregnancy, expected_calving,"
+                            " actual_calving, notes) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                            [(real(s.cid), s.day, s.method, (s.semen or "")[:200] or None, s.pregnancy, s.expected,
+                              s.actual, s.note) for s in plan.services], returning=True)
+            for s in plan.services:
+                service_ids[s.key] = cur.fetchone()["id"]
+                cur.nextset()
+        if plan.calvings:
+            cur.executemany("INSERT INTO calvings (cattle_id, date, kind, calf_sex, calf_id, breeding_id, bull_or_semen,"
+                            " semen_from, nakshatra, notes) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                            [(real(c.cid), c.day, c.kind, c.calf_sex, c.calf_id,
+                              service_ids.get(c.service) or c.app_service, c.semen, c.source, c.nakshatra, c.notes)
+                             for c in plan.calvings])
+        _fill_calvings(cur, plan.fill, real)
+        _heats_again(cur, plan, service_ids)
+        if plan.heats:
+            cur.executemany("INSERT INTO heats (cattle_id, date, notes) VALUES (%s, %s, %s)",
+                            [(real(c), d, note) for c, d, note in plan.heats])
+        if plan.illness:
+            cur.executemany("INSERT INTO health_records (cattle_id, date, kind, diagnosis) VALUES (%s, %s, 'Illness', %s)",
+                            [(real(c), d, text) for c, d, text in plan.illness])
+        if plan.dams:
+            cur.executemany("UPDATE cattle SET dam_id=%s WHERE id=%s AND dam_id IS NULL",
+                            [(real(m), real(c)) for c, m in plan.dams])
+        old_dobs = [(d, c) for c, d in plan.dobs if c > 0]
+        if old_dobs:
+            cur.executemany("UPDATE cattle SET dob=%s WHERE id=%s AND dob IS NULL", old_dobs)
+        for cid, lines in plan.notes.items():
+            if cid > 0:
+                text = "\n".join(lines)
+                cur.execute("UPDATE cattle SET notes = CASE WHEN notes IS NULL OR notes = '' THEN %s"
+                            " ELSE notes || E'\\n' || %s END WHERE id=%s", (text, text, cid))
+        _remember_names(cur, data, st, {n: real(c) for n, c in st["chosen"].items() if c is not None})
+    return plan, ids
+
+
+def _heats_again(cur, plan, service_ids):
+    """What a heat file imported again saves without a tick (4D): services in the app get their result and their
+    empty semen, calvings in the app are linked to their service, heats get their empty notes. Each only while the app
+    still has what the plan saw."""
+    if plan.results:
+        cur.executemany("UPDATE breedings SET pregnancy=%s, actual_calving=COALESCE(actual_calving, %s),"
+                        " notes=CASE WHEN %s AND notes=%s THEN NULL ELSE notes END WHERE id=%s AND pregnancy=%s",
+                        [(new, actual, drop, client_io.OLD_NOTE, bid, old) for bid, old, new, actual, drop in plan.results])
+    if plan.service_fill:
+        cur.executemany("UPDATE breedings SET bull_or_semen=%s WHERE id=%s AND (bull_or_semen IS NULL OR"
+                        " bull_or_semen='')", [(semen, bid) for bid, semen in plan.service_fill])
+    links = [(service_ids.get(ref[1]) if ref[0] == "new" else ref[1], cid) for cid, ref in plan.links]
+    if links:
+        cur.executemany("UPDATE calvings SET breeding_id=%s WHERE id=%s AND breeding_id IS NULL",
+                        [x for x in links if x[0]])
+    if plan.heat_fill:
+        cur.executemany("UPDATE heats SET notes=%s WHERE id=%s AND (notes IS NULL OR notes='')",
+                        [(note, hid) for hid, note in plan.heat_fill])
+
+
+def _changed(sql, args):
+    return get_db().execute(sql, args).rowcount
+
+
+def _replace_line(text, old, new):
+    """The text with its line `old` (exactly) replaced by `new`, or None when it has no such line any more."""
+    lines = (text or "").splitlines()
+    if old not in lines:
+        return None
+    lines[lines.index(old)] = new
+    return "\n".join(lines)
+
+
+_DIFF_COLUMNS = {"cattle": set(client_io.FILLED) | {"sex", "dam_id", "notes"}, "heats": {"notes"},
+                 "breedings": {"bull_or_semen", "method", "pregnancy"},
+                 "calvings": set(client_io.CALVING_LABELS) | {"date"}, "health_records": {"treatment", "diagnosis"},
+                 "milk_records": {"litres"}}
+
+
+def _apply_diffs(diffs, ticked, real):
+    """The ticked differences, in client_confirm's transaction: each only while the app still has the value the
+    summary showed (else stale: listed again, nothing overwritten), and an animal's field only when it passes the
+    cattle rules (else refused, with the reason). (changed, stale, refused [(Diff, Msg)])."""
+    changed, stale, refused = [], [], []
+    for d in diffs:
+        state = client_io.tick_state(d, ticked)
+        if state is None:
+            continue
+        if state == "stale" or d.field not in _DIFF_COLUMNS.get(d.table, ()):
+            stale.append(d)
+            continue
+        new, cid = d.file, real(d.cid)
+        if d.table == "milk_records":
+            n = _changed("UPDATE milk_records SET litres=%s WHERE cattle_id=%s AND date=%s AND session=%s AND litres=%s",
+                         (new, cid, d.row[0], d.row[1], d.app))
+        elif d.table == "cattle" and d.field == "notes":
+            row = q("SELECT notes FROM cattle WHERE id=%s FOR UPDATE", (cid,), one=True)
+            text = _replace_line(row and row["notes"], d.app, new)
+            n = text is not None and _changed("UPDATE cattle SET notes=%s WHERE id=%s", (text, cid))
+        elif d.table == "cattle":
+            new = real(new) if d.field == "dam_id" else new
+            row = q("SELECT id, tag_no, sex FROM cattle WHERE id=%s", (cid,), one=True)
+            dam = q("SELECT id, sex, tag_no FROM cattle WHERE id=%s", (new,), one=True) if d.field == "dam_id" else None
+            problems = checks.cattle_problems({d.field: new}, farm_today(), CATTLE_LABELS, self_tag=row["tag_no"],
+                                              self_id=cid, dam=dam) if row else []
+            if problems:
+                refused.append((d, problems[0][1]))
+                continue
+            n = _changed(f"UPDATE cattle SET {d.field}=%s WHERE id=%s AND {d.field} = %s", (new, cid, d.app))
+        elif d.table == "health_records":
+            row = q(f"SELECT {d.field} AS text FROM health_records WHERE id=%s FOR UPDATE", (d.row,), one=True)
+            text = _replace_line(row and row["text"], d.app, new)
+            n = text is not None and _changed(f"UPDATE health_records SET {d.field}=%s WHERE id=%s", (text, d.row))
+        elif d.table == "breedings" and d.field == "pregnancy":
+            if new == "Confirmed":
+                n = _changed("UPDATE breedings SET pregnancy='Confirmed', actual_calving=COALESCE(actual_calving, %s)"
+                             " WHERE id=%s AND pregnancy=%s", (d.extra.get("actual"), d.row, d.app))
+                if n and d.extra.get("actual"):
+                    ex("UPDATE calvings SET breeding_id=%s WHERE cattle_id=%s AND date=%s AND kind='Delivery' AND"
+                       " breeding_id IS NULL", (d.row, cid, d.extra["actual"]))
+            else:
+                note = d.extra.get("note")
+                n = _changed("UPDATE breedings SET pregnancy=%s, notes=CASE WHEN %s::text IS NULL THEN notes WHEN notes IS"
+                             " NULL OR notes='' THEN %s ELSE notes || E'\\n' || %s END WHERE id=%s AND pregnancy=%s",
+                             (new, note, note, note, d.row, d.app))
+        elif d.table == "calvings" and d.field == "date":
+            old = q("SELECT * FROM calvings WHERE id=%s FOR UPDATE", (d.row,), one=True)
+            n = bool(old and old["date"] == d.app)
+            if n:
+                ex("UPDATE calvings SET date=%s WHERE id=%s", (new, d.row))
+                _calving_saved(old["cattle_id"], old, d.row, {**old, "date": new})
+        else:  # breedings semen / method, heats notes, calvings fields
+            n = _changed(f"UPDATE {d.table} SET {d.field}=%s WHERE id=%s AND {d.field} = %s", (new, d.row, d.app))
+        (changed if n else stale).append(d)
+    return changed, stale, refused
+
+
+@app.route("/import/farm/<nonce>/confirm", methods=["POST"])
+@login_required("admin")
+@db_limits(statement=60, page=120)  # the milk file: 43,000 records in one transaction (cut: nothing kept)
+def client_confirm(nonce):
+    """Saves the file once, all or nothing: the file's row is locked and deleted in the same transaction as the
+    records, so a second click (or tab) waits, then finds no file and saves nothing."""
+    try:
+        with get_db().transaction():
+            f = _client_file(nonce, lock=True)
+            if f is None:
+                flash(tr("This file has already been imported.") if nonce in session.get("imports_done", [])
+                      else tr("This preview has expired. Please upload the file again."), "error")
+                return redirect(url_for("import_page"))
+            data = _client_data(f)
+            st = _client_state(f, data)
+            tags = [st["new_info"][p]["tag"] for p in sorted(st["new_info"], reverse=True)]
+            if tags and q("SELECT 1 FROM cattle WHERE lower(regexp_replace(tag_no, '\\s', '', 'g')) = ANY(%s)",
+                          ([checks.norm_tag(t) for t in tags],)):
+                flash(tr("A new animal's tag number is now used by another animal. Upload the file again."), "error")
+                return redirect(url_for("import_page"))
+            plan, ids = _confirm_milk(data, st, frozenset()) if data.kind == "milk" else \
+                _confirm_heats(data, st) if data.kind == "heats" else _confirm_cows(data, st)
+            # the ticked differences: only those of the page sent, each while the app has the value it showed
+            ticked = client_io.ticks_of(request.form.getlist("use")[:client_io.SHOWN])
+            used, stale, refused = _apply_diffs(plan.diffs, ticked, lambda c: ids.get(c, c))
+            ex("DELETE FROM import_files WHERE id=%s", (f["id"],))
+    except psycopg.errors.UniqueViolation:  # rolled back: a record or tag saved by someone else since the preview
+        flash(tr("Nothing was imported: a milk record in this file was saved meanwhile by someone else. "
+                 "Check the file again.") if data.kind == "milk" else
+              tr("Nothing was imported: something in this file was saved meanwhile by someone else. Check the file "
+                 "again."), "error")
+        return redirect(url_for("client_step", nonce=nonce))
+    except psycopg.OperationalError:  # the connection was lost or cut: db_busy says it may or may not have saved
+        raise
+    except psycopg.Error as e:  # the database refused a row: rolled back, nothing saved
+        app.logger.warning("farm file import refused: %s", type(e).__name__)
+        flash(tr("Nothing was imported: the database refused one of the rows. Please check the file "
+                 "and try again."), "error")
+        return redirect(url_for("client_step", nonce=nonce))
+    session["imports_done"] = (session.get("imports_done", []) + [nonce])[-10:]
+    check = [(v["tag"], ids.get(cid)) for cid, v in sorted(st["new_info"].items(), reverse=True) if v.get("sex_check")]
+    choices = [{"label": item["label"], "spellings": item["spellings"], "why": say(item["why"]),
+                "records": item["records"], "suggestions": [(cid, _animal_text(st["herd"].animals[cid]))
+                                                            for cid in item["found"].suggestions
+                                                            if cid in st["herd"].animals],
+                "new_ok": bool(item.get("new_ok")), "tag": item["tag"], "name": item["name"] or "", "pick": "",
+                "typed": ""} for item in st["left"]]
+    tag = _tag_of(st)
+    changed = [{"day": fdate(d.day) if d.day else "", "animal": d.extra.get("animal") or tag(d.cid),
+                "what": _diff_what(d), "old": _diff_value(d, d.app, tag), "new": _diff_value(d, d.file, tag)}
+               for d in client_io.newest_first(used)]
+    in_app, in_app_total = _in_app_rows(plan, st)
+    return render_template("client_done.html", f=f, data=data, st=st, plan=plan, counts=_summary(data, st, plan), say=say,
+                           kind_name=KIND_NAMES[data.kind], check=check,
+                           left_rows=_left_rows(data, st, plan, used, stale, refused), choices=choices,
+                           changed=changed, in_app=in_app, in_app_total=in_app_total,
+                           names=q("SELECT n.name_key, n.name, c.id, c.tag_no FROM animal_names n JOIN cattle c"
+                                   " ON c.id = n.cattle_id ORDER BY lower(n.name)"),
+                           animals=sorted(st["herd"].animals.values(), key=lambda a: (a["tag_no"].lower(), a["id"])))
+
+
+def _plain_litres(v):
+    return f"{Decimal(v).normalize():f}"
+
+
+def _tag_of(st):
+    herd = st["herd"]
+
+    def tag(cid):
+        a = herd.animals.get(cid)
+        return a["tag_no"] if a else (st["new_info"].get(cid) or {}).get("tag", "?")
+    return tag
+
+
+def _diff_value(d, v, tag):
+    """A value of a difference as the page shows it."""
+    if v in (None, ""):
+        return "–"
+    if d.field == "dam_id":
+        return tag(v)
+    if d.field == "nakshatra":
+        return nak.name(v) or str(v)
+    if d.field in ("pregnancy", "method", "sex", "calf_sex"):
+        text = tr(v)
+        if d.field == "pregnancy" and v == "Confirmed" and d.extra.get("actual"):
+            text += f" ({fdate(d.extra['actual'])})"
+        return text
+    if isinstance(v, Decimal):
+        return _plain_litres(v)
+    if isinstance(v, date):
+        return fdate(v)
+    return str(v)
+
+
+def _diff_what(d):
+    return f"{tr('Litres')}, {tr(d.label)}" if d.table == "milk_records" else tr(d.label)
+
+
+def _diff_rows(diffs, st):
+    """The differences as the summary lists them: tick, date, animal, what, in the app, in the file."""
+    tag = _tag_of(st)
+    return [{"tick": d.tick, "day": fdate(d.day) if d.day else "", "animal": d.extra.get("animal") or tag(d.cid),
+             "what": _diff_what(d), "app": _diff_value(d, d.app, tag), "file": _diff_value(d, d.file, tag)}
+            for d in diffs]
+
+
+def _in_app_rows(plan, st):
+    """"In the app, not in this file", newest first, at most client_io.SHOWN: (rows, how many in all)."""
+    tag = _tag_of(st)
+    items = sorted(plan.not_in_file, key=lambda x: (-x.day.toordinal(), x.cid, x.what))
+    shown = items[:client_io.SHOWN]
+    milk = [x for x in shown if x.kind == "milk" and x.rid is None]
+    if milk:  # the milk records' ids, for the links
+        ids = {(r["cattle_id"], r["date"], r["session"]): r["id"] for r in q(
+            "SELECT m.id, m.cattle_id, m.date, m.session FROM milk_records m JOIN unnest(%s::int[], %s::date[],"
+            " %s::text[]) AS k(cattle_id, date, session) USING (cattle_id, date, session)",
+            ([x.cid for x in milk], [x.day for x in milk], [x.what for x in milk]))}
+        for x in milk:
+            x.rid = ids.get((x.cid, x.day, x.what))
+    return [{"day": fdate(x.day), "animal": tag(x.cid), "what": tr(x.what), "value": x.value,
+             "link": url_for("record_form", kind=x.kind, rid=x.rid) if x.rid else None} for x in shown], len(items)
+
+
+def _left_rows(data, st, plan, used=(), stale=(), refused=()):
+    """Everything the import did not save that is not an unsure name, one line each: [(Msg or text, link or None)].
+    The unsure names have their own list with the choice. used, stale, refused: the ticked differences (changed,
+    changed in the app since the summary, refused by the cattle rules)."""
+    tag = _tag_of(st)
+    rows = [(m, None) for m in st["problems"] + data.problems + list(getattr(plan, "problems", []))]
+    done = {d.key for d in used} | {d.key for d in stale} | {d.key for d, _ in refused}
+    for d in stale:
+        rows.append((bulk_io.msg("{animal}: {col} changed in the app after the summary, so the file's value was not "
+                                 "used.", animal=d.extra.get("animal") or tag(d.cid), col=_diff_what(d)), None))
+    for d, m in refused:
+        rows.append((bulk_io.msg("{animal}: {col} was not changed: {reason}", animal=tag(d.cid), col=_diff_what(d),
+                                 reason=say(m)), None))
+    kept = [d for d in plan.diffs if d.key not in done]
+    if data.kind == "milk":
+        for n, b, r in plan.held:
+            rows.append((bulk_io.msg("{animal}, {date}, {session}: {litres} litres is unusually high, so it is not "
+                                     "saved. Add it by hand under Milk if it is right.", animal=b.label,
+                                     date=r.day.isoformat(), session=r.session, litres=_plain_litres(r.litres)),
+                         url_for("record_form", kind="milk")))
+        for d in kept:
+            rows.append((bulk_io.msg("{animal}, {date}, {session}: {litres} in the file, {saved} in the app; the app "
+                                     "keeps its value.", animal=d.extra["animal"], date=d.day.isoformat(),
+                                     session=d.label, litres=_plain_litres(d.file), saved=_plain_litres(d.app)), None))
+        for cid, r1, r2 in plan.twice:
+            rows.append((bulk_io.msg("{animal}, {date}, {session}: in two columns of one animal, so not saved.",
+                                     animal=tag(cid), date=r1.day.isoformat(), session=r1.session), None))
+        return rows
+    for cid, where in plan.two_dates:
+        rows.append((bulk_io.msg("{animal}: one calving written with different dates ({dates}), so none is saved. "
+                                 "Add the right one in the app.", animal=tag(cid),
+                                 dates=", ".join(d.isoformat() for d, _ in where)), None))
+    for day, cows in getattr(plan, "two_mothers", []):
+        rows.append((bulk_io.msg("{date}: one calving written under two mothers ({animals}), so it is not saved.",
+                                 date=day.isoformat(), animals=", ".join(tag(c) for c, _ in cows)), None))
+    for d in kept:
+        vals = dict(animal=tag(d.cid), col=_diff_what(d), mine=_diff_value(d, d.app, tag),
+                    theirs=_diff_value(d, d.file, tag))
+        rows.append((bulk_io.msg("{animal}, {date}: {col} is {mine} in the app and {theirs} in the file; the app keeps "
+                                 "its value.", date=d.day.isoformat(), **vals) if d.day else
+                     bulk_io.msg("{animal}: {col} is {mine} in the app and {theirs} in the file; the app keeps its "
+                                 "value.", **vals), None))
+    dead = [(x[0], x[1]) for x in plan.dead if x[2] == "kept"] if data.kind == "heats" else \
+        [(cid, day) for _, cid, day, what in plan.dead if what == "kept"]
+    for cid, _ in dead:
+        rows.append((bulk_io.msg("{animal}: the file says dead; the app keeps its status.", animal=tag(cid)), None))
+    return rows
+
+
+def _animal_text(a):
+    return f"{a['tag_no']} ({a['name']})" if a.get("name") else a["tag_no"]
+
+
+def _posted_choices():
+    """The left-out names as the result page sent them (hidden fields), for the fill button's page."""
+    count = request.form.get("count") or "0"
+    rows, ids = [], set()
+    for i in range(min(int(count) if count.isdigit() else 0, 500)):
+        sugg = [int(x) for x in request.form.getlist(f"sugg_{i}")[:10] if x.isdigit()]
+        ids |= set(sugg)
+        records = request.form.get(f"records_{i}") or "0"
+        rows.append({"label": (request.form.get(f"label_{i}") or "")[:200],
+                     "spellings": [x[:200] for x in request.form.getlist(f"names_{i}")[:20]],
+                     "why": (request.form.get(f"why_{i}") or "")[:300], "records": int(records) if records.isdigit() else 0,
+                     "sugg": sugg, "new_ok": request.form.get(f"new_{i}") == "1",
+                     "tag": (request.form.get(f"newtag_{i}") or "")[:40], "name": (request.form.get(f"newname_{i}") or "")[:100],
+                     "pick": request.form.get(f"pick_{i}") or "", "typed": (request.form.get(f"tag_{i}") or "")[:40]})
+    animals = {a["id"]: a for a in q("SELECT id, tag_no, name FROM cattle WHERE id = ANY(%s)", (sorted(ids),))} \
+        if ids else {}
+    for r in rows:
+        r["suggestions"] = [(cid, _animal_text(animals[cid])) for cid in r.pop("sugg") if cid in animals]
+    return rows
+
+
+@app.route("/import/farm/names", methods=["POST"])
+@login_required("admin")
+def client_names():
+    """The result page's "Which animal is this?": each chosen name (every spelling) is remembered in animal_names,
+    so the same file imported again adds that animal's rows. "Add as new cow" (only for a name not in the app, only
+    when a person picks it) adds the cow: Female, Active, the file's tag and name; a tag already used is refused.
+    "Add all names not in the app as new cows" only fills the choices on a page of its own; nothing is saved then."""
+    if request.form.get("action") == "fill":
+        choices = _posted_choices()
+        for c in choices:
+            if c["new_ok"]:
+                c["pick"], c["typed"] = "new", ""
+        return render_template("client_names.html", choices=choices,
+                               animals=q("SELECT tag_no FROM cattle ORDER BY lower(tag_no), id"))
+    names, unknown, refused, added = [], [], [], 0
+    by_tag = defaultdict(list)
+    for a in q("SELECT id, tag_no FROM cattle"):
+        by_tag[checks.norm_tag(a["tag_no"])].append(a["id"])
+    ids = {i for v in by_tag.values() for i in v}
+    count = request.form.get("count") or "0"
+    with get_db().transaction():
+        for i in range(min(int(count) if count.isdigit() else 0, 500)):
+            pick, typed = request.form.get(f"pick_{i}") or "", (request.form.get(f"tag_{i}") or "").strip()
+            if typed:  # "or the tag number of another animal"
+                found = by_tag.get(checks.norm_tag(typed), [])
+                if len(found) != 1:
+                    unknown.append(typed[:40])
+                    continue
+                cid = found[0]
+            elif pick == "new" and request.form.get(f"new_{i}") == "1":
+                tag = (request.form.get(f"newtag_{i}") or "").strip()[:40]
+                name = (request.form.get(f"newname_{i}") or "").strip()[:100] or None
+                if not tag or by_tag.get(checks.norm_tag(tag)):
+                    refused.append((tag or "-", (request.form.get(f"label_{i}") or tag)[:200]))
+                    continue
+                cid = ex("INSERT INTO cattle (tag_no, name, sex, species, status) VALUES (%s, %s, 'Female', 'Cow',"
+                         " 'Active')", (tag, name))
+                by_tag[checks.norm_tag(tag)].append(cid)
+                added += 1
+            elif pick.isdigit() and int(pick) in ids:
+                cid = int(pick)
+            else:
+                continue
+            for label in request.form.getlist(f"names_{i}")[:20]:
+                label = label.strip()[:200]
+                if label:
+                    names.append((client_io.name_key(label), label, cid))
+        if names:
+            with get_db().cursor() as cur:
+                cur.executemany("INSERT INTO animal_names (name_key, name, cattle_id) VALUES (%s, %s, %s)"
+                                " ON CONFLICT (name_key) DO UPDATE SET name=EXCLUDED.name,"
+                                " cattle_id=EXCLUDED.cattle_id", names)
+    for tag, label in refused:
+        flash(tr("The tag {tag} is already used by another animal, so {name} was not added.", tag=tag, name=label),
+              "error")
+    if unknown:
+        flash(tr("No animal has the tag number {tag}; that name was not saved.", tag=", ".join(unknown)), "error")
+    if names:
+        if added:
+            flash(plural(added, "{n} new cow added.", "{n} new cows added."), "ok")
+        flash(tr("Saved. Import the same file again: only the missing rows are added."), "ok")
+    elif not refused and not unknown:
+        flash(tr("No animal was chosen, so nothing was saved."), "ok")
+    return redirect(url_for("import_page"))
+
+
+@app.route("/import/farm/names/forget", methods=["POST"])
+@login_required("admin")
+def client_forget_name():
+    """Forgets one matched name (a wrong choice): only the animal_names row goes, no record is deleted."""
+    row = q("DELETE FROM animal_names WHERE name_key=%s RETURNING name", (request.form.get("name_key") or "",),
+            one=True)
+    if row:
+        flash(tr("The name {name} is forgotten. No records were deleted.", name=row["name"]), "ok")
+    return redirect(url_for("import_page"))
+
+
+@app.route("/import/farm/cows.xlsx")
+@login_required("admin")
+def client_cows_export():
+    """The Cow Details file's layout: one sheet per animal, with its health records and vaccinations."""
+    animals = q("SELECT id, tag_no, name, other_name, breed, dob, birth_time, sire, dam_id, status, left_on, notes"
+                " FROM cattle ORDER BY lower(tag_no)")
+    health, vacc = defaultdict(list), defaultdict(list)
+    for r in q("SELECT cattle_id, date, date_to, kind, diagnosis, treatment, vet_name FROM health_records"
+               " ORDER BY date, id"):
+        health[r["cattle_id"]].append(r)
+    for r in q("SELECT cattle_id, date_given, vaccine, dose, given_by FROM vaccinations ORDER BY date_given, id"):
+        vacc[r["cattle_id"]].append(r)
+    calvings = defaultdict(list)
+    for r in q("SELECT cattle_id, date, kind, calf_sex, calf_id, notes FROM calvings ORDER BY date, id"):
+        calvings[r["cattle_id"]].append(r)
+    data = client_io.cows_workbook(animals, health, vacc, {a["id"]: (a["tag_no"], a["name"]) for a in animals},
+                                   calvings)
+    if len(data) > client_io.EXPORT_MAX_BYTES:
+        flash(tr("The Cow Details file would be larger than 4.4 MB, which can't be downloaded."), "error")
+        return redirect(url_for("import_page"))
+    return _spreadsheet(data, f"cow-details-{farm_today()}.xlsx")
+
+
+@app.route("/import/farm/heats.xlsx")
+@login_required("admin")
+def client_heats_export():
+    """The heat, semen and delivery file's layout: heats, services, calvings, calving problems and calves. Its own
+    calculations are Excel formulas; importing it again adds nothing."""
+    animals, heat_rows, service_rows, calving_rows, illness_rows = q_many(
+        ("SELECT id, tag_no, name, status, left_on, notes, dam_id, dob FROM cattle ORDER BY lower(tag_no), id", ()),
+        ("SELECT cattle_id, date FROM heats ORDER BY date, id", ()),
+        ("SELECT cattle_id, date, method, bull_or_semen, pregnancy, actual_calving FROM breedings ORDER BY date, id", ()),
+        ("SELECT cattle_id, date, kind, calf_sex, bull_or_semen, semen_from, nakshatra, notes FROM calvings"
+         " ORDER BY date, id", ()),
+        ("SELECT h.cattle_id, h.date, h.diagnosis FROM health_records h WHERE h.kind='Illness' AND EXISTS (SELECT 1"
+         " FROM calvings c WHERE c.cattle_id=h.cattle_id AND c.date=h.date AND c.kind='Delivery') ORDER BY h.date, h.id",
+         ()))
+    heats, services, calvings, illness = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
+    for rows, into in ((service_rows, services), (calving_rows, calvings), (illness_rows, illness)):
+        for r in rows:
+            into[r["cattle_id"]].append(r)
+    for r in heat_rows:
+        heats[r["cattle_id"]].append(r["date"])
+    data = client_io.heats_workbook(animals, heats, services, calvings, illness)
+    if len(data) > client_io.EXPORT_MAX_BYTES:
+        flash(tr("The heat and calving file would be larger than 4.4 MB, which can't be downloaded."), "error")
+        return redirect(url_for("import_page"))
+    return _spreadsheet(data, f"heats-and-calvings-{farm_today()}.xlsx")
+
+
+@app.route("/import/farm/milk.xlsx")
+@login_required("admin")
+def client_milk_export():
+    """The milk file's layout for a chosen period (default: this year, 1 January to 31 December, the days still to
+    come as empty rows to fill), with every animal that gave milk in it and every active cow that has calved."""
+    today = farm_today()
+    start, bad_start = checks.parse_day(request.args.get("from") or date(today.year, 1, 1).isoformat())
+    end, bad_end = checks.parse_day(request.args.get("to") or date(today.year, 12, 31).isoformat())
+    errors = {}
+    if bad_start or start is None:
+        errors["from"] = tr("Choose a date.")
+    if bad_end or end is None:
+        errors["to"] = tr("Choose a date.")
+    elif start and end < start:
+        errors["to"] = tr("The end date can't be before the start date.")
+    if not errors:
+        rows = q("SELECT m.cattle_id, m.date, m.session, m.litres, c.tag_no, c.name FROM milk_records m"
+                 " JOIN cattle c ON c.id = m.cattle_id WHERE m.date BETWEEN %s AND %s", (start, end))
+        milking = q("SELECT c.id AS cattle_id, c.tag_no, c.name FROM cattle c WHERE c.status='Active' AND"
+                    " c.sex='Female' AND (EXISTS (SELECT 1 FROM calvings v WHERE v.cattle_id=c.id AND v.kind='Delivery')"
+                    " OR EXISTS (SELECT 1 FROM breedings b WHERE b.cattle_id=c.id AND b.actual_calving IS NOT NULL))")
+        animals = sorted({(r["tag_no"].lower(), r["cattle_id"], client_io.milk_heading(r["tag_no"], r["name"]))
+                          for r in list(rows) + list(milking)})
+        cells = ((end - start).days + 1) * (3 * len(animals) + 4)
+        data = client_io.milk_workbook([(cid, h) for _, cid, h in animals],
+                                       {(r["cattle_id"], r["date"], r["session"]): r["litres"] for r in rows},
+                                       start, end) if cells <= client_io.EXPORT_MAX_CELLS else None
+        if data is not None and len(data) <= client_io.EXPORT_MAX_BYTES:
+            return _spreadsheet(data, f"milk-{start}-{end}.xlsx")
+        errors["to"] = tr("This period makes a file larger than 4.4 MB, which can't be downloaded. Choose a shorter period.")
+    flash(tr("Please correct the fields marked below."), "error")
+    return _farm_import_form(errors)
 
 
 @app.route("/cattle/export.xlsx")
@@ -1887,7 +3729,7 @@ def cattle_export():
 @db_limits(statement=60, page=120)  # every record of a kind: hundreds of thousands of milk records
 def records_export(kind):
     cfg = RECORDS.get(kind) or abort(404)
-    spec = IMPORT_SPECS[kind]
+    spec = IMPORT_SPECS.get(kind) or abort(404)
     cols = [c for c in spec.columns if c.name != "tag_no"]
     header = [tr("Tag number"), tr("Name")] + [tr(c.label.replace(" (blank = auto)", "")) for c in cols]
     rows = [[r["tag_no"], r["cname"]] + [r[c.name] for c in cols] for r in _record_rows(cfg, *_record_filters())]
@@ -2576,14 +4418,14 @@ def _last_order_id(uid):
 
 
 def _cart_page(lines, total, day, slot, **extra):
-    """The cart. With milk: one day and Morning/Evening for all of it (the day from the first possible one), its
-    price on that day, and while home delivery is off the box "I will collect it from the farm". The page sends back
-    the prices it shows and the customer's newest order number: Place order checks both."""
+    """The cart. With milk: one day and Morning/Evening for all of it (the day from the first possible one) and its
+    price on that day; the whole order is delivered with the milk. Products alone are collected at the farm. The
+    page sends back the prices it shows and the customer's newest order number: Place order checks both."""
     first, last = _milk_days()
     has_milk = any(l["milk"] for l in lines)
     uid = current_user()["id"]
     return render_template("cart.html", lines=lines, total=total, has_milk=has_milk, milk_day=day or first,
-                           milk_slot=slot, milk_first=first, milk_last=last, pickup_needed=has_milk and not home_delivery(),
+                           milk_slot=slot, milk_first=first, milk_last=last,
                            subscriber=is_milk_subscriber(uid), last_order=_last_order_id(uid), **extra)
 
 
@@ -2641,8 +4483,9 @@ def _place_order(f):
     """Place order. Nothing is ordered (and no stock taken) when a field is wrong, a milk cannot be ordered, a price
     is not the one the page showed (the new one is shown: press Place order again), there is too little stock, or an
     order was placed since the page was shown (a double click: the order already placed is shown). The order waits
-    for the farm (Pending). Milk: on the day and Morning/Evening chosen, at its price that day, paid on delivery; while
-    home delivery is off the customer confirms collecting the whole order from the farm."""
+    for the farm (Pending). Milk: on the day and Morning/Evening chosen, at its price that day, paid on delivery, and
+    the whole order comes with it (to the address). A subscriber's products can come with their milk (on the bill).
+    Other products are collected at the farm (farm_pickup): the address is not needed then."""
     uid = current_user()["id"]
     day, slot = _milk_when()
     lines, total = _cart_lines(day)
@@ -2652,19 +4495,17 @@ def _place_order(f):
     has_milk = any(l["milk"] for l in lines)
     phone, address = f.get("phone", "").strip(), f.get("address", "").strip()
     on_bill = 1 if not has_milk and is_milk_subscriber(uid) and f.get("bill_with_milk") else 0
-    pickup = has_milk and not home_delivery()
+    pickup = not has_milk and not on_bill  # products alone: collected at the farm; with milk: delivered with it
     errors = {}
     if not _valid_phone(phone):
         errors["phone"] = tr("Please enter a phone number of 10 to 13 digits.")
-    if not address:
+    if not address and not pickup:
         errors["address"] = tr("Please enter the delivery address.")
     if has_milk:
         if problem := _milk_day_problem(day):
             errors["milk_date"] = problem
         if slot is None:
             errors["milk_slot"] = tr("Choose Morning or Evening.")
-        if pickup and not f.get("pickup"):
-            errors["pickup"] = tr("There is no home delivery for now: tick that you will collect the order from the farm.")
     blocked = [l for l in lines if l["blocked"]]
     for l in blocked:
         flash(tr("{product} cannot be ordered now ({why}). Remove it from your cart to order the rest.",
@@ -2697,7 +4538,7 @@ def _place_order(f):
             if not changed and not short:
                 oid = ex("INSERT INTO orders (user_id, status, total, phone, address, notes, bill_with_milk, milk_slot,"
                          " expected_delivery, farm_pickup) VALUES (%s,'Pending',%s,%s,%s,%s,%s,%s,%s,%s)",
-                         (uid, total, phone, address, f.get("notes"), on_bill, slot if has_milk else None,
+                         (uid, total, phone, address or None, f.get("notes"), on_bill, slot if has_milk else None,
                           day if has_milk else None, 1 if pickup else 0))
                 for l in lines:
                     ex("INSERT INTO order_items (order_id, product_id, name, price, qty) VALUES (%s,%s,%s,%s,%s)",
@@ -2729,7 +4570,7 @@ def _place_order(f):
         flash(tr("Milk on {date}, {slot}. The order waits for the farm's approval.", date=fdate(day, "%a %d %b %Y"),
                  slot=tr(slot)), "ok")
     if pickup:
-        flash(tr("You will collect the order from the farm."), "ok")
+        flash(tr("You will collect the order at the farm. The farm gives you the day and time when it approves it."), "ok")
     if on_bill:
         flash(tr("It comes with your milk and is added to your monthly milk bill."), "ok")
     return redirect(url_for("order_detail", oid=oid))
@@ -2766,12 +4607,18 @@ ORDER_WORDS = {"Pending": "Waiting for approval", "Confirmed": "Approved", "Deli
 ORDER_REASON_MAX = PICKUP_MESSAGE_MAX = 200
 
 
+def status_word(status, o):
+    """What a status is called for this order (English): Delivered is "Collected" for an order collected at the
+    farm. Only the words: the saved value stays Delivered, for filters and counts."""
+    return "Collected" if status == "Delivered" and o.get("farm_pickup") else ORDER_WORDS[status]
+
+
 def order_word(o):
-    """An order's status as shown: Waiting for approval, Approved, Delivered, Cancelled or Rejected (English)."""
-    return "Rejected" if o["status"] == "Cancelled" and o.get("rejected") else ORDER_WORDS[o["status"]]
+    """An order's status as shown: Waiting for approval, Approved, Delivered (Collected), Cancelled or Rejected."""
+    return "Rejected" if o["status"] == "Cancelled" and o.get("rejected") else status_word(o["status"], o)
 
 
-app.jinja_env.globals.update(order_word=order_word, ORDER_WORDS=ORDER_WORDS)
+app.jinja_env.globals.update(order_word=order_word, status_word=status_word, ORDER_WORDS=ORDER_WORDS)
 
 
 def _order_lines(ids):
@@ -2835,13 +4682,18 @@ def _approval(o, f):
     passed); Morning/Evening for milk; for farm pickup the collection time, from and to, and a short message. A form
     without a field keeps what is saved (the list's row has no collection time)."""
     answering, today = o["status"] == "Pending", farm_today()
-    unavailable = bool(f.get("delivery_unavailable")) and not o["milk_slot"]
+    # a collection (products collected at the farm) always has its day; "Delivery unavailable" is only for an old
+    # home-delivery order of products
+    collect = o["farm_pickup"] and not o["milk_slot"]
+    unavailable = bool(f.get("delivery_unavailable")) and not o["milk_slot"] and not collect
     expected = None if unavailable else parse_date(f.get("expected_delivery"))
     if not unavailable:  # approving promises a date, which the customer then sees
         if expected is None:
-            return None, ("expected_delivery", tr("Please enter the expected delivery date to confirm this order."))
+            return None, ("expected_delivery", tr("Please enter the collection day to confirm this order.") if collect
+                          else tr("Please enter the expected delivery date to confirm this order."))
         if expected < today and (answering or expected != o["expected_delivery"]):
-            return None, ("expected_delivery", tr("The expected delivery date cannot be in the past."))
+            return None, ("expected_delivery", tr("The collection day cannot be in the past.") if collect
+                          else tr("The expected delivery date cannot be in the past."))
     slot = o["milk_slot"]
     if slot and "milk_slot" in f:
         slot = f.get("milk_slot")
@@ -2941,26 +4793,16 @@ def order_status(oid):
     elif new == "Confirmed" and vals["milk_slot"]:
         flash(tr("Order #{id} approved: milk on {date}, {slot}.", id=oid, date=fdate(vals["expected_delivery"]),
                  slot=tr(vals["milk_slot"])), "ok")
+    elif new == "Confirmed" and o["farm_pickup"]:
+        flash(tr("Order #{id} approved: collection on {date}.", id=oid, date=fdate(vals["expected_delivery"])), "ok")
     elif new == "Confirmed":
         flash(tr("Order #{id} approved: expected delivery {date}.", id=oid, date=fdate(vals["expected_delivery"])), "ok")
     else:
-        flash(tr("Order #{id} marked {status}.", id=oid, status=tr(ORDER_WORDS[new])), "ok")
+        flash(tr("Order #{id} marked {status}.", id=oid, status=tr(status_word(new, o))), "ok")
     if new == "Confirmed" and vals["collect_from"]:
         flash(tr("Collection from the farm: {start} to {end}.", start=clock(vals["collect_from"]),
                  end=clock(vals["collect_to"])), "ok")
     return redirect(back)
-
-
-@app.route("/admin/home-delivery", methods=["POST"])
-@login_required("admin")
-def set_home_delivery():
-    """The owner's switch: customers see whether the farm is taking home deliveries."""
-    on = request.form.get("value") == "on"
-    get_db().execute("INSERT INTO settings (key, value) VALUES ('home_delivery', %s)"
-                     " ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value", ("on" if on else "off",))
-    flash(tr("Customers now see that you are accepting home delivery.") if on
-          else tr("Customers now see that there is no home delivery for now."), "ok")
-    return redirect(url_for("manage_orders"))
 
 
 @app.route("/admin/products")
@@ -4917,6 +6759,7 @@ def calendar():
                                                               "what": r["vaccine"]})
         for r in q("SELECT b.expected_calving d, c.tag_no FROM breedings b JOIN cattle c ON c.id=b.cattle_id"
                    " WHERE b.actual_calving IS NULL AND b.pregnancy<>'Not pregnant'"
+                   " AND NOT EXISTS (SELECT 1 FROM calvings v WHERE v.cattle_id=b.cattle_id AND v.date > b.date)"
                    " AND b.expected_calving BETWEEN %s AND %s", (lo, hi)):
             events.setdefault(r["d"].isoformat(), []).append({"kind": "calving", "tag": r["tag_no"]})
         scope, scope_args = _task_scope()  # staff: only their own tasks
@@ -4981,15 +6824,21 @@ def dashboard():
         # due in the next 30 days, or due already and not yet recorded as calved
         ("SELECT b.cattle_id, b.expected_calving, c.tag_no FROM breedings b JOIN cattle c ON c.id=b.cattle_id"
          " WHERE c.status='Active' AND b.pregnancy='Confirmed' AND b.actual_calving IS NULL"
+         " AND NOT EXISTS (SELECT 1 FROM calvings v WHERE v.cattle_id=b.cattle_id AND v.date > b.date)"
          " AND b.expected_calving<=%s ORDER BY b.expected_calving LIMIT 8", (t + timedelta(days=30),)),
-        # the latest events of every kind in one list, newest first: health, vaccine given, service, calving
-        # (feeding and milk are daily routine and have their own pages)
+        # the latest events of every kind in one list, newest first: health, vaccine given, service, heat, calving,
+        # abortion (feeding and milk are daily routine and have their own pages). A birth is a calving record, or a
+        # service's actual calving when no calving record of that cow has that day: it shows once.
         ("SELECT e.*, c.tag_no FROM ("
          " SELECT date AS d, id, cattle_id, 'health' AS kind, kind AS what, diagnosis AS detail FROM health_records"
          " UNION ALL SELECT date_given, id, cattle_id, 'vaccine', vaccine, NULL FROM vaccinations"
          " UNION ALL SELECT date, id, cattle_id, 'service', method, bull_or_semen FROM breedings"
-         " UNION ALL SELECT actual_calving, id, cattle_id, 'calving', NULL, calf_tag FROM breedings"
-         "  WHERE actual_calving IS NOT NULL"
+         " UNION ALL SELECT date, id, cattle_id, 'heat', NULL, NULL FROM heats"
+         " UNION ALL SELECT v.date, v.id, v.cattle_id, CASE WHEN v.kind='Abortion' THEN 'abortion' ELSE 'calving' END,"
+         "  NULL, k.tag_no FROM calvings v LEFT JOIN cattle k ON k.id=v.calf_id"
+         " UNION ALL SELECT actual_calving, id, cattle_id, 'calving', NULL, calf_tag FROM breedings b"
+         "  WHERE actual_calving IS NOT NULL AND NOT EXISTS (SELECT 1 FROM calvings v WHERE v.cattle_id=b.cattle_id"
+         "  AND v.date=b.actual_calving)"
          ") e JOIN cattle c ON c.id=e.cattle_id WHERE e.d<=%s ORDER BY e.d DESC, e.id DESC LIMIT 10", (t,)),
         ("SELECT date, SUM(litres) l FROM milk_records WHERE date>=%s GROUP BY date", (days[0],)),
         # tasks: the admin sees everyone's (what waits for review, what nobody has yet); staff only their own

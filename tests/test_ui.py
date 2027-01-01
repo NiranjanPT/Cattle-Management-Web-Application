@@ -48,7 +48,7 @@ def crumbs(page):
 def test_website_pages_each_have_their_own_address(fresh_db, place, lang):
     b = Browser(fresh_db.app.test_client())
     b.get(f"/lang/{lang}")
-    pages = {"/": "", "/about": "About us", "/products": "Products", "/how-to-order": "How to order", "/contact": "Contact"}
+    pages = {"/": "", "/about": "About us", "/products": "Products", "/contact": "Contact"}
     for url, item in pages.items():
         r = b.get(url)
         assert r.status_code == 200, url
@@ -59,9 +59,15 @@ def test_website_pages_each_have_their_own_address(fresh_db, place, lang):
     assert "Our values" not in home and "Today&#39;s panchang" not in home  # moved off the home page
     if lang == "en":
         assert "Our values" in text(b.get("/about")) and "Today&#39;s panchang" in text(b.get("/about"))
-        assert "How to order" in text(b.get("/how-to-order")) and "Create an account" in text(b.get("/how-to-order"))
     else:
         assert "आमची मूल्ये" in text(b.get("/about")) and "मागे" in text(b.get("/contact"))
+    # "How to order" is gone: no menu item, no button on About us; its old address leads to the products
+    for url in ("/", "/about", "/products", "/contact"):
+        page = text(b.get(url))
+        assert "How to order" not in page and "ऑर्डर कशी करावी" not in page and "/how-to-order" not in page, url
+    r = b.get("/how-to-order")
+    assert r.status_code == 301 and r.headers["Location"].endswith("/products")
+    assert 'href="/register"' in text(b.get("/login"))  # signing up: from Log in
 
 
 def test_hero_buttons(fresh_db, place):
@@ -87,8 +93,8 @@ def test_back_goes_to_the_page_above(fresh_db, place):
     expected = {
         "/cattle": "/dashboard", f"/cattle/{cow}": "/cattle", f"/cattle/{cow}/edit": f"/cattle/{cow}",
         "/cattle/new": "/cattle", "/records/milk": "/dashboard", "/records/milk/new": "/records/milk",
-        f"/records/milk/{rid}/edit": "/records/milk", "/tasks": "/dashboard", "/import?kind=milk": "/records/milk",
-        "/import": "/cattle", f"/orders/{oid}": "/admin/orders", "/admin/products/new": "/admin/products",
+        f"/records/milk/{rid}/edit": "/records/milk", "/tasks": "/dashboard", "/import/lists?kind=milk": "/records/milk",
+        "/import/lists": "/cattle", f"/orders/{oid}": "/admin/orders", "/admin/products/new": "/admin/products",
         "/calendar/nakshatras": "/calendar", "/calendar": "/dashboard", "/profile": "/dashboard", "/cart": "/shop",
         "/shop": "/dashboard", "/no-such-page": "/dashboard",
     }
@@ -180,16 +186,19 @@ def test_customer_orders_has_its_own_menu_item_with_a_green_count(fresh_db, plac
 def test_dashboard_quick_actions(fresh_db, place):
     page = text(login(fresh_db, "staff", "staff123").get("/dashboard"))
     quick = re.search(r'<div class="quick.*?</div>\s*</details>\s*</div>', page, re.S).group(0)
-    for link in ["/cattle/new", "/records/milk/new", "/import", "/cattle/export.xlsx", "/records/health/export.xlsx"]:
+    for link in ["/cattle/new", "/records/milk/new", "/cattle/export.xlsx", "/records/health/export.xlsx"]:
         assert f'href="{link}' in quick, link
-    assert "Add cattle" in quick and "Add record" in quick and "Import CSV" in quick and "Reports" in quick
+    assert "Add cattle" in quick and "Add record" in quick and "Reports" in quick
+    assert 'href="/import' not in quick  # staff: no import (the one import is the admin's)
+    admin = text(login(fresh_db, "admin", "admin123").get("/dashboard"))
+    assert re.search(r'<div class="quick.*?href="/import">⬆ Import', admin, re.S)
     assert page.count('class="view-all"') == 6  # breeding records, tasks, calendar, milk, records, cattle register
 
 
 def test_animal_profile_has_tabs(fresh_db, place):
     page = text(login(fresh_db, "staff", "staff123").get(f"/cattle/{place['cow']}"))
     tabs = re.findall(r'<a role="tab" id="tab-(\w+)" href="#\1" aria-controls="\1"', page)
-    assert tabs == ["overview", "health", "vaccinations", "feeding", "breeding", "milk"]
+    assert tabs == ["overview", "health", "vaccinations", "feeding", "breeding", "heats", "calvings", "milk"]
     assert all(f'id="{t}" role="tabpanel" aria-labelledby="tab-{t}"' in page for t in tabs)
 
 
@@ -235,7 +244,7 @@ def test_every_field_is_labelled_and_every_image_has_alt_text(fresh_db, place):
     f = {"cow": place["cow"], "calf": place["cow"], "product": 0, "order": place["order"],
          "rid": {k: r["id"] for k, r in rid.items() if r}}
     urls = [u for u in farm_pages(f) if "export" not in u and "template" not in u and "/admin/products/0" not in u]
-    urls += ["/home", "/about", "/products", "/how-to-order", "/contact", "/shop", "/cart", "/orders", "/profile",
+    urls += ["/home", "/about", "/products", "/contact", "/shop", "/cart", "/orders", "/profile",
              "/calendar", "/calendar/nakshatras", "/admin/users", "/admin/users/new", f"/admin/users/{place['staff']}/edit",
              "/tasks/new", f"/orders/{place['order']}"]
     problems = {}
@@ -300,6 +309,17 @@ def test_a_wide_table_never_makes_the_page_scroll_sideways():
     a phone scrolls the whole page sideways (My bill, Customer orders, an order)."""
     assert "position: relative" in _css_rule(".table-wrap")
     assert "top: 0" in _css_rule(".sr-only") and "left: 0" in _css_rule(".sr-only")
+
+
+def test_a_fieldset_is_never_wider_than_the_page():
+    """A fieldset is as wide as its widest content by default: a long animal name in a drop-down (Which animal is
+    this?) made the page scroll sideways at 390 px."""
+    assert "min-width: 0" in _css_rule("fieldset")
+
+
+def test_a_long_badge_in_a_sentence_wraps():
+    """The Cow Details preview: "1 animals in the app get empty fields or notes filled" was wider than 390 px."""
+    assert "white-space: normal" in _css_rule("p > .badge")
 
 
 def _template(name):

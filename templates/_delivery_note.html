@@ -1,2 +1,2 @@
-{# Whether the farm is taking home deliveries: the owner switches this on Customer orders. #}
-<p class="delivery-note {{ 'on' if home_delivery else 'off' }}"><span aria-hidden="true">🚚</span> {{ _('We are accepting home delivery.') if home_delivery else _('No home delivery available for now.') }}</p>
+{# How customers get their order: milk is delivered home, other products are collected at the farm. #}
+<p class="delivery-note"><span aria-hidden="true">🚚</span> {{ _('Milk is delivered to your home, morning or evening. Other products: collect them at the farm.') }}</p>

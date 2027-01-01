@@ -1,0 +1,65 @@
+{% extends "base.html" %}{% import "_fields.html" as fx with context %}{% import "_filters.html" as fl with context %}
+{% block title %}{{ _('Change status of many animals') }}{% endblock %}
+{% macro keep_filters() %}<input type="hidden" name="q" value="{{ filters.q }}"><input type="hidden" name="status" value="{{ filters.status }}">{% if filters.sold %}<input type="hidden" name="sold" value="1">{% endif %}{% endmacro %}
+{% block content %}
+<div class="row spread page-head"><h1>{{ _('Change status of many animals') }}</h1>
+  <div class="actions no-print"><a class="btn ghost" href="{{ url_for('cattle_list') }}">{{ _('Cattle register') }}</a></div></div>
+{% if mode == 'list' %}
+{% call fl.bar(url_for('cattle_status_many'), filters.q or filters.sold or filters.status != 'Active', plural(rows|length, '{n} animal', '{n} animals')) %}
+  <label>{{ _('Search') }} <input type="search" name="q" value="{{ filters.q }}" placeholder="{{ _('Search tag or name') }}"></label>
+  <label>{{ _('Status') }} <select name="status">
+    {% for st in ['Active', 'Sold', 'Dead', ''] %}<option value="{{ st }}" {{ 'selected' if filters.status == st }}>{{ _(st or 'All') }}</option>{% endfor %}
+  </select></label>
+  <label class="check"><input type="checkbox" name="sold" value="1" {{ 'checked' if filters.sold }}> {{ _("Marked sold in the client's file") }}</label>
+{% endcall %}
+<form method="post" action="{{ url_for('cattle_status_many') }}" data-once>
+  <input type="hidden" name="csrf" value="{{ csrf_token }}">{{ keep_filters() }}
+  <div class="card table-wrap cards-box">
+    <p class="muted small">{{ _('Tick the animals, then choose the new status below. Nothing is saved before you check and confirm.') }}{% if filters.sold %} {{ _("Shown: Active animals with a sold mark from the client's file, and the client's words.") }}{% endif %}</p>
+    {{ fx.err('cid') }}
+    <table class="cards"><thead><tr><th>{{ _('Animal') }}</th><th>{{ _('Status') }}</th><th>{{ _('Date sold or died') }}</th><th>{{ _('Note on sale or death') }}</th></tr></thead><tbody>
+    {% for r in rows %}
+    <tr><td class="title"><label><input type="checkbox" name="cid" value="{{ r.id }}" {{ 'checked' if r.id in ticked }}> <b>{{ r.tag_no }}</b> {{ r.name|dn }}</label>
+        <input type="hidden" name="was_{{ r.id }}" value="{{ r.status }}">
+        {% for w in r.sold_marks %}<br><span class="muted small">{{ _("In the client's file") }}: {{ w }}</span>{% endfor %}</td>
+      <td data-label="{{ _('Status') }}"><span class="badge {{ 'ok' if r.status == 'Active' else 'bad' if r.status == 'Dead' else '' }}">{{ _(r.status) }}</span></td>
+      <td class="nw" data-label="{{ _('Date sold or died') }}">{{ r.left_on|fdate if r.left_on }}</td>
+      <td data-label="{{ _('Note on sale or death') }}">{{ r.left_note|dv if r.left_note }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted">{{ _('No animals found.') }}</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+  {% if rows %}
+  <div class="card stack">
+    {% call fx.field('new_status', _('New status'), required=true) %}<select name="new_status" required{{ fx.inv('new_status') }}><option value="">{{ _('Choose') }}</option>{% for s in statuses %}<option value="{{ s }}" {{ 'selected' if form.get('new_status') == s }}>{{ _(s) }}</option>{% endfor %}</select>{% endcall %}
+    {{ fx.field('left_on', _('Date sold or died'), form.get('left_on') or '', 'date', hint=_('Empty: an animal already Sold or Dead keeps its own date. Active empties it.')) }}
+    {{ fx.field('left_note', _('Note on sale or death'), form.get('left_note') or '', maxlength=500, full=true, hint=_('Empty: an animal already Sold or Dead keeps its own note. Active empties it.')) }}
+    <div class="full actions"><button>{{ _('Next: check') }}</button></div>
+  </div>
+  {% endif %}
+</form>
+{% else %}
+<form method="post" action="{{ url_for('cattle_status_many') }}" data-once>
+  <input type="hidden" name="csrf" value="{{ csrf_token }}">{{ keep_filters() }}
+  <input type="hidden" name="new_status" value="{{ status }}"><input type="hidden" name="left_on" value="{{ left_on.isoformat() if left_on }}"><input type="hidden" name="left_note" value="{{ note or '' }}">
+  {% for a in animals %}<input type="hidden" name="cid" value="{{ a.id }}"><input type="hidden" name="was_{{ a.id }}" value="{{ was[a.id] }}">{% endfor %}
+  <div class="card">
+    <h2>{{ plural(animals|length, 'Change {n} animal to {status}?', 'Change {n} animals to {status}?', status=_(status)) }}</h2>
+    {% if status == 'Active' %}<p>{{ _('Their date and note of sale or death are emptied.') }}</p>
+    {% else %}<p>{{ _('Date sold or died') }}: <b>{{ left_on|fdate if left_on else _('empty: each keeps its own') }}</b><br>
+      {{ _('Note on sale or death') }}: <b>{{ note|dv if note else _('empty: each keeps its own') }}</b></p>{% endif %}
+    <p class="muted small">{{ _('Nothing has been saved yet. All are saved together, or none if the status of one was changed meanwhile.') }}</p>
+  </div>
+  <div class="card table-wrap cards-box">
+    <table class="cards"><thead><tr><th>{{ _('Animal') }}</th><th>{{ _('Now') }}</th><th>{{ _('New status') }}</th><th>{{ _('Warning') }}</th></tr></thead><tbody>
+    {% for a in animals %}
+    <tr><td class="title"><a href="{{ url_for('cattle_profile', cid=a.id) }}">{{ a.tag_no }}</a> {{ a.name|dn }}</td>
+      <td data-label="{{ _('Now') }}">{{ _(a.status) }}{% if a.left_on %}, {{ a.left_on|fdate }}{% endif %}</td>
+      <td data-label="{{ _('New status') }}">{{ _(status) }}</td>
+      <td data-label="{{ _('Warning') }}">{% for label, day in warnings.get(a.id, []) %}<span class="badge warn">{{ _(label) }}: {{ day|fdate }}</span> {% endfor %}</td></tr>
+    {% endfor %}</tbody></table>
+    {% if warnings.values()|select|list %}<p class="muted small">{{ _('Records after the date are only a warning: they are kept, and you can still save.') }}</p>{% endif %}
+  </div>
+  <div class="card actions"><button name="confirm" value="1">{{ _('Save') }}</button> <button class="ghost" name="back" value="1" formnovalidate>{{ _('Back') }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

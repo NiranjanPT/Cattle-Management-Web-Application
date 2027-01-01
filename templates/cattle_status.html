@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% import "_fields.html" as fx with context %}{% block title %}{{ _('Change status') }}: {{ c.tag_no }}{% endblock %}
+{% block content %}
+<div class="row spread page-head"><h1>{{ _('Change status') }}: {{ c.tag_no }}{% if c.name %} · {{ c.name|dn }}{% endif %}</h1></div>
+<div class="card">
+  <p class="muted small">{{ _('A Sold or Dead animal keeps its profile, records, milk totals and exports. It is left out of herd counts and reminders. Back to Active brings everything back and empties the date and note.') }}</p>
+  <form method="post" class="stack" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="was" value="{{ form.get('was') or c.status }}">
+    {% call fx.field('status', _('Status'), required=true) %}<select name="status" required{{ fx.inv('status') }}>{% for s in statuses %}<option value="{{ s }}" {{ 'selected' if form.get('status') == s }}>{{ _(s) }}</option>{% endfor %}</select>{% endcall %}
+    {{ fx.field('left_on', _('Date sold or died'), fx.val('left_on'), 'date', hint=_('Only for Sold or Dead; emptied when Active.')) }}
+    {{ fx.field('left_note', _('Note on sale or death'), fx.val('left_note'), maxlength=500, full=true, hint=_('Only for Sold or Dead; emptied when Active.')) }}
+    <div class="full actions"><button>{{ _('Save') }}</button> <a class="btn ghost" href="{{ url_for('cattle_profile', cid=c.id) }}">{{ _('Cancel') }}</a></div>
+  </form>
+</div>
+{% endblock %}

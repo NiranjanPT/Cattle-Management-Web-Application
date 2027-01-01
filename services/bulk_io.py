@@ -37,7 +37,7 @@ MAX_ROWS = 5000                      # rows per file
 MAX_COLUMNS = 60
 MAX_UNZIPPED = 60 * 1024 * 1024      # an .xlsx is a zip: refuse one that unpacks to more than this
 MAX_TEXT = 2000                      # characters in one cell
-MAX_NUMBER = Decimal("99999999.99")  # fits every NUMERIC column (10 or 12 digits, 2 after the point)
+MAX_NUMBER = Decimal("99999999.99")  # fits every NUMERIC column (10 or 12 digits); litres are checked at 50
 # A spreadsheet runs a cell that starts with one of these as a formula ("CSV injection")
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -65,6 +65,7 @@ class Column:
     example: object = ""  # the template's example row; a timedelta means today plus that
     examples: tuple = ()  # text: suggestions shown in the instructions (breeds)
     blank_is_first: bool = True  # choice: a blank cell means the first option; False: a blank stays blank
+    places: int = 2       # number: decimals kept (milk litres: 3, as milk_records.litres)
 
 
 @dataclass(frozen=True)
@@ -91,11 +92,13 @@ def make_specs(records, species, breeds):
     specs = {"cattle": Spec("cattle", "Cattle register", "cattle", "cattle-register", (
         Column("tag_no", "Tag number", "newtag", True, example="GIR-101"),
         Column("name", "Name", "text", example="Gauri"),
+        Column("other_name", "Other name", "text", example="Ganga"),
         Column("species", "Type", "choice", options=tuple(species), example=species[0]),
         Column("breed", "Breed", "text", example="Gir", examples=tuple(b for b in breeds if b != "Other")),
         Column("sex", "Sex", "choice", True, ("Female", "Male"), example="Female"),
         Column("dob", "Date of birth", "date", example=date(2022, 6, 15)),
-        Column("nakshatra", "Nakshatra", "nakshatra", example="Mula"),  # the example date's own nakshatra
+        Column("nakshatra", "Nakshatra", "nakshatra", example="Mula"),  # the example date and time's own nakshatra
+        Column("birth_time", "Birth time", "text", example="6:30 AM"),
         Column("color", "Colour / markings", "text", example="Red with white patches"),
         Column("weight_kg", "Weight (kg)", "number", example=380),
         Column("source", "Source", "choice", options=("Born on farm", "Purchased", "Donated"), example="Born on farm"),
@@ -103,7 +106,9 @@ def make_specs(records, species, breeds):
         Column("purchase_price", "Purchase price (₹)", "number"),
         Column("mother_tag", "Mother (dam)", "mother"),
         Column("sire", "Father (sire / semen)", "text"),
-        Column("status", "Status", "choice", options=("Active", "Sold", "Dead"), example="Active"),
+        Column("status", "Status", "choice", options=tuple(checks.STATUSES), example="Active"),
+        Column("left_on", "Date sold or died", "date"),  # Sold or Dead only; emptied for Active (checks)
+        Column("left_note", "Note on sale or death", "text"),
         Column("notes", "Notes", "text"),
         # Genetics, as on the cattle form; all optional, so files made before these columns still import
         Column("breed_purity", "Breed purity", "choice", options=tuple(checks.PURITY), blank_is_first=False),
@@ -119,9 +124,12 @@ def make_specs(records, species, breeds):
         for name, label, ftype, options in cfg["fields"]:
             ctype = {"select": "choice", "textarea": "text"}.get(ftype, ftype)
             example = (options[0] if options else "") if name not in _EXAMPLES else _EXAMPLES[name]
+            if any(f[0] == "date_to" for f in cfg["fields"]) and name in ("date", "date_to"):
+                example = timedelta(days=-3) if name == "date" else timedelta(0)  # Until: 3 days of treatment
             if name == "session":
                 example = "Morning"
-            cols.append(Column(name, label, ctype, name in cfg["required"], tuple(options or ()), example))
+            cols.append(Column(name, label, ctype, name in cfg["required"], tuple(options or ()), example,
+                               places=3 if name == "litres" else 2))
         specs[kind] = Spec(kind, cfg["title"], cfg["table"], cfg["title"].lower().replace(" ", "-"), tuple(cols),
                            tuple(cfg["fields"]))
     return specs
@@ -321,7 +329,7 @@ def _check(col, text):
             return None, msg("{col}: {value} is not a number (0 or more).", col=col.label, value=_short(text))
         if n > MAX_NUMBER:
             return None, msg("{col}: {value} is too large.", col=col.label, value=_short(text))
-        return n.quantize(Decimal("0.01")), None
+        return n.quantize(Decimal(1).scaleb(-col.places)), None
     if col.type == "choice":
         k = _key(text)
         for option in col.options:
@@ -367,7 +375,8 @@ def validate(spec, rows, found, animals, today=None, milk_taken=None):
             else:
                 r.values[col.name] = value
         if spec.kind == "cattle" and not r.values.get("nakshatra") and r.values.get("dob"):
-            r.values["nakshatra"] = nak.from_birth_date(r.values["dob"])  # blank: worked out from the birth date
+            # blank: worked out from the birth date and time (a time that can't be read counts as none)
+            r.values["nakshatra"] = nak.birth(r.values["dob"], r.values.get("birth_time") or None).key
         tag = r.values.get("tag_no")
         if tag and spec.kind != "cattle":
             a = animal(tag)
@@ -577,6 +586,16 @@ def workbook(title, header, rows):
     ws = wb.active
     ws.title = sheet_title(title)
     _write_table(ws, header, rows)
+    return _xlsx_bytes(wb)
+
+
+def workbook_sheets(sheets):
+    """An .xlsx with several sheets: [(title, header, rows, autofilter)], in that order."""
+    wb = Workbook()
+    for n, (title, header, rows, autofilter) in enumerate(sheets):
+        ws = wb.active if n == 0 else wb.create_sheet()
+        ws.title = sheet_title(title)
+        _write_table(ws, header, rows, autofilter)
     return _xlsx_bytes(wb)
 
 

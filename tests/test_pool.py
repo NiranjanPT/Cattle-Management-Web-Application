@@ -80,7 +80,7 @@ def test_an_import_the_database_refuses_gives_its_connection_back(fresh_db, farm
     b = login(a, "staff", "staff123")
     day = str(a.farm_today() - timedelta(days=8))
     body = f"Tag number,Date,Session,Litres\nGIR-1,{day},Morning,4\n".encode()
-    page = b.post("/import", {"kind": "milk", "file": (io.BytesIO(body), "m.csv")},
+    page = b.post("/import/lists", {"kind": "milk", "file": (io.BytesIO(body), "m.csv")},
                   content_type="multipart/form-data").get_data(as_text=True)
     with a.app.app_context():
         a.ex("INSERT INTO milk_records (cattle_id, date, session, litres) VALUES (%s, %s, 'Morning', 5)",
@@ -142,6 +142,67 @@ def test_no_connection_gives_the_busy_page_then_the_next_request_works(fresh_db,
     assert r.status_code == 200 and "GIR-1" in r.get_data(as_text=True)
     b.get("/lang/en")
     check(a)
+
+
+def _stale_then(a, monkeypatch, answers):
+    """getconn as on 1 Jan 2027: each "stale" wait throws dead idle connections away (connections_lost goes up) and
+    times out; "down" times out with nothing thrown away (Neon unreachable); "ok" gives a real connection."""
+    real, real_stats, lost, calls = a.pool.getconn, a.pool.get_stats, [0], []
+
+    def getconn(*args, **kw):
+        what = answers[min(len(calls), len(answers) - 1)]
+        calls.append(what)
+        if what == "ok":
+            return real(*args, **kw)
+        if what == "stale":
+            lost[0] += 4
+        raise a.psycopg_pool.PoolTimeout("couldn't get a connection after 5.00 sec")
+    monkeypatch.setattr(a.pool, "getconn", getconn)
+    monkeypatch.setattr(a.pool, "get_stats", lambda: {**real_stats(), "connections_lost": lost[0]})
+    return calls
+
+
+def test_a_page_view_waits_once_more_after_stale_connections_were_replaced(fresh_db, farm, monkeypatch, caplog):
+    a = fresh_db
+    b = login(a, "staff", "staff123")
+    calls = _stale_then(a, monkeypatch, ["stale", "ok"])
+    with caplog.at_level("WARNING"):
+        r = b.get("/cattle")
+    assert r.status_code == 200 and "GIR-1" in r.get_data(as_text=True) and calls == ["stale", "ok"]
+    assert any("stale database connections replaced: GET /cattle" in x.getMessage() for x in caplog.records)
+    monkeypatch.undo()
+    check(a)
+
+
+@pytest.mark.parametrize("answers, expected", [(["down", "ok"], ["down"]),            # Neon unreachable: no second wait
+                                               (["stale", "stale", "ok"], ["stale", "stale"])])  # once more only
+def test_a_page_view_waits_again_only_once_and_only_for_stale_connections(fresh_db, farm, monkeypatch, answers,
+                                                                          expected):
+    a = fresh_db
+    b = login(a, "staff", "staff123")
+    calls = _stale_then(a, monkeypatch, answers)
+    r = b.get("/cattle")
+    assert r.status_code == 503 and calls == expected
+    monkeypatch.undo()
+    assert b.get("/cattle").status_code == 200
+    check(a)
+
+
+def test_a_save_never_waits_a_second_time(fresh_db, farm, monkeypatch):
+    a = fresh_db
+    b = login(a, "staff", "staff123")
+    before = count_cattle(a)
+    calls = _stale_then(a, monkeypatch, ["stale", "ok"])
+    r = b.post("/cattle/new", {"tag_no": "STALE-1", "sex": "Female", "species": "Cow", "status": "Active"})
+    assert r.status_code == 503 and calls == ["stale"]
+    monkeypatch.undo()
+    assert count_cattle(a) == before
+    check(a)
+
+
+def count_cattle(a):
+    with a.app.app_context():
+        return a.q("SELECT count(*) AS n FROM cattle", one=True)["n"]
 
 
 def test_an_inline_button_gets_the_busy_answer_as_json(fresh_db, farm, monkeypatch):
@@ -489,7 +550,7 @@ def test_scripts_and_work_outside_a_page_have_no_time_limit(fresh_db, short_limi
 def test_only_the_measured_heavy_routes_have_longer_limits(fresh_db):
     a = fresh_db
     longer = {name: fn.db_limits for name, fn in a.app.view_functions.items() if getattr(fn, "db_limits", None)}
-    assert longer == {"records_export": (60, 120), "import_confirm": (60, 120),
+    assert longer == {"records_export": (60, 120), "import_confirm": (60, 120), "client_confirm": (60, 120),
                       "admin_analytics_json": (a.DB_STATEMENT_LIMIT, 30)}
 
 

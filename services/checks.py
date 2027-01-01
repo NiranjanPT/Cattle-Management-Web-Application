@@ -12,11 +12,13 @@ from typing import NamedTuple
 MAX_MILK_LITRES_PER_SESSION = Decimal(50)   # one cow, one milking: more than this is a typing mistake
 PURITY = ["Pure", "Cross"]
 A2_STATUSES = ["A2A2", "A1A2", "A1A1", "Not tested"]
+STATUSES = ["Active", "Sold", "Dead"]   # a Sold or Dead animal keeps its records; it leaves herd counts and reminders
 INAPH_RE = re.compile(r"[0-9]{12}")
 
 # the dates of things that have already happened, by record kind: never after today
 DONE_DATES = {"health": ("date",), "vaccinations": ("date_given",), "feeding": ("date",),
-              "breeding": ("date", "actual_calving"), "milk": ("date",)}
+              "breeding": ("date", "actual_calving"), "milk": ("date",), "heats": ("date",), "calvings": ("date",)}
+OPTIONAL_CHOICES = {"calf_sex"}  # a select that may stay blank
 # numbers that must be more than 0 (a record of nothing is a mistake); other numbers may be 0
 POSITIVE = {"feeding": ("quantity_kg",), "milk": ("litres",)}
 FREE_TEXT_CHOICES = {"vaccine"}  # a task can name a vaccine that is not in the list
@@ -120,17 +122,39 @@ def cattle_problems(vals, today, labels, *, self_tag=None, self_id=None, dam=Non
             out.append(("sire", msg("{col}: an animal can't be its own father.", col=lab("sire"))))
         elif sire_animal["sex"] != "Male":
             out.append(("sire", msg("{col}: {tag} is not a male.", col=lab("sire"), tag=sire_animal["tag_no"])))
+    if "status" in vals:
+        if vals["status"] not in STATUSES:
+            out.append(("status", msg("{col}: choose one of the list.", col=lab("status"))))
+        elif vals["status"] == "Active":  # back to Active: the date and note of the sale or death go
+            for k in ("left_on", "left_note"):
+                if k in vals:
+                    vals[k] = None
+        else:
+            out += left_problems(vals.get("left_on"), today, vals.get("dob"), lab("left_on"))
     return out
 
 
+def left_problems(left_on, today, dob=None, label="Date sold or died"):
+    """The date an animal was sold or died: not after today, not before its birth. Blank is fine."""
+    if not left_on:
+        return []
+    if left_on > today:
+        return [("left_on", msg("{col}: can't be after today.", col=label))]
+    if dob and left_on < dob:
+        return [("left_on", msg("{col}: can't be before the date of birth.", col=label))]
+    return []
+
+
 def record_problems(kind, fields, vals, today):
-    """A health, vaccination, feeding, breeding or milk record. fields: app.RECORDS[kind]["fields"];
+    """A health, vaccination, feeding, breeding, milk, heat or calving record. fields: app.RECORDS[kind]["fields"];
     vals: dates as date, numbers as Decimal, None for blank."""
     out = []
     labels = {name: label for name, label, *_ in fields}
     for name, label, ftype, options in fields:
         v = vals.get(name)
         if ftype == "select":
+            if v is None and name in OPTIONAL_CHOICES:
+                continue
             if v is None:
                 out.append((name, msg("Choose the pregnancy status.") if name == "pregnancy"
                             else msg("{col}: required.", col=label)))
@@ -146,6 +170,8 @@ def record_problems(kind, fields, vals, today):
                                   n=MAX_MILK_LITRES_PER_SESSION)))
     for name in DONE_DATES.get(kind, ()):
         out += _future(name, labels[name], vals.get(name), today)
+    if kind == "health" and vals.get("date_to") and vals.get("date") and vals["date_to"] < vals["date"]:
+        out.append(("date_to", msg("{col}: can't be before the date.", col=labels["date_to"])))
     if kind == "vaccinations" and vals.get("next_due") and vals.get("date_given") \
             and vals["next_due"] < vals["date_given"]:
         out.append(("next_due", msg("{col}: can't be before the date given.", col=labels["next_due"])))
