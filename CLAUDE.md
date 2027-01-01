@@ -87,9 +87,11 @@ Alembic migrations with plain SQL. Vercel deploys every push to `main` to the li
 Add a short entry at the top of "Changes" in PROJECT_LOG.md and update "Current state" below.
 Keep this file under 120 lines.
 
-## Current state (29 Dec 2026)
+## Current state (1 Jan 2027)
 - Live: `main` = `milk-orders` (milk orders and approval, MILK_PLAN.md, all steps), pushed 29 Dec 2026.
 - Database version: main is at 0013 (29 Dec 2026; backup branch `backup-before-0013`). Test branch: 0013.
-- Last full suite: 656 passed on the local database (29 Dec 2026).
-- **MILK_PLAN.md is done and live.** If the live site must go back, roll back in Vercel and keep 0013 (its
-  "Answer to addition 8"). No next job yet.
+- Branch `audit-fixes-2` (from `f2a9418`, not committed): fixes of BACKEND_AUDIT.md and UI_AUDIT_2.md, see FIX_PLAN.md.
+  No migration. Waiting for review, commit and push.
+- Project name VrushaA2; GitHub remote `NiranjanPT/VrushaA2`, site vrushaa2.vercel.app.
+- Last full suite: 696 passed on the local database (1 Jan 2027).
+- Before handover to a farm owner: login attempt limit, and a Secure-cookie setting for their own HTTPS server (FIX_PLAN.md).

@@ -117,7 +117,9 @@ def test_the_form_has_name_price_description_and_available_only(fresh_db, farm):
     ("en", {"price": "0"}, "price", "Enter the price per litre, like 90 or 92.50."),
     ("en", {"price": "abc"}, "price", "Enter the price per litre, like 90 or 92.50."),
     ("en", {"price": "90.555"}, "price", "Enter the price per litre, like 90 or 92.50."),
-    ("en", {"price": "100000"}, "price", "Enter the price per litre, like 90 or 92.50."),
+    ("en", {"price": "100000"}, "price", "The price per litre must be below ₹1,000.00."),
+    ("en", {"price": "1000"}, "price", "The price per litre must be below ₹1,000.00."),  # a slip like 9225 for 92.25
+    ("mr", {"price": "9225"}, "price", "लिटरचा दर ₹1,000.00 पेक्षा कमी असावा."),
     ("mr", {"price": "-5"}, "price", "प्रति लिटर दर भरा, उदा. 90 किंवा 92.50."),
     ("en", {"description": "y" * 301}, "description", "Keep the description to 300 characters or fewer."),
     ("mr", {"description": "y" * 301}, "description", "माहिती जास्तीत जास्त 300 अक्षरांची ठेवा."),
@@ -305,7 +307,8 @@ def test_milk_has_one_price_in_the_shop_website_cart_products_and_subscriptions(
     assert one(a, "SELECT price FROM products WHERE id=%s", (pid,))["price"] == D("95.00")  # the copy for the old code
     # a price from a later date starts by itself on that day, everywhere. The subscribe form and the cart show the
     # price on the milk's day (the first possible one is tomorrow)
-    admin.post("/admin/milk/prices", {"product_id": pid, "price": "99", "effective_from": "2026-12-11"})
+    admin.post("/admin/milk/prices", {"product_id": pid, "price": "99", "effective_from": "2026-12-11",
+                                      "confirm": "2026-12-11|99.00"})
     assert shown_prices(a, pid, meera, admin) == {**dict.fromkeys(("shop", "website", "products"), "₹95.00"),
                                                   "cart": "₹99.00", "subscribe": "₹99.00"}
     clock("2026-12-11 10:00")
@@ -369,7 +372,8 @@ def one_offer(a, farm):
 def test_a_new_price_leaves_the_days_before_today_and_old_bills_alone(fresh_db, farm, clock):
     a, admin = fresh_db, login(fresh_db, "admin", "admin123")
     pid = milk_id(a, "Buffalo milk")
-    admin.post("/admin/milk/prices", {"product_id": pid, "price": "70", "effective_from": "2026-11-01"})
+    admin.post("/admin/milk/prices", {"product_id": pid, "price": "70", "effective_from": "2026-11-01",
+                                      "confirm": "2026-11-01|70.00"})
     clock("2026-11-28 10:00")
     admin.post("/admin/milk/subscriptions/new", {"customer_id": farm["meera"], "product_id": pid, "qty": "2",
                                                  "frequency": "daily", "slot": "Evening", "start_date": "2026-11-28"})

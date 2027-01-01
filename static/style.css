@@ -114,15 +114,16 @@ h1, h2, h3, .crumbs [aria-current] { overflow-wrap: anywhere; }  /* a very long 
 .dash-page .bar .val, .dash-page .bar-labels span { font-size: 13px; }
 .card .scroll-y { max-height: 20rem; overflow: auto; }
 .dash-page { font-size: 15px; line-height: 1.5; }
-@media (pointer: fine) { .dash-page { --tap: 34px; } }  /* mouse: smaller buttons; touch screens keep 44 px */
+/* mouse on a wide screen: smaller buttons; touch screens and phone widths keep 44 px and 16 px, as on every page */
+@media (pointer: fine) and (min-width: 701px) { .dash-page { --tap: 34px; } }
 .dash-page .page-head { margin-bottom: 10px; min-height: 0; }
 .dash-page h1 { font-size: 22px; margin: 0; }
 .dash-page h2 { font-size: 17px; }
 .dash-page .card { padding: 12px 14px; }
 .dash-page .card-head { margin-bottom: 4px; }
 .dash-page th, .dash-page td, .dash-page table.compact td { padding-inline: 6px; }
-.dash-page .small, .dash-page .badge, .dash-page .view-all, .dash-page th, .dash-page .btn.sm, .dash-page button.sm,
-.dash-page .menu-note { font-size: 13.5px; }
+.dash-page .small, .dash-page .badge, .dash-page .view-all, .dash-page th, .dash-page .menu-note { font-size: 13.5px; }
+@media (pointer: fine) and (min-width: 701px) { .dash-page .btn.sm, .dash-page button.sm { font-size: 13.5px; } }
 .dash-page p { margin: 4px 0; }
 .dash-page table.events td.what { width: 100%; }  /* date and tag stay narrow, the event takes the rest */
 .dash-today { font-size: 14px; color: var(--muted); text-decoration: none; }
@@ -370,7 +371,7 @@ ol.history li:last-child { border-bottom: none; }
 
 /* ---------------------------------------------------------------- shop */
 .products { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-.product { display: flex; flex-direction: column; gap: 6px; margin-bottom: 0; }
+.product { display: flex; flex-direction: column; gap: 6px; margin-bottom: 0; min-width: 0; }
 .product h3, .product h2, .product-name { margin: 4px 0 0; font-size: 18px; }
 .product > .badge { align-self: flex-start; }
 .product p { margin: 0; }
@@ -378,6 +379,11 @@ ol.history li:last-child { border-bottom: none; }
 .product form { margin-top: auto; display: flex; gap: 6px; }
 .product > .btn { margin-top: auto; align-self: flex-start; }
 .product input { width: 80px; }
+/* milk: the litres on their own line, Order once and Subscribe under them (they wrap in Marathi), so the row
+   never sticks out of the card, in the shop and on the website's product list alike */
+.product form.milk-once { flex-wrap: wrap; align-items: center; }
+.product form.milk-once .stepper { flex: 1 0 100%; }
+.product form.milk-once > button, .product form.milk-once > .btn { flex: 1 1 auto; min-width: 0; white-space: normal; text-align: center; }
 
 /* ---------------------------------------------------------------- calendar */
 .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
@@ -753,8 +759,8 @@ ul.plain li { padding: 4px 0; }
 .answer-list li:first-child { border-top: none; }
 .answer-what { flex: 1 1 320px; }
 .answer-form button, .mark-form .gave button, .pay-form button { min-height: 46px; }  /* level with the box beside them */
-.answer-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.answer-form input[type=text] { width: 300px; min-height: var(--tap); }  /* "Remark for the customer" fits, in Marathi too */
+.answer-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; }  /* a labelled date box and the buttons share a bottom edge */
+.answer-form input[type=text] { width: 300px; min-height: 46px; }  /* "Remark for the customer" fits, in Marathi too */
 /* the delivery list: an exception is marked in the row */
 tr.exception td { background: #ededed; }
 .mark-note { display: block; font-weight: 600; color: var(--danger); }

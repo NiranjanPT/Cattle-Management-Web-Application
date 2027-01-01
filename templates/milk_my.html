@@ -39,7 +39,7 @@
     {%- elif sub.end_date %} · <span class="badge bad">{{ _('Last delivery day: {date}.', date=sub.end_date|fdate('%a %d %b %Y')) }}</span>{% endif %}</p>
   {% set pa = plan_asks.get(sub.id) %}{% if pa %}<p class="milk-line">{{ _('More milk asked: {terms} from {date}', terms=m.terms(pa), date=pa.from_date|fdate('%d %b')) }}
     <span class="badge {{ 'warn' if pa.status == 'Waiting' else 'bad' }}">{{ _(ASK_WORDS[pa.status]) }}</span>{% if pa.status == 'Rejected' and pa.owner_remark %} {{ pa.owner_remark|dv }}{% endif %}
-    {% if pa.status == 'Waiting' %}<form method="post" action="{{ url_for('milk_plan_withdraw', sid=sub.id) }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="ghost sm">{{ _('Withdraw') }}</button></form>{% endif %}</p>{% endif %}
+    {% if pa.status == 'Waiting' %}<form method="post" action="{{ url_for('milk_plan_withdraw', sid=sub.id) }}" class="inline" data-confirm="{{ _('Withdraw this request?') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="ghost sm">{{ _('Withdraw') }}</button></form>{% endif %}</p>{% endif %}
   <p class="milk-line">{{ _('This month so far: {amount}', amount=so_far|money) }}
     <a class="btn ghost sm" href="{{ url_for('milk_settings', sid=sub.id) }}">⚙ {{ _('Settings') }}</a></p>
 </section>
@@ -79,7 +79,7 @@
   <p data-f="request" hidden></p>
   <p data-f="complaint" hidden></p>
 
-  <form method="post" action="{{ url_for('milk_complaint_delete', cid=0) }}" data-sec="withdraw" data-action="{{ url_for('milk_complaint_delete', cid=0) }}" hidden>
+  <form method="post" action="{{ url_for('milk_complaint_delete', cid=0) }}" data-sec="withdraw" data-action="{{ url_for('milk_complaint_delete', cid=0) }}" data-confirm="{{ _('Withdraw this report?') }}" hidden>
     <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}" data-back>
     <button class="ghost sm">{{ _('Withdraw report') }}</button>
   </form>

@@ -1529,6 +1529,16 @@ MR = {
     "{product} is out of stock and was taken out of your cart.": "{product} साठ्यात नाही, म्हणून ते तुमच्या कार्टमधून काढले.",
     "Nothing was ordered yet. Check your cart and press Place order again.":
         "अजून काहीही ऑर्डर झालेले नाही. कार्ट तपासा आणि पुन्हा 'ऑर्डर द्या' दाबा.",
+    # audit fixes 2 (Jan 2027)
+    "Something went wrong on our side. Please go back and try again; if it happens again, tell the farm.":
+        "आमच्याकडून काहीतरी चुकले. कृपया मागे जाऊन पुन्हा प्रयत्न करा; पुन्हा असे झाल्यास फार्मला कळवा.",
+    "The price per litre must be below {max}.": "लिटरचा दर {max} पेक्षा कमी असावा.",
+    "From {date}: {old} → {new} per litre. The deliveries from that date will be billed again. Press Save price again to confirm.":
+        "{date} पासून: लिटरला {old} → {new}. त्या तारखेपासूनच्या डिलिव्हरीचे बिल पुन्हा केले जाईल. खात्री असल्यास पुन्हा 'दर जतन करा' दाबा.",
+    "Remove {product} from your cart?": "{product} कार्टमधून काढायचे?",
+    "Withdraw this report?": "ही तक्रार मागे घ्यायची?",
+    "The stock changed to {n} since you opened this form (orders or returns). Check the stock and save again.":
+        "हा फॉर्म उघडल्यानंतर साठा बदलून {n} झाला (ऑर्डर किंवा परत आलेला माल). साठा तपासा आणि पुन्हा जतन करा.",
 }
 
 MONTHS_MR = ["जाने", "फेब्रु", "मार्च", "एप्रि", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"]

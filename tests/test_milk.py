@@ -94,9 +94,10 @@ def kiran_sid(a, farm):
 def test_owner_sets_a_price_and_a_subscription(fresh_db, farm, clock):
     clock("2026-12-01 06:00")
     admin = login(fresh_db, "admin", "admin123")
-    r = admin.post("/admin/milk/prices", {"product_id": farm["cow"], "price": "90", "effective_from": "2026-11-01"})
+    r = admin.post("/admin/milk/prices", {"product_id": farm["cow"], "price": "90", "effective_from": "2026-11-01",
+                                              "confirm": "2026-11-01|90.00"})
     assert r.status_code == 302
-    assert 'name="price" min="0.01" step="0.01" inputmode="decimal" value="90.00"' in text(admin.get("/farm/milk/settings"))
+    assert 'name="price" min="0.01" max="999.99" step="0.01" inputmode="decimal" value="90.00"' in text(admin.get("/farm/milk/settings"))
     r = admin.post("/admin/milk/subscriptions/new", {"customer_id": farm["kiran"], "product_id": farm["cow"], "qty": "2",
                                                       "frequency": "daily", "slot": "Morning", "start_date": "2026-12-01",
                                                       "address": ""})  # blank: the customer's own address
@@ -200,7 +201,8 @@ def test_customer_sets_up_their_own_subscription(fresh_db, farm, clock):
     r = bala.post("/milk/new", {**form, "start_date": "2026-12-11"})  # no buffalo price: refused
     assert r.status_code == 200 and "Price not set yet for Buffalo milk" in beside(text(r), "product_id")
     assert one(a, "SELECT COUNT(*) n FROM milk_subscriptions WHERE customer_id=%s", (farm["bala"],))["n"] == 0
-    admin.post("/admin/milk/prices", {"product_id": farm["buffalo"], "price": "75", "effective_from": "2026-12-01"})
+    admin.post("/admin/milk/prices", {"product_id": farm["buffalo"], "price": "75", "effective_from": "2026-12-01",
+                                      "confirm": "2026-12-01|75.00"})
     assert "Buffalo milk</b> – <span data-price-text>₹75.00 / litre" in text(bala.get("/milk"))
     r = bala.post("/milk/new", {**form, "start_date": "2026-12-11", "frequency": "weekdays"})
     assert r.status_code == 200  # no weekday chosen: the form comes back as it was filled in
@@ -265,7 +267,8 @@ def test_a_mid_month_price_change_and_the_bill(fresh_db, farm, clock):
     assert {d["source"] for d in b["days"] if d["date"].day not in (8, 9)} == {"Auto"}
     assert b["totals"]["milk"] == D("2295") + 4 * D("180")  # all at ₹90
     # ₹100 a litre from the 16th, added late: those days are billed again
-    admin.post("/admin/milk/prices", {"product_id": farm["cow"], "price": "100", "effective_from": "2026-12-16"})
+    admin.post("/admin/milk/prices", {"product_id": farm["cow"], "price": "100", "effective_from": "2026-12-16",
+                                      "confirm": "2026-12-16|100.00"})
     b = bill(a, farm["kiran"])
     rates = {d["date"].day: d["rate"] for d in b["days"]}
     assert (rates[15], rates[16], rates[19]) == (90, 100, 100)

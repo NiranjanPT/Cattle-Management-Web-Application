@@ -1,4 +1,4 @@
--- Cattle management database (PostgreSQL)
+-- VrushaA2 database (PostgreSQL)
 --
 -- Reference copy only. The database is built by Alembic: `alembic upgrade head`
 -- runs migrations/versions/0001_initial_schema.py, which holds these same statements

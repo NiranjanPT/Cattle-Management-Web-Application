@@ -1,4 +1,4 @@
-"""VrushaA2 Dairy Tech: the company website and a cattle management web application (Flask + PostgreSQL)."""
+"""VrushaA2 Dairy Tech: the company website and the VrushaA2 web application (Flask + PostgreSQL)."""
 import atexit
 import copy
 import io
@@ -64,6 +64,10 @@ app.secret_key = _env("SECRET_KEY")
 # Log out after an hour without a click. Every request restarts the hour, and Flask also refuses
 # a login cookie older than this, so a browser that restores its tabs cannot keep someone signed in.
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=1)
+# the login cookie: not sent by other sites' forms and links that post (Lax), and only over HTTPS on Vercel. A farm
+# owner's own server with HTTPS needs the same (FIX_PLAN.md, before handover); local runs are plain HTTP.
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = bool(os.environ.get("VERCEL"))
 
 # ---------------------------------------------------------------- database
 
@@ -271,6 +275,21 @@ def ex(sql, args=()):
 
 
 @app.after_request
+def page_headers(resp):
+    """Browser safety on every answer: no page of the app inside another site's frame (a hidden click on Delete),
+    files are what their type says, and other sites are not told which page a link was on.
+    A page seen while logged in is not kept by the browser: after Log out, Back shows the login page, not the
+    last farm page, to the next person on a shared phone or PC. Static files stay cached."""
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    if has_request_context() and request.endpoint != "static" and session.get("user_id") is not None:
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.after_request
 def query_stats(resp):
     if QUERY_STATS and has_request_context():
         resp.headers["Server-Timing"] = f'db;desc="{g.get("qcount", 0)} queries";dur={g.get("qms", 0.0):.0f}'
@@ -295,8 +314,34 @@ def current_user():
     if uid is None or g.get("db_down"):  # the busy page draws without the database
         return None
     if "user" not in g:
-        g.user = q("SELECT * FROM users WHERE id=%s AND active=1", (uid,), one=True)
+        user = q("SELECT u.*, COALESCE(s.value, '0') AS login_count FROM users u LEFT JOIN settings s"
+                 " ON s.key = 'login:' || u.id WHERE u.id=%s AND u.active=1", (uid,), one=True)
+        # Log out, a password change or reset raises the user's login count: every login made before it ends,
+        # also a copy of the cookie. No count yet (in the settings table or in the session) is 0.
+        if user is not None and user.pop("login_count") != session.get("login_count", "0"):
+            user = None
+            _forget_login()
+        g.user = user
     return g.user
+
+
+def _log_in(uid):
+    """This browser is logged in as uid, with the user's login count of now (see current_user)."""
+    row = q("SELECT value FROM settings WHERE key=%s", (f"login:{uid}",), one=True)
+    session["user_id"], session["login_count"] = uid, row["value"] if row else "0"
+    g.pop("user", None)
+
+
+def _end_logins(uid):
+    """Ends every login of uid (all browsers and copies of the cookie) by raising the login count; returns it."""
+    return _timed(lambda: get_db().execute(
+        "INSERT INTO settings (key, value) VALUES (%s, '1') ON CONFLICT (key) DO UPDATE"
+        " SET value = (settings.value::int + 1)::text RETURNING value", (f"login:{uid}",)).fetchone())["value"]
+
+
+def _forget_login():
+    for key in ("user_id", "login_count", "cart", "milk_cart", "milk_when"):
+        session.pop(key, None)
 
 
 def login_required(*roles):
@@ -882,7 +927,7 @@ def login():
     if request.method == "POST":
         user = q("SELECT * FROM users WHERE username=%s", (request.form["username"].strip(),), one=True)
         if user and user["active"] and check_password_hash(user["password_hash"], request.form["password"]):
-            session["user_id"] = user["id"]
+            _log_in(user["id"])
             return redirect(safe_local_url(request.args.get("next"), url_for("index")))
         # typed again: only the password. The message does not say which of the two is wrong
         return render_template("login.html", username=request.form["username"].strip(), errors={
@@ -892,10 +937,11 @@ def login():
 
 @app.route("/logout")
 def logout():
-    session.pop("user_id", None)
-    session.pop("cart", None)
-    session.pop("milk_cart", None)
-    session.pop("milk_when", None)
+    """Logs out everywhere: this browser, the user's other phones and PCs, and any copy of the login cookie."""
+    uid = session.get("user_id")
+    _forget_login()
+    if uid is not None:
+        _end_logins(uid)
     return redirect(url_for("login"))
 
 
@@ -937,11 +983,17 @@ def register():
         if errors:
             flash(tr("Please correct the fields marked below."), "error")
         else:
-            uid = ex("INSERT INTO users (username, password_hash, full_name, phone, email, address, city, pincode,"
-                     " role) VALUES (%s,%s,%s,%s,%s,%s,%s,%s, 'customer')",
-                     (f["username"].strip(), generate_password_hash(f["password"]), f["full_name"].strip(),
-                      f.get("phone"), f.get("email"), address, city, pincode))
-            session["user_id"] = uid
+            # ON CONFLICT: two people (or a double click) taking the same new name at the same moment
+            row = _timed(lambda: get_db().execute(
+                "INSERT INTO users (username, password_hash, full_name, phone, email, address, city, pincode, role)"
+                " VALUES (%s,%s,%s,%s,%s,%s,%s,%s, 'customer') ON CONFLICT (username) DO NOTHING RETURNING id",
+                (f["username"].strip(), generate_password_hash(f["password"]), f["full_name"].strip(),
+                 f.get("phone"), f.get("email"), address, city, pincode)).fetchone())
+            if row is None:
+                errors["username"] = tr("That username is taken.")
+                flash(tr("Please correct the fields marked below."), "error")
+                return render_template("register.html", form=request.form, errors=errors)
+            _log_in(row["id"])
             flash(tr("Welcome! Your account is ready."), "ok")
             return redirect(safe_local_url(request.args.get("next"), url_for("shop")))  # e.g. the milk chosen
     return render_template("register.html", form=request.form, errors=errors)
@@ -970,6 +1022,7 @@ def profile():
            (f["full_name"], f.get("phone"), f.get("email"), address, city, pincode, user["id"]))
         if f.get("new_password"):
             ex("UPDATE users SET password_hash=%s WHERE id=%s", (generate_password_hash(f["new_password"]), user["id"]))
+            session["login_count"] = _end_logins(user["id"])  # the other logins end; this browser stays in
     flash(tr("Profile saved."), "ok")
     return redirect(url_for("profile"))
 
@@ -1083,6 +1136,7 @@ def user_password(uid):
         flash(tr("The two passwords do not match."), "error:confirm_password")
     else:
         ex("UPDATE users SET password_hash=%s WHERE id=%s", (generate_password_hash(pw), uid))
+        _end_logins(uid)  # whoever is logged in with the old password is logged out
         flash(tr("Password reset for {name}. Give them the new password; they can change it on My profile.",
                  name=data_name(u["full_name"])), "ok")
     return redirect(url_for("user_form", uid=uid))
@@ -1307,6 +1361,11 @@ def _cattle_check(vals, cid):
     problems = []
     if not vals["tag_no"]:
         problems.append(("tag_no", bulk_io.msg("Tag number is required.")))
+    # the page always sends one of the list; an old page or a hand-made form may not (an animal saved earlier with
+    # another type keeps it)
+    saved = q("SELECT species FROM cattle WHERE id=%s", (cid,), one=True) if cid else None
+    if vals.get("species") not in SPECIES and not (saved and vals.get("species") == saved["species"]):
+        problems.append(("species", bulk_io.msg("{col}: choose one of the list.", col="Type")))
     elif q("SELECT 1 FROM cattle WHERE lower(regexp_replace(tag_no, '\\s', '', 'g'))=%s AND id<>%s",
            (checks.norm_tag(vals["tag_no"]), cid or 0)):
         problems.append(("tag_no", bulk_io.msg("Another animal already has that tag number.")))
@@ -1755,7 +1814,18 @@ def import_confirm():
     results = bulk_io.validate(spec, [tuple(r) for r in data["rows"]], found, _animals_by_tag(), farm_today(),
                                 _milk_sessions_taken)
     try:
-        imported = bulk_io.save(get_db(), spec, results, GESTATION_DAYS)
+        with get_db().transaction():
+            # once per preview, also for two clicks at the same moment (or two tabs): the preview's nonce is kept in
+            # the database in the same transaction as the rows. A second request waits here until the first has
+            # saved (then finds the nonce and saves nothing) or has been rolled back (then saves the file itself).
+            # Older nonces go: a preview is only valid for an hour (_unsign).
+            get_db().execute("DELETE FROM settings WHERE key LIKE 'import:%%' AND value < %s",
+                             ((farm_now() - timedelta(days=1)).isoformat(),))
+            if not get_db().execute("INSERT INTO settings (key, value) VALUES (%s, %s) ON CONFLICT (key) DO NOTHING"
+                                    " RETURNING key", ("import:" + data["nonce"], farm_now().isoformat())).fetchone():
+                flash(tr("This file has already been imported."), "error")
+                return redirect(url_for("import_page", kind=spec.kind))
+            imported = bulk_io.save(get_db(), spec, results, GESTATION_DAYS)
     except psycopg.errors.UniqueViolation:  # rolled back: a milk record saved by someone else since the check
         flash(tr("Nothing was imported: a milk record in this file was saved meanwhile by someone else. "
                  "Check the file again."), "error")
@@ -2442,7 +2512,8 @@ def cart_add(pid):
     p = with_milk_price([q("SELECT * FROM products WHERE id=%s AND active=1", (pid,), one=True) or abort(404)])[0]
     if p["category"] == "Milk":
         return _milk_add(p)
-    qty = request.form.get("qty", 1, type=int) or 0
+    raw = (request.form.get("qty") or "").strip()
+    qty = int(raw) if raw.isdigit() else 0  # empty or not a whole number: nothing is added, the message says why
     cart = session.get("cart", {})
     total = cart.get(str(pid), 0) + qty
     if qty < 1:
@@ -2923,7 +2994,7 @@ def product_form(pid=None):
         if current_user()["role"] != "admin":
             abort(403)
         return redirect(url_for("farm_milk_kind", pid=pid, back=_safe_back(url_for("products"))))
-    errors, form, status = {}, dict(p) if p else {"stock": 0, "active": 1}, 200
+    errors, form, status = {}, {**p, "stock_seen": p["stock"]} if p else {"stock": 0, "active": 1}, 200
     if request.method == "POST":
         f = request.form
         form = {**f.to_dict(), "active": 1 if f.get("active") else 0}
@@ -2938,16 +3009,32 @@ def product_form(pid=None):
             problems.append(("price", bulk_io.msg("Only the admin can change prices.")))
         errors = field_errors(problems)
         if not errors:
-            row = (vals["name"], vals["category"], vals["description"], vals["price"], vals["unit"],
-                   vals["stock"] if vals["stock"] is not None else 0, form["active"])
-            if p:
-                ex("UPDATE products SET name=%s, category=%s, description=%s, price=%s, unit=%s, stock=%s, active=%s"
-                   " WHERE id=%s", row + (pid,))
-            else:
-                ex("INSERT INTO products (name, category, description, price, unit, stock, active)"
-                   " VALUES (%s,%s,%s,%s,%s,%s,%s)", row)
-            flash(tr("Product saved."), "ok")
-            return redirect(url_for("products"))
+            typed = vals["stock"] if vals["stock"] is not None else Decimal(0)
+            with get_db().transaction():
+                if p:
+                    # the stock is a count that orders and returns change all day: the stock the form was opened
+                    # with (stock_seen) tells whether it changed meanwhile, so a sale is never saved over
+                    now = q("SELECT stock FROM products WHERE id=%s FOR UPDATE", (pid,), one=True)["stock"]
+                    seen, bad_seen = checks.parse_number(f.get("stock_seen"))
+                    if seen is not None and not bad_seen and typed == seen:
+                        typed = now  # the Stock box was not changed: keep what the database has now
+                    elif typed != now and (seen is None or bad_seen or seen != now):
+                        problems.append(("stock", bulk_io.msg(
+                            "The stock changed to {n} since you opened this form (orders or returns). Check the stock"
+                            " and save again.", n=num(now))))
+                        form["stock_seen"] = now
+                    if not problems:
+                        ex("UPDATE products SET name=%s, category=%s, description=%s, price=%s, unit=%s, stock=%s,"
+                           " active=%s WHERE id=%s", (vals["name"], vals["category"], vals["description"],
+                                                      vals["price"], vals["unit"], typed, form["active"], pid))
+                else:
+                    ex("INSERT INTO products (name, category, description, price, unit, stock, active)"
+                       " VALUES (%s,%s,%s,%s,%s,%s,%s)", (vals["name"], vals["category"], vals["description"],
+                                                         vals["price"], vals["unit"], typed, form["active"]))
+            if not problems:
+                flash(tr("Product saved."), "ok")
+                return redirect(url_for("products"))
+            errors = field_errors(problems)
         status = form_problem_status(problems)
     return render_template("product_form.html", p=p, cats=OTHER_CATEGORIES, form=form, errors=errors), status
 
@@ -3048,14 +3135,16 @@ def _plan_rows(subs, d):
     terms, pauses = _sub_details(ids)
     reqs = {r["subscription_id"]: r for r in q("SELECT * FROM milk_day_requests WHERE date=%s AND subscription_id"
                                                " = ANY(%s)", (d, ids))} if ids else {}
-    out = []
-    for s in subs:
-        p = msub.plan_day(s, terms[s["id"]], pauses[s["id"]], reqs.get(s["id"]), d)
-        t = p["terms"]
-        out.append({**p, "sub": s, "request": reqs.get(s["id"]), "new": s["start_date"] == d,
-                    "changed": bool(t) and t["effective_from"] == d and d != s["start_date"],
-                    "all_terms": terms[s["id"]], "pauses": pauses[s["id"]]})
-    return out
+    return [_plan_row(s, terms[s["id"]], pauses[s["id"]], reqs.get(s["id"]), d) for s in subs]
+
+
+def _plan_row(s, terms, pauses, req, d):
+    """One subscription's row of the plan for day d (see _plan_rows)."""
+    p = msub.plan_day(s, terms, pauses, req, d)
+    t = p["terms"]
+    return {**p, "sub": s, "request": req, "new": s["start_date"] == d,
+            "changed": bool(t) and t["effective_from"] == d and d != s["start_date"],
+            "all_terms": terms, "pauses": pauses}
 
 
 def milk_plan(d, where="TRUE", args=()):
@@ -3141,29 +3230,38 @@ def settle_deliveries(today=None):
 
 def _bill_summary(first, last, uid=None):
     """Each customer with milk or billed orders or payments: opening balance (everything before `first`), this
-    period's milk (and its litres), products and payments, and the balance due. Unpaid months carry forward."""
+    period's milk (and its litres), products and payments, and the balance due. Unpaid months carry forward.
+
+    One pass over each table, grouped by customer (not once per customer): with many customers and years of
+    deliveries this stays fast. With `uid` only that customer's rows are read."""
+    one = bool(uid)
     rows = q(
-        "WITH charges AS ("
-        " SELECT s.customer_id AS uid, d.date AS day, COALESCE(d.amount, 0) AS milk, 0::numeric AS products"
+        "WITH milk AS (SELECT s.customer_id AS uid,"
+        "  SUM(COALESCE(d.amount, 0)) FILTER (WHERE d.date < %(first)s) AS before,"
+        "  SUM(COALESCE(d.amount, 0)) FILTER (WHERE d.date BETWEEN %(first)s AND %(last)s) AS milk,"
+        "  SUM(d.qty) FILTER (WHERE d.date BETWEEN %(first)s AND %(last)s) AS litres"
         "  FROM milk_deliveries d JOIN milk_subscriptions s ON s.id=d.subscription_id"
-        " UNION ALL SELECT o.user_id, COALESCE(o.expected_delivery, o.created_at::date), 0, o.total FROM orders o"
-        "  WHERE o.bill_with_milk=1 AND o.status='Delivered'),"
-        " people AS (SELECT uid FROM charges UNION SELECT customer_id FROM milk_payments"
-        "  UNION SELECT customer_id FROM milk_subscriptions WHERE approval='Approved')"
+        + (" WHERE s.customer_id=%(uid)s" if one else "") + " GROUP BY s.customer_id),"
+        " shop AS (SELECT o.user_id AS uid,"
+        "  SUM(o.total) FILTER (WHERE COALESCE(o.expected_delivery, o.created_at::date) < %(first)s) AS before,"
+        "  SUM(o.total) FILTER (WHERE COALESCE(o.expected_delivery, o.created_at::date)"
+        "   BETWEEN %(first)s AND %(last)s) AS products"
+        "  FROM orders o WHERE o.bill_with_milk=1 AND o.status='Delivered'"
+        + (" AND o.user_id=%(uid)s" if one else "") + " GROUP BY o.user_id),"
+        " pay AS (SELECT p.customer_id AS uid,"
+        "  SUM(p.amount) FILTER (WHERE p.date < %(first)s) AS before,"
+        "  SUM(p.amount) FILTER (WHERE p.date BETWEEN %(first)s AND %(last)s) AS paid"
+        "  FROM milk_payments p" + (" WHERE p.customer_id=%(uid)s" if one else "") + " GROUP BY p.customer_id),"
+        " people AS (SELECT uid FROM milk UNION SELECT uid FROM shop UNION SELECT uid FROM pay"
+        "  UNION SELECT customer_id FROM milk_subscriptions WHERE approval='Approved'"
+        + (" AND customer_id=%(uid)s" if one else "") + ")"
         " SELECT u.id, u.full_name, u.username, u.phone, u.city, u.pincode,"
-        "  COALESCE((SELECT SUM(c.milk + c.products) FROM charges c WHERE c.uid=u.id AND c.day<%(first)s), 0)"
-        "  - COALESCE((SELECT SUM(p.amount) FROM milk_payments p WHERE p.customer_id=u.id AND p.date<%(first)s), 0)"
-        "   AS opening,"
-        "  COALESCE((SELECT SUM(c.milk) FROM charges c WHERE c.uid=u.id AND c.day BETWEEN %(first)s AND %(last)s), 0)"
-        "   AS milk,"
-        "  COALESCE((SELECT SUM(c.products) FROM charges c WHERE c.uid=u.id AND c.day BETWEEN %(first)s AND %(last)s),"
-        "   0) AS products,"
-        "  COALESCE((SELECT SUM(p.amount) FROM milk_payments p WHERE p.customer_id=u.id"
-        "   AND p.date BETWEEN %(first)s AND %(last)s), 0) AS paid,"
-        "  COALESCE((SELECT SUM(d.qty) FROM milk_deliveries d JOIN milk_subscriptions s ON s.id=d.subscription_id"
-        "   WHERE s.customer_id=u.id AND d.date BETWEEN %(first)s AND %(last)s), 0) AS litres"
-        " FROM users u WHERE u.id IN (SELECT uid FROM people)" + (" AND u.id=%(uid)s" if uid else "")
-        + " ORDER BY lower(u.full_name)", {"first": first, "last": last, "uid": uid})
+        "  COALESCE(milk.before, 0) + COALESCE(shop.before, 0) - COALESCE(pay.before, 0) AS opening,"
+        "  COALESCE(milk.milk, 0) AS milk, COALESCE(shop.products, 0) AS products, COALESCE(pay.paid, 0) AS paid,"
+        "  COALESCE(milk.litres, 0) AS litres"
+        " FROM people JOIN users u ON u.id=people.uid LEFT JOIN milk ON milk.uid=u.id"
+        " LEFT JOIN shop ON shop.uid=u.id LEFT JOIN pay ON pay.uid=u.id"
+        " ORDER BY lower(u.full_name)", {"first": first, "last": last, "uid": uid})
     return [{**r, **msub.bill_totals(r["opening"], r["milk"], r["products"], r["paid"])} for r in rows]
 
 
@@ -3964,8 +4062,20 @@ def milk_prices():
         flash(tr("Choose the milk."), "error:product_id")
     elif price is None:
         flash(tr("Enter the price per litre, like 90 or 92.50."), "error:price")
+    elif price >= MILK_PRICE_MAX:
+        flash(_price_max_text(), "error:price")
     elif start is None:
         flash(tr("Choose the date the price applies from."), "error:effective_from")
+    elif start < today and f.get("confirm") != _price_confirm(start, price) \
+            and msub.price_on(_price_history([pid])[pid], start) != price:
+        # a past date bills delivered days again: first the old and the new price, then Save again. The answer
+        # holds only for this date and price: if either is changed, the question comes again
+        old = msub.price_on(_price_history([pid])[pid], start)
+        flash(tr("From {date}: {old} → {new} per litre. The deliveries from that date will be billed again."
+                 " Press Save price again to confirm.", date=fdate(start),
+                 old=money(old) if old is not None else tr("Price not set yet"), new=money(price)), "error")
+        return redirect(url_for("farm_milk_settings", ask=pid, price=f"{price:.2f}", start=start.isoformat(),
+                                _anchor=f"price-{pid}"))
     else:
         with get_db().transaction():
             get_db().execute("SELECT pg_advisory_xact_lock(%s)", (MILK_LOCK,))
@@ -3990,7 +4100,17 @@ def milk_price_delete(mid):
 
 
 MILK_NAME_MAX, MILK_ABOUT_MAX = 80, 300
-MILK_PRICE_MAX = Decimal("100000")  # per litre; milk_prices holds up to 8 digits before the point
+# per litre, in both price forms: a slip like 9225 for 92.25 is refused, not billed on every delivery from that date
+MILK_PRICE_MAX = Decimal("1000")
+
+
+def _price_max_text():
+    return tr("The price per litre must be below {max}.", max=money(MILK_PRICE_MAX))
+
+
+def _price_confirm(start, price):
+    """The answer to "billed again?" for one date and one price (the Settings form sends it back when asked)."""
+    return f"{start.isoformat()}|{price:.2f}"
 
 
 @app.route("/farm/milk/settings/milk/new", methods=["GET", "POST"])
@@ -4020,8 +4140,10 @@ def farm_milk_kind(pid=None):
         elif q("SELECT 1 FROM products WHERE category='Milk' AND lower(name)=lower(%s) AND id<>%s",
                (form["name"], pid or 0), one=True):
             errors["name"] = tr("There is already a milk with this name.")
-        if price is None or price >= MILK_PRICE_MAX:
+        if price is None:
             errors["price"] = tr("Enter the price per litre, like 90 or 92.50.")
+        elif price >= MILK_PRICE_MAX:
+            errors["price"] = _price_max_text()
         if len(form["description"]) > MILK_ABOUT_MAX:
             errors["description"] = tr("Keep the description to {n} characters or fewer.", n=MILK_ABOUT_MAX)
         if not errors:
@@ -4048,7 +4170,8 @@ def farm_milk_kind(pid=None):
             return redirect(back)
         flash(tr("Please correct the fields marked below."), "error")
     return render_template("milk_kind_form.html", tab="settings", p=p, form=form, errors=errors, back=back,
-                           now_price=now_price, name_max=MILK_NAME_MAX, about_max=MILK_ABOUT_MAX)
+                           now_price=now_price, name_max=MILK_NAME_MAX, about_max=MILK_ABOUT_MAX,
+                           price_max=MILK_PRICE_MAX - Decimal("0.01"))
 
 
 # ---- approval: a customer's new subscription and a request for more milk wait for the admin's answer.
@@ -4514,11 +4637,17 @@ def _mark_one(r, d, qty, status, user):
 def _open_requests(today):
     """Requests for more milk (or milk on a day without delivery) waiting for the owner, with that day's plan row."""
     pending = q("SELECT * FROM milk_day_requests WHERE status='Pending' AND date>=%s ORDER BY date, id", (today,))
+    if not pending:
+        return []
+    # every waiting day at once (not the whole plan again per day): the subscriptions asked about, their terms and
+    # pauses, each planned for its own day. One request per subscription and day, so it is that day's request
+    subs = {s["id"]: s for s in _subs("s.id = ANY(%s)", ([r["subscription_id"] for r in pending],))}
+    terms, pauses = _sub_details(list(subs))
     out = []
-    for d in sorted({r["date"] for r in pending}):
-        by_sid = {p["sub"]["id"]: p for p in milk_plan(d)}
-        out += [{**r, "p": by_sid[r["subscription_id"]]} for r in pending
-                if r["date"] == d and r["subscription_id"] in by_sid]
+    for r in pending:
+        s = subs.get(r["subscription_id"])
+        if s is not None and s["start_date"] <= r["date"] and (s["end_date"] is None or s["end_date"] >= r["date"]):
+            out.append({**r, "p": _plan_row(s, terms[s["id"]], pauses[s["id"]], r, r["date"])})
     return out
 
 
@@ -4724,8 +4853,15 @@ def farm_milk_settings():
                 " ORDER BY mp.effective_from DESC, mp.id DESC")
     prices = _price_history([p["id"] for p in products])
     current = {p["id"]: msub.price_on(prices[p["id"]], today) for p in products}
+    # a price from a past date waiting for "Save again": that milk's form shows the date and price asked about
+    ask = None
+    a_price, a_start = msub.parse_money(request.args.get("price", "")), parse_date(request.args.get("start"))
+    if request.args.get("ask", type=int) in prices and a_price is not None and a_start is not None:
+        ask = {"pid": request.args.get("ask", type=int), "price": f"{a_price:.2f}", "start": a_start,
+               "confirm": _price_confirm(a_start, a_price)}
     return render_template("milk_farm_settings.html", tab="settings", products=products, history=history,
-                           current=current, names={p["id"]: p["name"] for p in products}, errors=errors,
+                           current=current, names={p["id"]: p["name"] for p in products}, errors=errors, ask=ask,
+                           price_max=MILK_PRICE_MAX - Decimal("0.01"),
                            cutoff_value=typed if typed is not None else milk_cutoff().strftime("%H:%M"))
 
 
@@ -5010,6 +5146,21 @@ def db_busy(e):
     resp.status_code = 503
     resp.headers["Retry-After"] = str(POOL_WAIT_SECONDS)
     return resp
+
+
+@app.errorhandler(500)
+def server_error(e):
+    """A bug: logged with its cause, and the app's own page in the visitor's language instead of the bare server text.
+    Drawn like the busy page, without the database (it may be why the bug happened): no user, menu counts,
+    settings or data translations are read; the language comes from its cookie."""
+    cause = getattr(e, "original_exception", None) or e
+    app.logger.error("unexpected error: %s %s: %s", request.method, request.path, _error_chain(cause),
+                     exc_info=(type(cause), cause, cause.__traceback__))
+    g.db_down = True
+    msg = tr("Something went wrong on our side. Please go back and try again; if it happens again, tell the farm.")
+    if _wants_json():
+        return flask.jsonify({"ok": False, "message": msg}), 500
+    return render_template("error.html", code=500, msg=msg), 500
 
 
 @app.errorhandler(403)

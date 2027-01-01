@@ -277,7 +277,8 @@ def test_a_changed_price_is_shown_and_nothing_is_ordered(fresh_db, farm):
     meera.post(f"/cart/add/{farm['ghee']}", {"qty": "1"})
     meera.post("/cart", {**cart_form(meera), "action": "update", "milk_date": DAY, "milk_slot": "Morning"})
     shown = cart_form(meera)  # the page the customer looks at
-    admin.post("/admin/milk/prices", {"product_id": farm["buffalo"], "price": "72", "effective_from": DAY})
+    admin.post("/admin/milk/prices", {"product_id": farm["buffalo"], "price": "72", "effective_from": DAY,
+                                      "confirm": f"{DAY}|72.00"})
     admin.post(f"/admin/products/{farm['ghee']}/edit", {"name": "Bilona ghee", "category": "Ghee", "price": "120",
                                                         "unit": "jar", "stock": str(stock(a, farm["ghee"])), "active": "on"})
     before, ghee = orders(a), stock(a, farm["ghee"])
@@ -292,7 +293,8 @@ def test_a_changed_price_is_shown_and_nothing_is_ordered(fresh_db, farm):
     r = meera.post("/cart", {**boxes, "action": "checkout", "milk_date": DAY, "milk_slot": "Morning", **DETAILS})
     assert r.headers["Location"] == "/cart" and orders(a) == before
     # in Marathi
-    admin.post("/admin/milk/prices", {"product_id": farm["buffalo"], "price": "73", "effective_from": DAY})
+    admin.post("/admin/milk/prices", {"product_id": farm["buffalo"], "price": "73", "effective_from": DAY,
+                                      "confirm": f"{DAY}|73.00"})
     meera.get("/lang/mr")
     r = meera.post("/cart", {**cart_form(meera), "price_%d" % farm["buffalo"]: "72.00", "action": "checkout",
                              "milk_date": DAY, "milk_slot": "Morning", **DETAILS})
@@ -465,7 +467,8 @@ def test_only_the_admin_adds_products_and_changes_prices(fresh_db, farm):
     assert re.search(r'name="price" value="120.00" type="number" step="0.01" min="0.01" readonly', form)
     assert "Only the admin can change prices." in form
     before = one(a, "SELECT * FROM products WHERE id=%s", (ghee,))
-    data = {"name": "Bilona ghee", "category": "Ghee", "price": "99", "unit": "jar", "stock": "9", "active": "on"}
+    data = {"name": "Bilona ghee", "category": "Ghee", "price": "99", "unit": "jar", "stock": "9", "active": "on",
+            "stock_seen": str(before["stock"])}  # the stock the page was opened with, as the form sends it
     page = text(staff.post(f"/admin/products/{ghee}/edit", data))
     assert beside(page, "price") == "Only the admin can change prices."
     assert one(a, "SELECT * FROM products WHERE id=%s", (ghee,)) == before  # nothing saved, not even the stock

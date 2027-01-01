@@ -368,13 +368,16 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   };
 
-  // ---- forms that ask first (form[data-confirm]). In the question {from} is the form's from_date and {last} the
+  // ---- forms that ask first (form[data-confirm], or one button of a form: button[data-confirm], as the cart's
+  // Remove). In the question {from} is the form's from_date and {last} the
   // day before it, written like the page's dates (data-months: the month names in the visitor's language). Runs
   // before the inline forms' own handler, so Cancel sends nothing. Without JavaScript the form is sent as it is.
   document.addEventListener('submit', e => {
     const form = e.target;
-    if (!(form instanceof HTMLFormElement) || !form.dataset.confirm) return;
-    let question = form.dataset.confirm;
+    if (!(form instanceof HTMLFormElement)) return;
+    const by = e.submitter && e.submitter.dataset ? e.submitter.dataset.confirm : '';
+    if (!by && !form.dataset.confirm) return;
+    let question = by || form.dataset.confirm;
     const day = form.elements.from_date && form.elements.from_date.value;
     if (day && form.dataset.months) {
       const months = JSON.parse(form.dataset.months);

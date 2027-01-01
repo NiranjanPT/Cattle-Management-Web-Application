@@ -40,6 +40,9 @@ CENT = Decimal("0.01")
 
 # ---------------------------------------------------------------- the period
 
+FIRST_DAY = date(2000, 1, 1)  # the earliest day a custom range can start: no farm data is older
+
+
 def period(key, today, frm=None, to=None):
     """The days a chip (or a custom from-to range) covers and the days it is compared with.
 
@@ -48,7 +51,8 @@ def period(key, today, frm=None, to=None):
     way the comparison isn't (today against all of yesterday), so the page shows the change without a colour.
     """
     if key == "custom" and frm and to:
-        frm, to = min(frm, to), min(max(frm, to), today)
+        # from 1 Jan 2000: a date typed in year 1 would put the comparison period before the calendar begins
+        frm, to = max(min(frm, to), FIRST_DAY), max(min(max(frm, to), today), FIRST_DAY)
         frm = min(max(frm, to - timedelta(days=MAX_DAYS - 1)), to)
         start, end = frm, to
         length = (end - start).days + 1

@@ -9,7 +9,7 @@
   {% if empty %}<p class="muted small">{{ _('Columns with nothing filled in') }}: {{ empty|join(', ') }}</p>{% endif %}
   {% if results|length < total %}<p class="muted small">{{ _('Showing {shown} of {n} rows, including every row with a problem. All rows have been checked.', shown=results|length, n=total) }}</p>{% endif %}
   <p class="muted small">{{ _('Nothing has been saved yet.') }}</p>
-  <form method="post" action="{{ url_for('import_confirm') }}" class="actions">
+  <form method="post" action="{{ url_for('import_confirm') }}" class="actions" data-once>
     <input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="payload" value="{{ payload }}">
     <button {{ 'disabled' if not good }}>{{ _('Confirm import') }} ({{ good }})</button>
     <a class="btn ghost" href="{{ url_for('import_page', kind=spec.kind) }}">{{ _('Cancel') }}</a>

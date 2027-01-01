@@ -6,6 +6,27 @@ Dates are commit dates. New entries go at the top of "Changes": date, what, why,
 
 # Changes
 
+## 2027-01-01: Name VrushaA2, Analytics test on the 1st (branch `audit-fixes-2`, not committed)
+- **What:** GitHub remote is now `NiranjanPT/VrushaA2` (`git ls-remote` answers, HEAD `f2a9418`); line 1 of app.py and
+  schema.sql say VrushaA2 instead of "cattle management". No old site address was in the project. Not changed: the
+  SRS Word file (its cover title and a reference to the old repository). `test_totals_match_the_bills_tab` compares
+  this month (can be empty on the 1st) and last month (always real amounts); first checked that the Bills tab and
+  Analytics pages show the same totals today. **Migration:** none. **Tests:** 696 passed.
+
+## 2027-01-01: Audit fixes 2 (branch `audit-fixes-2` from `f2a9418`, not committed)
+- **What:** the problems of BACKEND_AUDIT.md and UI_AUDIT_2.md, all but the login limit (FIX_PLAN.md has each one,
+  the bill timings and "before handover to a farm owner"). Milk card wraps in its card; stock edit refused if sales
+  happened meanwhile; one import saved once (nonce in `settings`); bills in one pass (Bills tab 3.7 s → 0.04 s on
+  70,800 deliveries, same amounts); no-store pages while logged in; empty quantity refused; Remove and Withdraw ask
+  first; dashboard 44 px on phones; Marathi month names; answer row aligned; milk price below ₹1,000 and a question
+  for a past date; register race; logout/password change ends every login (count in `settings`); safety headers;
+  Milk > Today waiting days in one go; Analytics year 1; animal type checked; 500 page without the database.
+- **Why:** the audits of 29 Dec 2026. **Main files:** app.py, services/analytics.py, static/style.css, static/app.js,
+  i18n.py, templates (shop, cart, milk_my, calendar, product_form, import_preview, milk_farm_settings, milk_kind_form),
+  tests/test_audit_fixes.py (new). **Migration:** none.
+- **Tests:** 694 passed, 1 failed: `test_analytics.py::test_totals_match_the_bills_tab` fails on the 1st day of a month
+  (no past delivery in the month yet), also with the old code.
+
 ## 2026-12-29: Milk orders live
 - **What:** migration 0013 on main (after the backup `backup-before-0013`; every row count unchanged), then `main`
   fast-forwarded to `milk-orders` (steps 1 to 5 of MILK_PLAN.md) and pushed. **Migration:** 0013 on main.

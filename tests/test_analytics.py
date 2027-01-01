@@ -219,26 +219,38 @@ def farm(fresh_db):
     return ids
 
 
-def test_totals_match_the_bills_tab(fresh_db, farm):
+@pytest.mark.parametrize("which", ["this month", "last month"])
+def test_totals_match_the_bills_tab(fresh_db, farm, which):
+    """Analytics and the Bills tab give the same sales, litres and balance. This month can be empty (on the 1st no
+    delivery of the month is settled yet), so last month, always a whole month of deliveries, proves real amounts."""
     a, T = fresh_db, fresh_db.farm_today()
-    d = report(login(a, "admin", "admin123"), period="month")
-    first, last = msub.month_of(None, T)
+    admin = login(a, "admin", "admin123")
+    if which == "this month":
+        d, (first, last) = report(admin, period="month"), msub.month_of(None, T)
+        p = an.period("month", T)
+    else:
+        last = T.replace(day=1) - timedelta(days=1)
+        first = last.replace(day=1)
+        d = report(admin, period="custom", **{"from": first.isoformat(), "to": last.isoformat()})
+        p = an.period("custom", T, first, last)
     with a.app.app_context():
         bills = a._bill_summary(first, last)
         other_shop = a.q("SELECT COALESCE(SUM(total), 0) AS t FROM orders WHERE status='Delivered' AND bill_with_milk=0"
-                         " AND COALESCE(expected_delivery, created_at::date) BETWEEN %s AND %s", (first, T), one=True)["t"]
+                         " AND COALESCE(expected_delivery, created_at::date) BETWEEN %s AND %s",
+                         (first, min(last, T)), one=True)["t"]
     total = lambda k: sum((r[k] for r in bills), Decimal(0))  # noqa: E731
     k = d["kpis"]
-    assert Decimal(str(k["sales"]["milk"])) == total("milk") > 0
+    assert Decimal(str(k["sales"]["milk"])) == total("milk")
     assert Decimal(str(k["sales"]["shop"])) == total("products") + other_shop
     assert Decimal(str(k["sales"]["value"])) == total("milk") + total("products") + other_shop
     assert Decimal(str(k["milk_sold"]["value"])) == total("litres")
     assert Decimal(str(k["outstanding"]["value"])) == total("due") != 0
+    if which == "last month":  # a whole month of Asha's daily litre: real amounts, not 0 = 0
+        assert total("milk") > 0 and total("litres") >= 28
     assert k["outstanding"]["spark"][-1] == pytest.approx(k["outstanding"]["value"])
-    p = an.period("month", T)
     with a.app.app_context():
         before = sum((r["due"] for r in a._bill_summary(p["prev_start"], p["prev_end"])), Decimal(0))
-    assert Decimal(str(k["outstanding"]["change"]["prev"])) == before  # the month before, as its bill showed it
+    assert Decimal(str(k["outstanding"]["change"]["prev"])) == before  # the period before, as its bill showed it
     assert sum(s["amount"] for s in d["charts"]["slices"]) == pytest.approx(k["sales"]["value"])
 
 

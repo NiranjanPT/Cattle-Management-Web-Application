@@ -63,7 +63,7 @@
 <div class="card table-wrap cards-box"><h2>{{ _('The year at a glance') }}</h2><table class="cards">
 <thead><tr><th>#</th><th>{{ _('Month') }}</th><th></th><th>{{ _('Starts (Pratipada)') }}</th><th>{{ _('Purnima') }}</th><th>{{ _('Ends (Amavasya)') }}</th></tr></thead>
 <tbody>
-{% for m in months %}<tr><td class="nr">{{ loop.index }}</td><td class="title"><a href="{{ url_for('calendar', year=year, m=loop.index0) }}">{{ (_('Adhika') ~ ' ') if m.adhika }}{{ m.name }}</a></td><td class="title-more">{{ m.devanagari }}</td>
+{% for m in months %}<tr><td class="nr">{{ loop.index }}</td><td class="title"><a href="{{ url_for('calendar', year=year, m=loop.index0) }}">{{ mname(m) }}</a></td><td class="title-more">{{ m.name if lang == 'mr' else m.devanagari }}</td>
 {% set o = overview[loop.index0] %}<td data-label="{{ _('Starts (Pratipada)') }}">{{ o.first|fdate('%d %b %Y') }}</td>
 <td data-label="{{ _('Purnima') }}">{{ o.purnima|fdate('%d %b %Y') if o.purnima else '' }}</td><td data-label="{{ _('Ends (Amavasya)') }}">{{ o.last|fdate('%d %b %Y') }}</td></tr>{% endfor %}
 </tbody>
